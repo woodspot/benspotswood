@@ -1,0 +1,21 @@
+{
+  "name": "Jelly Siege",
+  "short_name": "Jelly Siege",
+  "start_url": "/jellysiege/",
+  "scope": "/jellysiege/",
+  "display": "standalone",
+  "background_color": "#2b1f45",
+  "theme_color": "#2b1f45",
+  "icons": [
+    {
+      "src": "/jellysiege/icon-180.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "/jellysiege/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

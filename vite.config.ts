@@ -24,6 +24,7 @@ export default defineConfig({
         band: resolve(import.meta.dirname, 'band/index.html'),
         care: resolve(import.meta.dirname, 'care/index.html'),
         dentist: resolve(import.meta.dirname, 'dentist/index.html'),
+        jellysiege: resolve(import.meta.dirname, 'jellysiege/index.html'),
       },
     },
   },
