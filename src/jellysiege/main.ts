@@ -1,10 +1,11 @@
 // Jelly Siege: the menu, the controls, the tower guide, the map editor and the game loop.
 import {
-  canTier, CROSS_TIER, DIFF, JELLY, MAPS, MODE_IDS, MODES, statLine, statsFor, TARGETS, THEME_IDS, THEMES, TOWER, TOWERS, WIN_ROUND,
+  canTier, CROSS_TIER, DIFF, JELLY, rbe, MAPS, MODE_IDS, MODES, statLine, statsFor, TARGETS, THEME_IDS, THEMES, TOWER, TOWERS, WIN_ROUND,
   type Difficulty, type JellyId, type MapDef, type Mode, type Pt, type Role, type Target, type TowerId,
 } from './data';
 import { decode, deleteDraft, encode, loadDrafts, newId, problems, saveDraft, snap, toMap, type Draft } from './mapkit';
 import { drawMapPreview, View, type Ghost } from './render';
+import { firstRound } from './rounds';
 import {
   allowed, collect, DT, load, newGame, place, placeProblem, save, sell, sellValue, startRound, step, towerCost, upgrade, upgradeCost,
   type Saved, type State, type Tower,
@@ -80,12 +81,8 @@ function showGuide(tab: GuideTab = 'towers'): void {
         .join('')}</div>`)
       .join('');
   } else if (tab === 'jellies') {
-    body = `<div class="guide-list">${(Object.keys(JELLY) as JellyId[])
-      .map((k) => {
-        const j = JELLY[k];
-        return `<div class="guide-item"><span class="dot" style="background:${j.color}"></span><span><b>${j.name}</b> <em>speed ${j.speed}</em><br><small>${j.about}</small></span></div>`;
-      })
-      .join('')}</div>`;
+    body = `<p class="note">Each hit knocks a layer off. The jelly underneath is a different colour and usually quicker. If a jelly gets through, you lose a life for every layer left in it.</p>
+      <div class="jelly-list">${(Object.keys(JELLY) as JellyId[]).map(jellyCard).join('')}</div>`;
   } else {
     body = `<div class="guide-list">${MODE_IDS.map((m) => `<div class="guide-item"><span><b>${MODES[m].name}</b><br><small>${MODES[m].about}</small></span></div>`).join('')}
       <div class="guide-item"><span><b>Difficulty</b><br><small>Easy: 150 lives, 15% cheaper. Normal: 100 lives. Hard: 40 lives, 15% dearer.</small></span></div></div>`;
@@ -95,6 +92,25 @@ function showGuide(tab: GuideTab = 'towers'): void {
   d.querySelectorAll<HTMLButtonElement>('[data-tower]').forEach((b) => (b.onclick = () => showTowerInfo(b.dataset.tower as TowerId, undefined, () => showGuide('towers'))));
 }
 $('guide').onclick = () => showGuide();
+
+const SPEED_WORD = (v: number) => (v < 40 ? 'very slow' : v < 80 ? 'slow' : v < 110 ? 'steady' : v < 150 ? 'quick' : 'very fast');
+function jellyCard(k: JellyId): string {
+  const j = JELLY[k];
+  const first = firstRound(k);
+  const kids = j.children.length
+    ? Object.entries(j.children.reduce<Record<string, number>>((a, c) => ((a[c] = (a[c] ?? 0) + 1), a), {}))
+        .map(([c, n]) => `${n > 1 ? `${n} ` : ''}${JELLY[c as JellyId].name}${n > 1 ? 's' : ''}`).join(' and ')
+    : 'nothing: it is gone';
+  const tags = [
+    `<span>${SPEED_WORD(j.speed)} (${j.speed})</span>`,
+    j.big ? `<span>${j.hp} health</span>` : '',
+    `<span>${rbe(k)} ${rbe(k) === 1 ? 'life' : 'lives'} if it gets through</span>`,
+    j.armored ? '<span class="warn">needs iron-breaking</span>' : '',
+    first ? `<span>from round ${first}</span>` : '',
+  ].join('');
+  return `<div class="jelly-card"><img src="${view.jellyPicture(k)}" alt="" width="56" height="56" />
+    <div><b>${j.name}</b><p class="stats">${tags}</p><small>${j.about}</small><br><small class="pops">Pops into: ${kids}.</small></div></div>`;
+}
 
 // ── Menu ───────────────────────────────────────────────────────
 
@@ -266,7 +282,7 @@ function frame(now: number): void {
   if (live) {
     acc += dt * speed;
     let n = 0;
-    while (acc >= DT && n++ < 12) {
+    while (acc >= DT && n++ < 40) {
       step(s);
       acc -= DT;
       handleEvents();
@@ -360,8 +376,30 @@ function begin(): void {
   if (startRound(s)) {
     sfx.start();
     autoTimer = 0;
+    announceNew();
   }
 }
+
+/** The first time a kind of jelly turns up, say what it is. */
+function announceNew(): void {
+  const seen = new Set<string>(JSON.parse(localStorage.getItem('jellysiege.seen') ?? '[]'));
+  const fresh = [...new Set(s.queue.map((q) => q.kind))].filter((k) => !seen.has(k));
+  if (!fresh.length) return;
+  for (const k of fresh) seen.add(k);
+  localStorage.setItem('jellysiege.seen', JSON.stringify([...seen]));
+  if (s.round === 1) return; // Lime and Orange: nothing to warn about yet
+  const k = fresh[fresh.length - 1];
+  const el = $('news');
+  el.innerHTML = `<img src="${view.jellyPicture(k, 40)}" alt="" /><span><b>New jelly: ${JELLY[k].name}</b><small>${JELLY[k].about}</small></span><em>ⓘ</em>`;
+  el.hidden = false;
+  el.onclick = () => {
+    el.hidden = true;
+    showGuide('jellies');
+  };
+  clearTimeout(newsTimer);
+  newsTimer = window.setTimeout(() => (el.hidden = true), 7000);
+}
+let newsTimer = 0;
 
 // ── HUD ────────────────────────────────────────────────────────
 
@@ -392,8 +430,9 @@ $<HTMLInputElement>('auto').onchange = (e) => {
   autoStart = (e.target as HTMLInputElement).checked;
   localStorage.setItem('jellysiege.auto', autoStart ? '1' : '0');
 };
+const SPEEDS = [1, 2, 3, 5, 10];
 const cycleSpeed = () => {
-  speed = speed === 1 ? 2 : speed === 2 ? 3 : 1;
+  speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length];
 };
 $('speed').onclick = cycleSpeed;
 $('pause').onclick = () => {
@@ -856,6 +895,21 @@ edCanvas.addEventListener('pointerup', (e) => {
   saved = false;
   renderEd();
 });
+
+// iPhones ignore "no zooming" in the page settings, so stop pinch and double-tap zoom here.
+for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
+let lastTouchEnd = 0;
+document.addEventListener('touchend', (e) => {
+  const now = performance.now();
+  const el = e.target as HTMLElement;
+  // A second tap within 300ms would zoom: swallow it, except in text boxes.
+  if (now - lastTouchEnd < 300 && !el.closest('input, textarea')) {
+    e.preventDefault();
+    (el.closest('button, [role=button]') as HTMLElement | null)?.click();
+  }
+  lastTouchEnd = now;
+}, { passive: false });
 
 showMenu();
 

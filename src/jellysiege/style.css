@@ -1,5 +1,10 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
+/* No double-tap zoom (or text selection) anywhere: taps are for playing. */
+html { touch-action: manipulation; -webkit-text-size-adjust: 100%; }
+* { touch-action: manipulation; }
+input, textarea { user-select: text; -webkit-user-select: text; }
+body { -webkit-user-select: none; -webkit-touch-callout: none; }
 body {
   background: radial-gradient(circle at 30% 0%, #4a3570, #231a3a 70%); color: #fff; overflow: hidden;
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; -webkit-tap-highlight-color: transparent; user-select: none;
@@ -254,3 +259,22 @@ button.guide-item:hover { background: #4b3876; }
   .buy .i { width: 18px; height: 18px; line-height: 18px; font-size: .7rem; }
   .panel h4 { margin: 6px 2px 3px; }
 }
+
+/* Jelly guide and the new-jelly alert */
+.jelly-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 6px; }
+.jelly-card { display: flex; gap: 10px; align-items: flex-start; background: #3d2d60; border-radius: 12px; padding: 8px 10px; }
+.jelly-card img { flex: none; }
+.jelly-card .stats { margin: 3px 0 4px; }
+.jelly-card small { color: #d6c9f5; }
+.jelly-card .pops { color: #a998d6; }
+.stats .warn { background: #7a4a1e; }
+.news {
+  position: absolute; left: 50%; top: calc(46px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 3;
+  display: flex; gap: 8px; align-items: center; text-align: left; max-width: min(460px, 92%);
+  border: 2px solid #ffd23f; border-radius: 14px; background: rgba(30,20,52,.92); padding: 6px 12px; animation: newsIn .35s ease-out;
+}
+.news img { width: 40px; height: 40px; flex: none; }
+.news span { display: flex; flex-direction: column; }
+.news small { color: #d6c9f5; font-size: .76rem; }
+.news em { font-style: normal; font-weight: 800; color: #ffd23f; }
+@keyframes newsIn { from { transform: translate(-50%, -16px); opacity: 0; } }

@@ -103,6 +103,17 @@ export class View {
     this.ctx.drawImage(sp, x - s / 2, y - s / 2, s, s);
   }
 
+  /** A picture of a jelly for the guide, as an image URL. */
+  jellyPicture(kind: JellyId, px = 56): string {
+    const [scale, dpr] = [this.scale, this.dpr];
+    this.dpr = 1;
+    this.scale = px / (JELLY[kind].r * 2.6);
+    const c = this.jellySprite(kind);
+    this.sprites.delete(`j${kind}${Math.round(JELLY[kind].r * this.scale * 10)}`);
+    [this.scale, this.dpr] = [scale, dpr];
+    return c.toDataURL();
+  }
+
   /** A jelly, drawn once per size: a glossy dome with a face. */
   private jellySprite(kind: JellyId): HTMLCanvasElement {
     const def = JELLY[kind];

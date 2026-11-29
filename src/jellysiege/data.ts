@@ -25,13 +25,13 @@ export interface JellyDef {
 
 export const JELLY: Record<JellyId, JellyDef> = {
   lime: { name: 'Lime', hp: 1, speed: 70, r: 11, color: '#8fd94f', children: [], reward: 1, about: 'The slowest. One hit pops it.' },
-  orange: { name: 'Orange', hp: 1, speed: 92, r: 12, color: '#ff9b3d', children: ['lime'], reward: 1, about: 'A bit quicker. Leaves a Lime.' },
-  aqua: { name: 'Aqua', hp: 1, speed: 120, r: 13, color: '#3cc8e8', children: ['orange'], reward: 1, about: 'Leaves an Orange.' },
-  violet: { name: 'Violet', hp: 1, speed: 200, r: 13, color: '#9d6bff', children: ['aqua'], reward: 1, about: 'Fast! Leaves an Aqua.' },
-  rose: { name: 'Rose', hp: 1, speed: 235, r: 14, color: '#ff5fa8', children: ['violet'], reward: 1, about: 'The fastest. Leaves a Violet.' },
-  twin: { name: 'Twin', hp: 1, speed: 120, r: 15, color: '#2f3b63', children: ['rose', 'rose'], reward: 1, about: 'Splits into two Roses.' },
-  iron: { name: 'Iron', hp: 1, speed: 62, r: 15, color: '#9aa4b0', children: ['twin', 'twin'], reward: 1, armored: true, about: 'Darts, spikes and frost bounce off. Use bombs, lightning, fire or anything that "breaks iron". Splits into two Twins.' },
-  boss: { name: 'Big Wobbler', hp: 220, speed: 30, r: 34, color: '#c24bd6', children: ['iron', 'twin', 'twin', 'iron'], reward: 40, big: true, about: 'A boss with 220 health. Only half slowed by frost. Leaves 2 Irons and 2 Twins.' },
+  orange: { name: 'Orange', hp: 1, speed: 92, r: 12, color: '#ff9b3d', children: ['lime'], reward: 1, about: 'A bit quicker than a Lime.' },
+  aqua: { name: 'Aqua', hp: 1, speed: 120, r: 13, color: '#3cc8e8', children: ['orange'], reward: 1, about: 'Quick, and the first one with three layers.' },
+  violet: { name: 'Violet', hp: 1, speed: 200, r: 13, color: '#9d6bff', children: ['aqua'], reward: 1, about: 'Fast! Towers that fire slowly can miss it.' },
+  rose: { name: 'Rose', hp: 1, speed: 235, r: 14, color: '#ff5fa8', children: ['violet'], reward: 1, about: 'The fastest jelly of all. Put towers early on the path.' },
+  twin: { name: 'Twin', hp: 1, speed: 120, r: 15, color: '#2f3b63', children: ['rose', 'rose'], reward: 1, about: 'Looks slow, but pops into two of the fastest jellies.' },
+  iron: { name: 'Iron', hp: 1, speed: 62, r: 15, color: '#9aa4b0', children: ['twin', 'twin'], reward: 1, armored: true, about: 'Darts, spikes and frost bounce off. Use bombs, lightning, fire or anything that "breaks iron".' },
+  boss: { name: 'Big Wobbler', hp: 220, speed: 30, r: 34, color: '#c24bd6', children: ['iron', 'twin', 'twin', 'iron'], reward: 40, big: true, about: 'A boss with 220 health. Only half slowed by frost. Bombs with Boss Buster wreck it.' },
   king: { name: 'Jelly King', hp: 1400, speed: 20, r: 46, color: '#e2463b', children: ['boss', 'boss'], reward: 200, big: true, about: 'The final boss, on round 40: 1400 health, and two Big Wobblers inside.' },
 };
 

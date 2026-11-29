@@ -91,3 +91,9 @@ export function roundSpawns(n: number): Spawn[] {
 }
 
 export const roundRbe = (n: number) => roundSpawns(n).reduce((a, s) => a + rbe(s.kind), 0);
+
+/** The first round a kind of jelly comes down the path (not counting ones inside others). */
+export function firstRound(kind: JellyId): number | null {
+  for (let n = 1; n <= WIN_ROUND; n++) if (roundSpawns(n).some((s) => s.kind === kind)) return n;
+  return null;
+}
