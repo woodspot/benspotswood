@@ -21,19 +21,27 @@
     <p class="sub">Pop the jellies before they wobble through.</p>
     <div class="maps" id="maps"></div>
     <div class="diffs" id="diffs"></div>
+    <div class="mode-row" id="modes"></div>
+    <p class="mode-about" id="mode-about"></p>
     <div class="actions">
       <button id="continue" class="btn alt" hidden></button>
       <button id="play" class="btn">Play</button>
     </div>
+    <div class="actions small">
+      <button id="guide" class="btn ghost">📖 Tower &amp; jelly guide</button>
+      <button id="import" class="btn ghost">📥 Import a map code</button>
+    </div>
     <details class="how">
       <summary>How to play</summary>
       <ul>
-        <li>Pick a tower on the right, then tap the map to put it down (not on the path).</li>
-        <li>Press <b>Start</b>. Every hit knocks a layer off a jelly, and the one underneath is quicker.</li>
-        <li>Tap a tower to upgrade it (two paths each), change what it aims at, or sell it.</li>
-        <li><b>Iron</b> jellies shrug off darts, spikes and frost: use bombs, lightning, hot spikes or steel talons.</li>
-        <li>Big bosses come every 10 rounds from round 20. Beat the <b>Jelly King</b> on round 40 to win.</li>
-        <li>Keys: 1–7 towers, Space start, F speed, P pause, Esc cancel.</li>
+        <li>Pick a tower on the right, then tap the map to put it down (not on the path). Tap <b>ⓘ</b> on any tower to see everything it does.</li>
+        <li>Press <b>Round</b>. Every hit knocks a layer off a jelly, and the one underneath is quicker.</li>
+        <li>Tap a tower to upgrade it. Each has two paths of four upgrades, but only one path can go past tier 2.</li>
+        <li><b>Iron</b> jellies shrug off darts, spikes and frost: use bombs, fire, lightning, or anything that says "breaks iron". A Wise Turtle can teach nearby towers to break iron.</li>
+        <li>Money towers (Sun Tree, Coin Hamster, Piggy Bank) pay for themselves over time. Tap the 💰 bags the hamster digs up.</li>
+        <li>Bosses come every 10 rounds from round 20. Beat the <b>Jelly King</b> on round 40 to win.</li>
+        <li>Make your own maps with <b>+ New map</b>, and share them as a code.</li>
+        <li>Keys: 1–9 towers, Space start, F speed, P pause, Esc cancel.</li>
       </ul>
     </details>
   </section>
@@ -60,8 +68,17 @@
       <div id="rotate" class="rotate">Turn sideways for a bigger map ↻</div>
     </div>
     <aside id="panel" class="panel"></aside>
-    <div id="dialog" class="dialog" hidden></div>
   </section>
+
+  <section id="editor" class="game" hidden>
+    <div class="board">
+      <canvas id="ed-view"></canvas>
+      <div class="ed-tip" id="ed-tip">Tap to add a point. Drag a point to move it. Right-click (or long-press) a point to remove it.</div>
+    </div>
+    <aside id="ed-panel" class="panel ed-panel"></aside>
+  </section>
+
+  <div id="dialog" class="dialog" hidden></div>
 
   <script type="module" src="/src/jellysiege/main.ts"></script>
 </body>

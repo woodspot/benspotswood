@@ -104,6 +104,15 @@ export const sfx = {
   frost() {
     if (every('frost', 120)) hiss(0.35, 'bandpass', 5000, 0.05);
   },
+  flame() {
+    if (every('flame', 90)) hiss(0.18, 'bandpass', 900, 0.08);
+  },
+  coin() {
+    if (every('coin', 50)) {
+      tone(1568, 1568, 0.08, 'square', 0.05);
+      tone(2093, 2093, 0.14, 'square', 0.05, 0.06);
+    }
+  },
   spit() {
     if (every('spit', 70)) tone(700, 1100, 0.04, 'triangle', 0.035);
   },

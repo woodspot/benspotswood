@@ -1,11 +1,15 @@
 // Drawing Jelly Siege on a canvas: the map (drawn once per size), towers, jellies and effects.
-import { H, JELLY, PATH_W, TOWER, W, type JellyId, type MapDef, type TowerId } from './data';
-import { DT, makePath, type GameEvent, type State, type Tower } from './sim';
+import { H, JELLY, PATH_W, THEMES, TOWER, W, type JellyId, type MapDef, type Pt, type TowerId } from './data';
+import { DT, makePath, type GameEvent, type Path, type State, type Tower } from './sim';
 
 const EMOJI_FONT = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
 
 interface Particle { x: number; y: number; vx: number; vy: number; life: number; max: number; color: string; r: number }
-interface Fx { kind: 'ring' | 'boom' | 'zap' | 'snipe' | 'clang' | 'text'; x: number; y: number; r: number; life: number; max: number; pts?: [number, number][]; x1?: number; y1?: number; text?: string }
+interface Fx {
+  kind: 'ring' | 'boom' | 'zap' | 'snipe' | 'clang' | 'text' | 'flame';
+  x: number; y: number; r: number; life: number; max: number;
+  pts?: Pt[]; x1?: number; y1?: number; text?: string; a?: number; cone?: number;
+}
 
 export interface Ghost { kind: TowerId; x: number; y: number; ok: boolean }
 
@@ -23,6 +27,15 @@ function shade(hex: string, f: number): string {
   const n = parseInt(hex.slice(1), 16);
   const c = (v: number) => Math.max(0, Math.min(255, Math.round(f < 0 ? v * (1 + f) : v + (255 - v) * f)));
   return `rgb(${c(n >> 16)},${c((n >> 8) & 255)},${c(n & 255)})`;
+}
+
+function pointOnPts(p: Path, d: number): { x: number; y: number } {
+  let i = 1;
+  while (i < p.cum.length - 1 && p.cum[i] < d) i++;
+  const [ax, ay] = p.pts[i - 1];
+  const [bx, by] = p.pts[i];
+  const f = Math.min(1, Math.max(0, (d - p.cum[i - 1]) / (p.cum[i] - p.cum[i - 1] || 1)));
+  return { x: ax + (bx - ax) * f, y: ay + (by - ay) * f };
 }
 
 export class View {
@@ -47,7 +60,7 @@ export class View {
     this.dpr = Math.min(2, window.devicePixelRatio || 1);
     this.canvas.width = Math.max(1, Math.round(r.width * this.dpr));
     this.canvas.height = Math.max(1, Math.round(r.height * this.dpr));
-    this.scale = Math.min(r.width / W, r.height / H);
+    this.scale = Math.max(0.01, Math.min(r.width / W, r.height / H));
     this.ox = (r.width - W * this.scale) / 2;
     this.oy = (r.height - H * this.scale) / 2;
     this.bg = null;
@@ -57,6 +70,11 @@ export class View {
   toWorld(cx: number, cy: number): { x: number; y: number } {
     const r = this.canvas.getBoundingClientRect();
     return { x: (cx - r.left - this.ox) / this.scale, y: (cy - r.top - this.oy) / this.scale };
+  }
+
+  clearFx(): void {
+    this.parts = [];
+    this.fx = [];
   }
 
   // ── Sprites ──────────────────────────────────────────────────
@@ -76,6 +94,13 @@ export class View {
       this.sprites.set(key, c);
     }
     return c;
+  }
+
+  /** Draw an emoji centred on (x, y) in world units. */
+  private icon(ch: string, size: number, x: number, y: number): void {
+    const sp = this.emoji(ch, size);
+    const s = sp.width / (this.scale * this.dpr);
+    this.ctx.drawImage(sp, x - s / 2, y - s / 2, s, s);
   }
 
   /** A jelly, drawn once per size: a glossy dome with a face. */
@@ -110,7 +135,6 @@ export class View {
       g.lineWidth = Math.max(1, rr * 0.08);
       g.strokeStyle = shade(color, -0.5);
       g.stroke();
-      // Shine
       g.beginPath();
       g.ellipse(-rr * 0.38 + ox, -rr * 0.5, rr * 0.28, rr * 0.16, -0.5, 0, Math.PI * 2);
       g.fillStyle = 'rgba(255,255,255,.65)';
@@ -165,7 +189,6 @@ export class View {
       }
       eyes(r, 0, !!def.big);
       if (def.big) {
-        // A crown on top (gold for the King).
         const cw = r * (kind === 'king' ? 0.85 : 0.6);
         const cy = -r * 0.95;
         g.beginPath();
@@ -191,32 +214,33 @@ export class View {
   // ── The map ──────────────────────────────────────────────────
 
   private drawBackground(map: MapDef): HTMLCanvasElement {
-    const key = `${map.id}${this.canvas.width}x${this.canvas.height}`;
+    const key = `${map.id}${map.theme}${JSON.stringify(map.paths)}${this.canvas.width}x${this.canvas.height}`;
     if (this.bg && this.bgFor === key) return this.bg;
+    const th = THEMES[map.theme];
     const c = document.createElement('canvas');
     c.width = this.canvas.width;
     c.height = this.canvas.height;
     const g = c.getContext('2d')!;
-    g.fillStyle = shade(map.ground[1], -0.45);
+    g.fillStyle = shade(th.ground[1], -0.45);
     g.fillRect(0, 0, c.width, c.height);
     g.setTransform(this.scale * this.dpr, 0, 0, this.scale * this.dpr, this.ox * this.dpr, this.oy * this.dpr);
     g.save();
     g.beginPath();
     g.roundRect(0, 0, W, H, 14);
     g.clip();
-    g.fillStyle = map.ground[0];
+    g.fillStyle = th.ground[0];
     g.fillRect(0, 0, W, H);
-    const rng = mulberry(map.id.length * 7919 + map.pts.length);
-    g.fillStyle = map.ground[1];
+    const rng = mulberry(map.id.length * 7919 + map.paths.flat().length);
+    g.fillStyle = th.ground[1];
     for (let i = 0; i < 70; i++) {
       g.beginPath();
       g.ellipse(rng() * W, rng() * H, 20 + rng() * 50, 10 + rng() * 25, rng() * 3, 0, Math.PI * 2);
       g.fill();
     }
-    const path = makePath(map.pts);
+    const paths = map.paths.filter((p) => p.length >= 2).map(makePath);
     const line = (w: number, color: string, dash?: number[]) => {
       g.beginPath();
-      map.pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+      for (const pts of map.paths) pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
       g.lineWidth = w;
       g.lineJoin = 'round';
       g.lineCap = 'round';
@@ -225,8 +249,8 @@ export class View {
       g.stroke();
     };
     line(PATH_W + 14, 'rgba(0,0,0,.12)');
-    line(PATH_W + 8, map.path[0]);
-    line(PATH_W - 2, map.path[1]);
+    line(PATH_W + 8, th.path[0]);
+    line(PATH_W - 2, th.path[1]);
     line(3, 'rgba(255,255,255,.25)', [10, 16]);
     g.setLineDash([]);
     // Little decorations, away from the path.
@@ -234,20 +258,20 @@ export class View {
       const x = 20 + rng() * (W - 40);
       const y = 20 + rng() * (H - 40);
       let near = Infinity;
-      for (let d = 0; d < path.len; d += 20) {
-        const p = pointOnPts(path, d);
-        near = Math.min(near, Math.hypot(p.x - x, p.y - y));
-      }
+      for (const path of paths)
+        for (let d = 0; d < path.len; d += 20) {
+          const p = pointOnPts(path, d);
+          near = Math.min(near, Math.hypot(p.x - x, p.y - y));
+        }
       if (near < PATH_W) continue;
-      const ch = map.deco[Math.floor(rng() * map.deco.length)];
+      const ch = th.deco[Math.floor(rng() * th.deco.length)];
       const size = 16 + rng() * 10;
-      g.globalAlpha = 0.85;
       const sp = this.emoji(ch, size);
-      const s = (sp.width / (this.scale * this.dpr));
+      const s = sp.width / (this.scale * this.dpr);
+      g.globalAlpha = 0.85;
       g.drawImage(sp, x - s / 2, y - s / 2, s, s);
       g.globalAlpha = 1;
     }
-    // The goal at the end of the path.
     g.restore();
     this.bg = c;
     this.bgFor = key;
@@ -274,11 +298,17 @@ export class View {
       case 'frost':
         this.fx.push({ kind: 'ring', x: ev.x, y: ev.y, r: ev.r, life: 0.5, max: 0.5 });
         break;
+      case 'flame':
+        if (this.fx.length < 300) this.fx.push({ kind: 'flame', x: ev.x, y: ev.y, r: ev.r, a: ev.a, cone: ev.cone, life: 0.22, max: 0.22 });
+        break;
       case 'zap':
         this.fx.push({ kind: 'zap', x: 0, y: 0, r: 0, life: 0.15, max: 0.15, pts: jag(ev.pts) });
         break;
       case 'snipe':
         this.fx.push({ kind: 'snipe', x: ev.x0, y: ev.y0, x1: ev.x1, y1: ev.y1, r: 0, life: 0.12, max: 0.12 });
+        break;
+      case 'coin':
+        this.fx.push({ kind: 'text', x: ev.x, y: ev.y, r: 0, life: 0.9, max: 0.9, text: `+${ev.value}` });
         break;
       case 'clang':
         if (this.fx.filter((f) => f.kind === 'clang').length < 6) this.fx.push({ kind: 'clang', x: ev.x, y: ev.y, r: 8, life: 0.2, max: 0.2 });
@@ -288,7 +318,7 @@ export class View {
   }
 
   floatText(x: number, y: number, text: string): void {
-    this.fx.push({ kind: 'text', x, y, r: 0, life: 1, max: 1, text });
+    this.fx.push({ kind: 'text', x, y, r: 0, life: 1.2, max: 1.2, text });
   }
 
   // ── Every frame ──────────────────────────────────────────────
@@ -300,20 +330,45 @@ export class View {
     g.drawImage(this.drawBackground(s.map), 0, 0);
     g.setTransform(this.scale * this.dpr, 0, 0, this.scale * this.dpr, this.ox * this.dpr, this.oy * this.dpr);
 
-    // Range circles
-    const circle = (x: number, y: number, r: number, ok = true) => {
+    const circle = (x: number, y: number, r: number, ok = true, color = '255,255,255') => {
       g.beginPath();
       g.arc(x, y, Math.min(r, 1400), 0, Math.PI * 2);
-      g.fillStyle = ok ? 'rgba(255,255,255,.16)' : 'rgba(255,60,60,.18)';
+      g.fillStyle = ok ? `rgba(${color},.16)` : 'rgba(255,60,60,.18)';
       g.fill();
       g.lineWidth = 2;
-      g.strokeStyle = ok ? 'rgba(255,255,255,.6)' : 'rgba(255,80,80,.7)';
+      g.strokeStyle = ok ? `rgba(${color},.6)` : 'rgba(255,80,80,.7)';
       g.stroke();
     };
-    if (sel && sel.stats.range < 2000) circle(sel.x, sel.y, sel.stats.range);
+    const helps = (k: TowerId) => TOWER[k].role !== 'attack';
+    if (sel && sel.eff.range > 0 && sel.eff.range < 2000) circle(sel.x, sel.y, sel.eff.range, true, helps(sel.kind) ? '255,220,120' : '255,255,255');
     if (ghost) {
       const st = TOWER[ghost.kind].base.range ?? 120;
-      if (st < 2000) circle(ghost.x, ghost.y, st, ghost.ok);
+      if (st > 0 && st < 2000) circle(ghost.x, ghost.y, st, ghost.ok, helps(ghost.kind) ? '255,220,120' : '255,255,255');
+    }
+
+    // Thorn piles
+    for (const p of s.piles) {
+      const ty = p.from.eff.type;
+      g.fillStyle = ty === 'sharp' ? '#4d6b2a' : ty === 'blast' ? '#a0442a' : '#59606b';
+      if (p.from.eff.hitSlow) {
+        g.save();
+        g.fillStyle = 'rgba(150,230,120,.4)';
+        g.beginPath();
+        g.ellipse(p.x, p.y + 2, 12, 7, 0, 0, Math.PI * 2);
+        g.fill();
+        g.restore();
+      }
+      for (let i = 0; i < 5; i++) {
+        const a = i * 1.26 + p.x;
+        const cx = p.x + Math.cos(a) * 5;
+        const cy = p.y + Math.sin(a) * 4;
+        g.beginPath();
+        g.moveTo(cx, cy - 6);
+        g.lineTo(cx - 3.5, cy + 3);
+        g.lineTo(cx + 3.5, cy + 3);
+        g.closePath();
+        g.fill();
+      }
     }
 
     // Towers
@@ -324,9 +379,8 @@ export class View {
       g.globalAlpha = 1;
     }
 
-    // Jellies (the furthest along drawn on top)
-    for (let i = 0; i < s.jellies.length; i++) {
-      const j = s.jellies[i];
+    // Jellies
+    for (const j of s.jellies) {
       const def = JELLY[j.kind];
       const sp = this.jellySprite(j.kind);
       const wob = Math.sin(this.time * (def.big ? 4 : 10) + j.id) * 0.07;
@@ -347,6 +401,14 @@ export class View {
         g.fill();
         g.globalAlpha = 1;
       }
+      if (j.burnUntil > s.t) {
+        g.globalAlpha = 0.5 + 0.3 * Math.sin(this.time * 25 + j.id);
+        g.fillStyle = '#ff7a2a';
+        g.beginPath();
+        g.ellipse(0, -def.r * 1.1, def.r * 0.35, def.r * 0.55, 0, 0, Math.PI * 2);
+        g.fill();
+        g.globalAlpha = 1;
+      }
       g.restore();
       if (def.big) {
         const w = def.r * 2;
@@ -356,6 +418,14 @@ export class View {
         g.fillStyle = f > 0.5 ? '#6fdc5a' : f > 0.25 ? '#ffc93c' : '#ff5a5a';
         g.fillRect(j.x - w / 2 + 1, j.y - def.r - 25, (w - 2) * f, 5);
       }
+    }
+
+    // Coin bags, bobbing
+    for (const c of s.coins) {
+      const bob = Math.sin(this.time * 5 + c.id) * 3;
+      g.globalAlpha = c.age > 5.5 ? 0.6 + 0.4 * Math.sin(this.time * 20) : 1;
+      this.icon('💰', 26, c.x, c.y + bob);
+      g.globalAlpha = 1;
     }
 
     // Bombs in the air
@@ -377,29 +447,42 @@ export class View {
       g.fill();
     }
 
-    // Darts and spikes
+    // Darts, spikes, bees and boomerangs
     for (const sh of s.shots) {
-      const a = Math.atan2(sh.vy, sh.vx);
+      if (sh.kind === 'bee') {
+        this.icon('🐝', 15, sh.x, sh.y);
+        continue;
+      }
       g.save();
       g.translate(sh.x, sh.y);
-      g.rotate(a);
-      if (sh.kind === 'dart') {
-        g.fillStyle = '#3f8f2a';
+      if (sh.kind === 'rang') {
+        g.rotate(this.time * 18);
+        g.strokeStyle = sh.type === 'heavy' ? '#8a929c' : '#b5651d';
+        g.lineWidth = 4;
+        g.lineCap = 'round';
         g.beginPath();
-        g.ellipse(0, 0, 8, 3, 0, 0, Math.PI * 2);
-        g.fill();
-        g.fillStyle = '#c6f28a';
-        g.beginPath();
-        g.arc(4, 0, 2, 0, Math.PI * 2);
-        g.fill();
+        g.arc(0, 0, 8, 0.3, Math.PI - 0.3);
+        g.stroke();
       } else {
-        g.fillStyle = sh.type === 'fire' ? '#ff7a2a' : '#2f6b2a';
-        g.beginPath();
-        g.moveTo(8, 0);
-        g.lineTo(-5, -3);
-        g.lineTo(-5, 3);
-        g.closePath();
-        g.fill();
+        g.rotate(Math.atan2(sh.vy, sh.vx));
+        if (sh.kind === 'dart') {
+          g.fillStyle = sh.type === 'heavy' ? '#59606b' : '#3f8f2a';
+          g.beginPath();
+          g.ellipse(0, 0, 8, 3, 0, 0, Math.PI * 2);
+          g.fill();
+          g.fillStyle = '#c6f28a';
+          g.beginPath();
+          g.arc(4, 0, 2, 0, Math.PI * 2);
+          g.fill();
+        } else {
+          g.fillStyle = sh.type === 'fire' ? '#ff7a2a' : sh.type === 'heavy' ? '#59606b' : '#2f6b2a';
+          g.beginPath();
+          g.moveTo(8, 0);
+          g.lineTo(-5, -3);
+          g.lineTo(-5, 3);
+          g.closePath();
+          g.fill();
+        }
       }
       g.restore();
     }
@@ -431,6 +514,19 @@ export class View {
           g.fillStyle = gr;
           g.beginPath();
           g.arc(f.x, f.y, f.r * (0.6 + k * 0.5), 0, Math.PI * 2);
+          g.fill();
+          break;
+        }
+        case 'flame': {
+          const gr = g.createRadialGradient(f.x, f.y, 4, f.x, f.y, f.r);
+          gr.addColorStop(0, 'rgba(255,250,200,.95)');
+          gr.addColorStop(0.45, 'rgba(255,170,40,.8)');
+          gr.addColorStop(1, 'rgba(230,60,20,0)');
+          g.fillStyle = gr;
+          g.beginPath();
+          g.moveTo(f.x, f.y);
+          g.arc(f.x, f.y, f.r * (0.7 + k * 0.4), f.a! - f.cone!, f.a! + f.cone!);
+          g.closePath();
           g.fill();
           break;
         }
@@ -476,6 +572,7 @@ export class View {
         case 'text':
           g.font = 'bold 22px system-ui, sans-serif';
           g.textAlign = 'center';
+          g.textBaseline = 'alphabetic';
           g.fillStyle = '#ffe066';
           g.strokeStyle = 'rgba(0,0,0,.5)';
           g.lineWidth = 4;
@@ -487,38 +584,108 @@ export class View {
     g.globalAlpha = 1;
   }
 
+  /** The map editor: the map as it will look, plus the points you put down. */
+  drawEditor(map: MapDef, raw: Pt[][], active: number, hover: Pt | null): void {
+    const g = this.ctx;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.drawImage(this.drawBackground(map), 0, 0);
+    g.setTransform(this.scale * this.dpr, 0, 0, this.scale * this.dpr, this.ox * this.dpr, this.oy * this.dpr);
+    g.strokeStyle = 'rgba(0,0,0,.08)';
+    g.lineWidth = 1;
+    g.beginPath();
+    for (let x = 0; x <= W; x += 40) {
+      g.moveTo(x, 0);
+      g.lineTo(x, H);
+    }
+    for (let y = 0; y <= H; y += 40) {
+      g.moveTo(0, y);
+      g.lineTo(W, y);
+    }
+    g.stroke();
+    const colors = ['#ff5fa8', '#3cc8e8', '#ffd23f'];
+    const label = (x: number, y: number, text: string) => {
+      x = Math.max(32, Math.min(W - 32, x));
+      y = Math.max(14, Math.min(H - 14, y));
+      g.fillStyle = 'rgba(20,14,36,.8)';
+      g.beginPath();
+      g.roundRect(x - 30, y - 11, 60, 22, 11);
+      g.fill();
+      g.fillStyle = '#fff';
+      g.font = 'bold 13px system-ui, sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(text, x, y + 0.5);
+    };
+    raw.forEach((pts, pi) => {
+      const c = colors[pi % colors.length];
+      if (pi === active && hover && pts.length) {
+        g.setLineDash([8, 8]);
+        g.strokeStyle = c;
+        g.lineWidth = 3;
+        g.beginPath();
+        g.moveTo(pts[pts.length - 1][0], pts[pts.length - 1][1]);
+        g.lineTo(hover[0], hover[1]);
+        g.stroke();
+        g.setLineDash([]);
+      }
+      const full = map.paths[pi];
+      if (full && full.length >= 2) {
+        label(full[0][0], full[0][1], raw.length > 1 ? `Start ${pi + 1}` : 'Start');
+        label(full[full.length - 1][0], full[full.length - 1][1], 'End');
+      }
+      pts.forEach(([x, y], i) => {
+        g.beginPath();
+        g.arc(x, y, pi === active ? 10 : 7, 0, Math.PI * 2);
+        g.fillStyle = c;
+        g.fill();
+        g.lineWidth = 2;
+        g.strokeStyle = '#fff';
+        g.stroke();
+        g.fillStyle = '#fff';
+        g.font = 'bold 11px system-ui, sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText(String(i + 1), x, y + 0.5);
+      });
+    });
+    if (hover) {
+      g.beginPath();
+      g.arc(hover[0], hover[1], 6, 0, Math.PI * 2);
+      g.fillStyle = 'rgba(255,255,255,.8)';
+      g.fill();
+    }
+  }
+
   private drawTower(t: Tower, selected: boolean): void {
     const g = this.ctx;
     const def = TOWER[t.kind];
     const r = def.r;
-    const kick = t.stats && t.stats.rate ? Math.max(0, (t.cd / t.stats.rate - 0.85) / 0.15) : 0;
+    const rate = t.eff?.rate ?? 0;
+    const kick = rate ? Math.max(0, (t.cd / rate - 0.85) / 0.15) : 0;
     g.fillStyle = 'rgba(0,0,0,.22)';
     g.beginPath();
     g.ellipse(t.x, t.y + r * 0.55, r * 1.05, r * 0.5, 0, 0, Math.PI * 2);
     g.fill();
     g.beginPath();
     g.arc(t.x, t.y, r, 0, Math.PI * 2);
-    g.fillStyle = selected ? '#fff3b0' : '#f4efe2';
+    g.fillStyle = selected ? '#fff3b0' : def.role === 'money' ? '#fff4c9' : def.role === 'support' ? '#e4f3df' : '#f4efe2';
     g.fill();
     g.lineWidth = 3;
-    g.strokeStyle = selected ? '#f7b52d' : 'rgba(80,60,40,.55)';
+    g.strokeStyle = selected ? '#f7b52d' : def.role === 'money' ? '#d9a521' : 'rgba(80,60,40,.55)';
     g.stroke();
-    // Which way it's aiming
-    if (t.kind !== 'tree' && t.kind !== 'frost' && t.kind !== 'cactus') {
+    if (['frog', 'roo', 'crab', 'dragon', 'orb', 'owl'].includes(t.kind)) {
       g.fillStyle = 'rgba(80,60,40,.6)';
       g.beginPath();
       g.arc(t.x + Math.cos(t.angle) * (r + 1), t.y + Math.sin(t.angle) * (r + 1), 3.5, 0, Math.PI * 2);
       g.fill();
     }
-    const size = r * 1.7 * (1 + kick * 0.12);
-    const sp = this.emoji(def.icon, size);
+    const sp = this.emoji(def.icon, r * 1.7 * (1 + kick * 0.12));
     const s = sp.width / (this.scale * this.dpr);
     g.drawImage(sp, t.x - s / 2, t.y - s / 2 - kick * 2, s, s);
-    // Upgrade pips
     const pips = (n: number, side: number, color: string) => {
       for (let i = 0; i < n; i++) {
         g.beginPath();
-        g.arc(t.x + side * (r * 0.5 + i * 7) - (side < 0 ? 0 : 0), t.y + r + 4, 3, 0, Math.PI * 2);
+        g.arc(t.x + side * (r * 0.45 + i * 6.5), t.y + r + 4, 3, 0, Math.PI * 2);
         g.fillStyle = color;
         g.fill();
         g.lineWidth = 1;
@@ -531,18 +698,9 @@ export class View {
   }
 }
 
-function pointOnPts(p: ReturnType<typeof makePath>, d: number): { x: number; y: number } {
-  let i = 1;
-  while (i < p.cum.length - 1 && p.cum[i] < d) i++;
-  const [ax, ay] = p.pts[i - 1];
-  const [bx, by] = p.pts[i];
-  const f = Math.min(1, Math.max(0, (d - p.cum[i - 1]) / (p.cum[i] - p.cum[i - 1] || 1)));
-  return { x: ax + (bx - ax) * f, y: ay + (by - ay) * f };
-}
-
 /** A jagged lightning line through the points. */
-function jag(pts: [number, number][]): [number, number][] {
-  const out: [number, number][] = [pts[0]];
+function jag(pts: Pt[]): Pt[] {
+  const out: Pt[] = [pts[0]];
   for (let i = 1; i < pts.length; i++) {
     const [ax, ay] = pts[i - 1];
     const [bx, by] = pts[i];
@@ -559,17 +717,19 @@ function jag(pts: [number, number][]): [number, number][] {
 export function drawMapPreview(c: HTMLCanvasElement, map: MapDef): void {
   const g = c.getContext('2d')!;
   const k = c.width / W;
+  const th = THEMES[map.theme];
   g.setTransform(k, 0, 0, k, 0, 0);
-  g.fillStyle = map.ground[0];
+  g.fillStyle = th.ground[0];
   g.fillRect(0, 0, W, H);
   g.beginPath();
-  map.pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+  for (const pts of map.paths) pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
   g.lineJoin = 'round';
+  g.lineCap = 'round';
   g.lineWidth = PATH_W + 10;
-  g.strokeStyle = map.path[0];
+  g.strokeStyle = th.path[0];
   g.stroke();
   g.lineWidth = PATH_W - 4;
-  g.strokeStyle = map.path[1];
+  g.strokeStyle = th.path[1];
   g.stroke();
 }
 
