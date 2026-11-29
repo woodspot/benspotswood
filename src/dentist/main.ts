@@ -143,6 +143,18 @@ function toothPath(t: Tooth, pointy: boolean): string {
   return `M${x0} ${a} L${x1} ${a} L${x1} ${t.y1 - s * r} Q${x1} ${t.y1} ${x1 - r} ${t.y1} L${x0 + r} ${t.y1} Q${x0} ${t.y1} ${x0} ${t.y1 - s * r} Z`;
 }
 
+/** The mouth shut, smiling, before "Open wide!". */
+function closedSvg(p: Patient): string {
+  return `<svg class="closed-svg" viewBox="0 0 200 90" style="width:${Math.min(mouthWidth() * 0.6, 360)}px" aria-hidden="true">
+    <path d="M14 40 Q50 12 86 20 Q100 27 114 20 Q150 12 186 40 Q100 52 14 40 Z" fill="${p.lips}"/>
+    <path d="M14 40 Q50 12 86 20 Q100 27 114 20 Q150 12 186 40 Q100 52 14 40 Z" fill="#000" opacity=".14"/>
+    <path d="M14 40 Q100 54 186 40 Q162 84 100 84 Q38 84 14 40 Z" fill="${p.lips}"/>
+    <path d="M10 39 Q100 56 190 39" stroke="#5c1426" stroke-width="4.5" fill="none" stroke-linecap="round"/>
+    <ellipse cx="72" cy="66" rx="22" ry="5" fill="#fff" opacity=".3"/>
+    <ellipse cx="66" cy="27" rx="12" ry="3" fill="#fff" opacity=".25"/>
+  </svg>`;
+}
+
 function mouthSvg(p: Patient, teeth: Record<'top' | 'bottom', Tooth[]>): string {
   const gum = (row: Tooth[], top: boolean) => {
     const pts = row.map((t) => `${t.cx} ${t.y0 + (top ? -6 : 6)}`);
@@ -258,7 +270,7 @@ function startPatient(): void {
   stage().className = 'stage';
   stage().innerHTML = `
     <div class="patient"><span class="face">${drawing(patient.e)}</span></div>
-    <div class="mouth">${mouthSvg(patient, teeth)}</div>
+    <div class="mouth">${closedSvg(patient)}${mouthSvg(patient, teeth)}</div>
     <div class="tray">${TOOLS.map((t) => `<button class="tool-btn${t.id === tool ? ' on' : ''}" data-tool="${t.id}" aria-label="${t.name}">${TOOL_SVG[t.id]}</button>`).join('')}</div>
     <div id="tool" class="tool" hidden></div>`;
   const probs = stage().querySelector<SVGGElement>('.probs')!;

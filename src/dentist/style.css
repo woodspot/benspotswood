@@ -1,6 +1,7 @@
 @import '../kids/kids.css';
 
 /* A bright dentist's room: mint walls and the big lamp shining down. */
+html { background: #e4f7f3; }
 body { background: linear-gradient(#7fd9cf, #b6ebe4 55%, #e4f7f3); }
 .lamp {
   position: fixed; left: 50%; top: -30vh; width: 120vw; height: 90vh; transform: translateX(-50%); pointer-events: none;
@@ -32,11 +33,14 @@ body { background: linear-gradient(#7fd9cf, #b6ebe4 55%, #e4f7f3); }
 
 /* The mouth */
 .mouth { flex: 1; min-height: 0; width: 100%; display: grid; place-items: center; }
+.mouth > svg { grid-area: 1 / 1; }
+.closed-svg { height: auto; transition: opacity .2s, transform .3s; filter: drop-shadow(0 6px 6px rgba(0,0,0,.12)); }
+.mouth.open .closed-svg { opacity: 0; transform: scale(1.3, .4); pointer-events: none; }
 .mouth-svg {
   height: auto; overflow: visible;
-  transform: scaleY(.08); transition: transform .6s cubic-bezier(.3,1.5,.5,1); filter: drop-shadow(0 10px 10px rgba(0,0,0,.15));
+  transform: scale(.45, .2); opacity: 0; transition: transform .6s cubic-bezier(.3,1.5,.5,1), opacity .2s; filter: drop-shadow(0 10px 10px rgba(0,0,0,.15));
 }
-.mouth.open .mouth-svg { transform: none; }
+.mouth.open .mouth-svg { transform: none; opacity: 1; }
 .germ-body { animation: germ .9s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: center; }
 @keyframes germ { from { transform: translateY(-3px) rotate(-8deg); } to { transform: translateY(3px) rotate(8deg); } }
 .p-germ.gone { animation: germGone .5s ease-in forwards; transform-box: fill-box; transform-origin: center; }
