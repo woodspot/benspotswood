@@ -1,7 +1,7 @@
 // Nova Frontier: the game world. No drawing here, so it can run headless in tests.
 import {
   BUILDINGS, BKind, Cost, DT, HERO_XP, LOST, MAX_SUPPLY, PLAYER, Res, TECHS, TEAM_COLORS, TEAM_NAMES, TILE, Tag, TechId,
-  UNITS, UnitKind, WILD, heroAtk, heroHp, heroLevelFor, mulberry32,
+  UNITS, UPGRADES, UnitKind, WILD, heroAtk, heroHp, heroLevelFor, mulberry32, stationName, techCost, techTime,
 } from './data';
 import { BUSH, GameMap, GRASS, Pt, TREE } from './map';
 import { Rect, findPath, nearestFree } from './path';
@@ -13,7 +13,9 @@ export type Order =
   | { t: 'gather'; tx: number; ty: number }
   | { t: 'ret' }
   | { t: 'build'; id: number }
-  | { t: 'hold' };
+  | { t: 'hold' }
+  | { t: 'patrol'; x0: number; y0: number; x1: number; y1: number; leg: number }
+  | { t: 'explore'; tx: number; ty: number };
 
 export interface Unit {
   id: number;
@@ -52,10 +54,16 @@ export interface Unit {
   lastX: number;
   lastY: number;
   swing: number;
+  /** Most hull it can have (grows with the flagship's level and some upgrades). */
+  mhp: number;
+  /** A fighter's Carrier. */
+  parent: number;
+  /** When a Carrier can launch its next fighter, or a Tender repair next. */
+  launchAt: number;
   dead: boolean;
 }
 
-export interface QItem { kind: UnitKind | TechId; tech: boolean; t: number; total: number }
+export interface QItem { kind: UnitKind | TechId | 'up'; tech: boolean; up?: boolean; t: number; total: number; cost: Cost }
 
 export interface Bld {
   id: number;
@@ -75,6 +83,8 @@ export interface Bld {
   cd: number;
   /** Which way a turret points. */
   ang: number;
+  /** Station level (1 to 3), raised with upgrades. */
+  level: number;
   flash: number;
   seen: boolean;
   dead: boolean;
@@ -82,7 +92,7 @@ export interface Bld {
 
 export type Ent = Unit | Bld;
 
-export interface Shot { x: number; y: number; target: number; dmg: number; team: number; from: number; tags: Partial<Record<Tag, number>>; speed: number; sx: number; sy: number }
+export interface Shot { x: number; y: number; target: number; dmg: number; team: number; from: number; base: number; bonus: Partial<Record<Tag, number>>; splash: number; speed: number; sx: number; sy: number }
 export interface Fx { x: number; y: number; t: number; life: number; kind: 'puff' | 'hit' | 'ring' | 'text' | 'dust' | 'beam'; text?: string; color?: string; r?: number; x2?: number; y2?: number }
 export interface Player { team: number; res: Cost; techs: TechId[]; ai: boolean; alive: boolean; gather: number; name: string; color: string }
 export interface Ev { t: string; x?: number; y?: number; team?: number; text?: string; kind?: string; id?: number }
@@ -131,6 +141,10 @@ export interface State {
   hash: Map<number, Unit[]>;
   heroes: Unit[];
   mapDirty: boolean;
+  /** Unexplored tiles an explorer couldn't reach, so nobody keeps trying. */
+  noExplore: Set<number>;
+  /** Which fleets have Repair Nanites (worked out each tick). */
+  regen: boolean[];
 }
 
 const CELL = 64;
@@ -153,7 +167,7 @@ export function newState(map: GameMap, teams: { team: number; ai: boolean }[], o
     map, occ: new Int32Array(map.w * map.h), units: [], blds: [], shots: [], fx: [], players, byId: new Map(), nextId: 1,
     time: 0, tick: 0, vis: new Uint8Array(map.w * map.h), revealAll: false, events: [], rng: mulberry32((opts.seed ?? map.seed) * 31 + 5),
     over: null, overText: '', stats: { gathered: { food: 0, wood: 0 }, trained: {}, built: {}, kills: 0, lost: 0, campsDown: 0 },
-    heroOk: opts.heroOk ?? true, heroXp, mission: null, brains: [], alertAt: -99, pathsThisTick: 0, hash: new Map(), heroes: [], mapDirty: true,
+    heroOk: opts.heroOk ?? true, heroXp, mission: null, brains: [], alertAt: -99, pathsThisTick: 0, hash: new Map(), heroes: [], mapDirty: true, noExplore: new Set(), regen: [],
   };
 }
 
@@ -192,10 +206,12 @@ export function addUnit(s: State, team: number, kind: UnitKind, x: number, y: nu
   const level = kind === 'fox' ? heroLevelFor(s.heroXp[team] ?? 0) : 1;
   const u: Unit = {
     id: s.nextId++, team, kind, unit: true, x, y, px: x, py: y, hp: kind === 'fox' ? heroHp(level) : UNITS[kind].hp, cd: 0,
-    order: { t: 'idle' }, path: [], goal: null, goalPt: null, needPath: false, repathAt: 0, carry: 0, carryRes: null, gtx: -1, gty: -1,
+    order: { t: 'idle' }, path: [], goal: null, goalPt: null, needPath: false, repathAt: 0, carry: 0, carryRes: null, gtx: -1, gty: -1, mhp: 0, parent: 0, launchAt: 0,
     xp: kind === 'fox' ? s.heroXp[team] ?? 0 : 0, level, home: team === WILD ? { x, y } : null, face: 1, ang: team === PLAYER ? -Math.PI / 2 : Math.PI / 2, flash: 0, buff: 0, abilityCd: 0,
     scanAt: s.time + ((s.nextId * 7) % 13) / 30, hitBy: 0, stuck: 0, checkAt: 0, lastX: x, lastY: y, swing: 0, dead: false,
   };
+  u.mhp = baseHp(s, u);
+  u.hp = u.mhp;
   s.units.push(u);
   s.byId.set(u.id, u);
   return u;
@@ -205,7 +221,7 @@ export function addBld(s: State, team: number, kind: BKind, tx: number, ty: numb
   const d = BUILDINGS[kind];
   const b: Bld = {
     id: s.nextId++, team, kind, unit: false, tx, ty, x: (tx + d.size / 2) * TILE, y: (ty + d.size / 2) * TILE, size: d.size,
-    hp: done ? d.hp : Math.max(1, d.hp * 0.1), done, progress: done ? d.time : 0, queue: [], rally: null, cd: 0, ang: -Math.PI / 2, flash: 0, seen: false, dead: false,
+    hp: done ? d.hp : Math.max(1, d.hp * 0.1), done, progress: done ? d.time : 0, queue: [], rally: null, cd: 0, ang: -Math.PI / 2, level: 1, flash: 0, seen: false, dead: false,
   };
   for (let y = ty; y < ty + d.size; y++) for (let x = tx; x < tx + d.size; x++) {
     if (x >= 0 && y >= 0 && x < s.map.w && y < s.map.h) {
@@ -241,37 +257,78 @@ export function placeStart(s: State, team: number, at: Pt, workers = 5): Bld {
 }
 
 // ---------- stats that change with upgrades ----------
-const has = (s: State, team: number, t: TechId) => s.players[team].techs.includes(t);
-export function maxHp(u: Unit): number { return u.kind === 'fox' ? heroHp(u.level) : UNITS[u.kind].hp; }
-export function bMaxHp(b: Bld): number { return BUILDINGS[b.kind].hp; }
+/** How many levels of a research a fleet has. */
+export function techLevel(s: State, team: number, t: TechId): number {
+  let n = 0;
+  for (const x of s.players[team].techs) if (x === t) n++;
+  return n;
+}
+const has = (s: State, team: number, t: TechId) => techLevel(s, team, t) > 0;
+const BEAM = new Set<UnitKind>(['spear', 'hare', 'ram', 'fox', 'fighter']);
+const MISSILE = new Set<UnitKind>(['sling', 'bomber']);
+const warship = (u: Unit) => u.kind !== 'worker' && u.team < WILD;
+
+function baseHp(s: State, u: Unit): number {
+  if (u.kind === 'fox') return heroHp(u.level);
+  return UNITS[u.kind].hp + (u.kind === 'spear' && has(s, u.team, 'lance') ? 40 : 0);
+}
+export function maxHp(u: Unit): number { return u.mhp || UNITS[u.kind].hp; }
+export function bMaxHp(b: Bld): number { return Math.round(BUILDINGS[b.kind].hp * (1 + 0.4 * (b.level - 1))); }
 export function unitAtk(s: State, u: Unit): number {
   let a = u.kind === 'fox' ? heroAtk(u.level) : UNITS[u.kind].atk;
-  if (has(s, u.team, 'claws') && (u.kind === 'spear' || u.kind === 'hare' || u.kind === 'ram' || u.kind === 'fox')) a += 2;
-  if (has(s, u.team, 'acorns') && u.kind === 'sling') a += 2;
+  if (u.team < WILD) {
+    if (BEAM.has(u.kind)) a += 2 * techLevel(s, u.team, 'claws');
+    if (MISSILE.has(u.kind)) a += 2 * techLevel(s, u.team, 'acorns');
+  }
   if (u.kind !== 'fox' && s.heroes.some((h) => h.team === u.team && Math.hypot(h.x - u.x, h.y - u.y) < 180)) a *= 1.1;
   if (u.buff > s.time) a *= 1.3;
   return a;
 }
 export function unitRange(s: State, u: Unit): number {
-  return UNITS[u.kind].range + (u.kind === 'sling' && has(s, u.team, 'acorns') ? 25 : 0);
+  let r = UNITS[u.kind].range;
+  if (u.team < WILD && MISSILE.has(u.kind)) r += 15 * techLevel(s, u.team, 'acorns');
+  if (u.kind === 'spear' && has(s, u.team, 'lance')) r += 16;
+  return r;
 }
 export function unitArmor(s: State, u: Unit): number {
-  return UNITS[u.kind].armor + (u.kind !== 'worker' && u.team < WILD && has(s, u.team, 'hides') ? 1 : 0);
+  return UNITS[u.kind].armor + (warship(u) ? techLevel(s, u.team, 'hides') : 0);
 }
 export function unitSpeed(s: State, u: Unit): number {
-  return UNITS[u.kind].speed * (u.buff > s.time ? 1.15 : 1);
+  let v = UNITS[u.kind].speed;
+  if (warship(u)) v *= 1 + 0.08 * techLevel(s, u.team, 'thrusters');
+  if (u.kind === 'hare' && has(s, u.team, 'afterburn')) v *= 1.25;
+  return v * (u.buff > s.time ? 1.15 : 1);
 }
-export const carryCap = (s: State, team: number) => (has(s, team, 'baskets') ? 15 : 10);
-export function towerAtk(s: State, b: Bld): number { return (BUILDINGS[b.kind].atk ?? 0) + (has(s, b.team, 'acorns') ? 2 : 0); }
-export function towerRange(s: State, b: Bld): number { return (BUILDINGS[b.kind].range ?? 0) + (has(s, b.team, 'acorns') ? 25 : 0); }
+export const carryCap = (s: State, team: number) => 10 + 4 * techLevel(s, team, 'baskets');
+export function bArmor(s: State, b: Bld): number {
+  return BUILDINGS[b.kind].armor + 2 * (b.level - 1) + (b.team < WILD ? 2 * techLevel(s, b.team, 'fort') : 0);
+}
+/** Turrets, and Command Stations once upgraded, shoot. */
+export const armed = (b: Bld) => !!BUILDINGS[b.kind].atk || (b.kind === 'hall' && b.level >= 2);
+export function towerAtk(s: State, b: Bld): number {
+  const base = b.kind === 'hall' ? (b.level >= 3 ? 18 : 10) : (BUILDINGS[b.kind].atk ?? 0) + 6 * (b.level - 1);
+  return base + 2 * techLevel(s, b.team, 'acorns') + 3 * techLevel(s, b.team, 'fort');
+}
+export function towerRange(s: State, b: Bld): number {
+  const base = b.kind === 'hall' ? (b.level >= 3 ? 230 : 190) : (BUILDINGS[b.kind].range ?? 0) + 30 * (b.level - 1);
+  return base + 15 * techLevel(s, b.team, 'acorns');
+}
+const towerRate = (b: Bld) => (b.kind === 'hall' ? 1.3 : b.kind === 'tower' && b.level >= 3 ? 0.85 : BUILDINGS[b.kind].rate ?? 1);
+export function supplyOf(b: Bld): number {
+  if (b.kind === 'house') return b.level > 1 ? 11 : 6;
+  if (b.kind === 'hall') return 10 + 4 * (b.level - 1);
+  return BUILDINGS[b.kind].supply;
+}
+/** How many fighters a Carrier keeps. */
+export const hangarSize = (s: State, team: number) => (has(s, team, 'hangar') ? 6 : 4);
 
 export function supply(s: State, team: number): { used: number; cap: number } {
   let used = 0, cap = 0;
   for (const u of s.units) if (u.team === team && !u.dead) used += UNITS[u.kind].supply;
   for (const b of s.blds) {
     if (b.team !== team || b.dead) continue;
-    if (b.done) cap += BUILDINGS[b.kind].supply;
-    for (const q of b.queue) if (!q.tech) used += UNITS[q.kind as UnitKind].supply;
+    if (b.done) cap += supplyOf(b);
+    for (const q of b.queue) if (!q.tech && !q.up) used += UNITS[q.kind as UnitKind].supply;
   }
   return { used, cap: Math.min(MAX_SUPPLY, cap) };
 }
@@ -504,7 +561,7 @@ function bonusFor(bonus: Partial<Record<Tag, number>>, e: Ent): number {
 
 export function hurt(s: State, e: Ent, raw: number, team: number, fromId: number) {
   if (e.dead) return;
-  const armor = e.unit ? unitArmor(s, e) : BUILDINGS[e.kind].armor;
+  const armor = e.unit ? unitArmor(s, e) : bArmor(s, e);
   const dmg = Math.max(1, raw - armor);
   e.hp -= dmg;
   e.flash = 0.15;
@@ -517,7 +574,7 @@ export function hurt(s: State, e: Ent, raw: number, team: number, fromId: number
     e.hitBy = fromId;
     if (from && from.unit && !from.dead) {
       // Fight back, and call nearby friends.
-      if (canFight(e) && (e.order.t === 'idle' || (e.order.t === 'move' && e.order.amove))) setAttack(e, from.id, e.order.t === 'move' ? e.order : undefined);
+      if (canFight(e) && (e.order.t === 'idle' || e.order.t === 'patrol' || (e.order.t === 'move' && e.order.amove))) setAttack(e, from.id, e.order.t === 'idle' ? undefined : e.order);
       for (const o of unitsNear(s, e.x, e.y, 170)) {
         if (o.team === e.team && canFight(o) && o.order.t === 'idle') setAttack(o, from.id);
       }
@@ -526,7 +583,7 @@ export function hurt(s: State, e: Ent, raw: number, team: number, fromId: number
   if (e.hp <= 0) kill(s, e, team);
 }
 
-const canFight = (u: Unit) => u.kind !== 'worker' && u.team !== LOST;
+const canFight = (u: Unit) => u.kind !== 'worker' && !UNITS[u.kind].unarmed && u.team !== LOST;
 
 function xpValue(e: Ent): number {
   if (!e.unit) return 25;
@@ -557,6 +614,7 @@ export function giveXp(s: State, h: Unit, n: number) {
   if (lv > h.level) {
     const gain = heroHp(lv) - heroHp(h.level);
     h.level = lv;
+    h.mhp = heroHp(lv);
     h.hp += gain;
     s.fx.push({ x: h.x, y: h.y, t: 0, life: 1.2, kind: 'ring', color: '#ffd54a', r: 60 });
     s.fx.push({ x: h.x, y: h.y - 30, t: 0, life: 1.6, kind: 'text', text: `Level ${lv}!`, color: '#ffd54a' });
@@ -566,7 +624,7 @@ export function giveXp(s: State, h: Unit, n: number) {
 export const nextLevelXp = (lv: number) => HERO_XP[lv] ?? null;
 
 function setAttack(u: Unit, id: number, then?: Order, hold = false) {
-  u.order = { t: 'attack', id, hold, then: then && then.t === 'move' ? then : undefined };
+  u.order = { t: 'attack', id, hold, then: then && (then.t === 'move' || then.t === 'patrol') ? then : undefined };
   stopMoving(u);
 }
 
@@ -591,10 +649,14 @@ function acquire(s: State, u: Unit, radius: number): Ent | null {
 function swingAt(s: State, u: Unit, t: Ent) {
   const d = UNITS[u.kind];
   u.cd = d.rate;
+  // A Carrier doesn't shoot: its fighters do.
+  if (u.kind === 'carrier') return;
   u.swing = 0.2;
-  const dmg = unitAtk(s, u) * bonusFor(d.bonus, t);
+  const base = unitAtk(s, u);
+  const dmg = base * bonusFor(d.bonus, t);
   if (d.shot) {
-    s.shots.push({ x: u.x, y: u.y - 6, sx: u.x, sy: u.y - 6, target: t.id, dmg, team: u.team, from: u.id, tags: {}, speed: 380 });
+    const splash = d.splash ? d.splash * (has(s, u.team, 'cluster') ? 1.4 : 1) : 0;
+    s.shots.push({ x: u.x, y: u.y, sx: u.x, sy: u.y, target: t.id, dmg, team: u.team, from: u.id, base, bonus: d.bonus, splash, speed: splash ? 260 : 380 });
     s.events.push({ t: 'shoot', x: u.x, y: u.y, team: u.team });
   } else {
     hurt(s, t, dmg, u.team, u.id);
@@ -613,6 +675,10 @@ function updateUnit(s: State, u: Unit) {
   const o = u.order;
   const scan = s.time >= u.scanAt;
   if (scan) u.scanAt = s.time + 0.4;
+  if (u.hp < u.mhp && s.regen[u.team] && u.kind !== 'worker') u.hp = Math.min(u.mhp, u.hp + 1.2 * DT);
+  if (u.kind === 'carrier') carrierStep(s, u);
+  if (u.kind === 'fighter' && fighterStep(s, u)) return;
+  if (def.heal && s.time >= u.launchAt) repairStep(s, u, def.heal);
 
   // Wild critters guard their home and won't chase too far.
   if (u.home && o.t === 'attack' && Math.hypot(u.x - u.home.x, u.y - u.home.y) > 330) {
@@ -662,6 +728,9 @@ function updateUnit(s: State, u: Unit) {
         if (o.then && o.then.t === 'move') {
           u.order = o.then;
           goTo(s, u, tileRect(o.then.x, o.then.y), { x: o.then.x, y: o.then.y });
+        } else if (o.then && o.then.t === 'patrol') {
+          u.order = o.then;
+          stopMoving(u);
         } else {
           u.order = o.hold ? { t: 'hold' } : { t: 'idle' };
           stopMoving(u);
@@ -694,6 +763,21 @@ function updateUnit(s: State, u: Unit) {
       }
       break;
     }
+    case 'patrol': {
+      if (scan && canFight(u)) {
+        const t = acquire(s, u, def.sight * TILE * 0.8);
+        if (t) { setAttack(u, t.id, o); break; }
+      }
+      const tx = o.leg ? o.x1 : o.x0, ty = o.leg ? o.y1 : o.y0;
+      if (!u.goal && !u.needPath) goTo(s, u, tileRect(tx, ty), { x: tx, y: ty });
+      const done = follow(s, u);
+      if (done || u.stuck >= 5 || (u.stuck >= 2 && Math.hypot(u.x - tx, u.y - ty) < 60)) {
+        o.leg = o.leg ? 0 : 1;
+        stopMoving(u);
+      }
+      break;
+    }
+    case 'explore': exploreStep(s, u, o); break;
     case 'gather': gatherStep(s, u, o); break;
     case 'ret': returnStep(s, u); break;
     case 'build': buildStep(s, u, o); break;
@@ -791,7 +875,7 @@ function returnStep(s: State, u: Unit) {
   }
   if (gapTo(s, u, b) <= REACH) {
     const p = s.players[u.team];
-    const n = u.carry * p.gather;
+    const n = u.carry * p.gather * (b.kind === 'store' && b.level > 1 ? 1.15 : 1);
     p.res[u.carryRes ?? 'wood'] += n;
     if (u.team === PLAYER) s.stats.gathered[u.carryRes ?? 'wood'] += u.carry;
     if (u.team === PLAYER) s.fx.push({ x: u.x, y: u.y - 18, t: 0, life: 0.9, kind: 'text', text: `+${u.carry}`, color: u.carryRes === 'food' ? '#7ff3ff' : '#ffb870' });
@@ -830,7 +914,7 @@ function buildStep(s: State, u: Unit, o: { id: number }) {
 function finishBuilding(s: State, b: Bld) {
   b.done = true;
   b.progress = BUILDINGS[b.kind].time;
-  b.hp = Math.min(BUILDINGS[b.kind].hp, b.hp + 2);
+  b.hp = Math.min(bMaxHp(b), b.hp + 2);
   s.events.push({ t: 'built', x: b.x, y: b.y, team: b.team, kind: b.kind });
   if (b.team === PLAYER) s.stats.built[b.kind] = (s.stats.built[b.kind] ?? 0) + 1;
 }
@@ -856,9 +940,18 @@ function updateBld(s: State, b: Bld) {
     q.t += DT;
     if (q.t >= q.total) {
       b.queue.shift();
-      if (q.tech) {
-        s.players[b.team].techs.push(q.kind as TechId);
-        s.events.push({ t: 'research', team: b.team, kind: q.kind, x: b.x, y: b.y });
+      if (q.up) {
+        const before = bMaxHp(b);
+        b.level++;
+        b.hp += bMaxHp(b) - before;
+        s.fx.push({ x: b.x, y: b.y, t: 0, life: 1, kind: 'ring', color: '#9ff3ff', r: b.size * 30 });
+        s.events.push({ t: 'upgraded', team: b.team, kind: b.kind, x: b.x, y: b.y, text: stationName(b.kind, b.level) });
+      } else if (q.tech) {
+        const id = q.kind as TechId;
+        s.players[b.team].techs.push(id);
+        // Phase Lances make every Lancer tougher straight away.
+        if (id === 'lance') for (const x of s.units) if (x.team === b.team && x.kind === 'spear') { x.mhp = baseHp(s, x); x.hp += 40; }
+        s.events.push({ t: 'research', team: b.team, kind: q.kind, x: b.x, y: b.y, text: `${TECHS[id].name}${TECHS[id].max > 1 ? ' ' + techLevel(s, b.team, id) : ''}` });
       } else {
         const p = spawnSpot(s, b);
         const u = addUnit(s, b.team, q.kind as UnitKind, p.x, p.y);
@@ -872,7 +965,7 @@ function updateBld(s: State, b: Bld) {
       }
     }
   }
-  if (BUILDINGS[b.kind].atk) {
+  if (armed(b)) {
     b.cd -= DT;
     if (b.cd <= 0) {
       const r = towerRange(s, b);
@@ -883,9 +976,10 @@ function updateBld(s: State, b: Bld) {
         if (d <= r && d < bd) { bd = d; best = o; }
       }
       if (best) {
-        b.cd = BUILDINGS[b.kind].rate ?? 1;
+        b.cd = towerRate(b);
         b.ang = Math.atan2(best.y - b.y, best.x - b.x);
-        s.shots.push({ x: b.x + Math.cos(b.ang) * 24, y: b.y + Math.sin(b.ang) * 24, sx: b.x, sy: b.y, target: best.id, dmg: towerAtk(s, b), team: b.team, from: b.id, tags: {}, speed: 420 });
+        const dmg = towerAtk(s, b);
+        s.shots.push({ x: b.x + Math.cos(b.ang) * 24, y: b.y + Math.sin(b.ang) * 24, sx: b.x, sy: b.y, target: best.id, dmg, team: b.team, from: b.id, base: dmg, bonus: {}, splash: 0, speed: 420 });
         s.events.push({ t: 'shoot', x: b.x, y: b.y, team: b.team });
       }
     }
@@ -900,8 +994,19 @@ function updateShots(s: State) {
     const d = Math.hypot(dx, dy);
     const step = sh.speed * DT;
     if (d <= step + (t.unit ? rad(t) : t.size * 12)) {
-      hurt(s, t, sh.dmg, sh.team, sh.from);
-      s.events.push({ t: 'thunk', x: t.x, y: t.y });
+      if (sh.splash) {
+        // A bomb: it hurts everything close to where it lands (a bit less away from the middle).
+        const hit: Ent[] = [t];
+        for (const o of unitsNear(s, t.x, t.y, sh.splash + 16)) if (o !== t && hostile(sh.team, o.team) && Math.hypot(o.x - t.x, o.y - t.y) - rad(o) <= sh.splash) hit.push(o);
+        for (const b of s.blds) if (b !== t && !b.dead && hostile(sh.team, b.team) && rectGap(t.x, t.y, b.tx * TILE, b.ty * TILE, (b.tx + b.size) * TILE, (b.ty + b.size) * TILE) <= sh.splash) hit.push(b);
+        for (const e of hit) hurt(s, e, sh.base * bonusFor(sh.bonus, e) * (e === t ? 1 : 0.7), sh.team, sh.from);
+        s.fx.push({ x: t.x, y: t.y, t: 0, life: 0.6, kind: 'puff', r: sh.splash * 0.55 });
+        s.fx.push({ x: t.x, y: t.y, t: 0, life: 0.45, kind: 'ring', color: '#ffb84a', r: sh.splash });
+        s.events.push({ t: 'boom', x: t.x, y: t.y });
+      } else {
+        hurt(s, t, sh.dmg, sh.team, sh.from);
+        s.events.push({ t: 'thunk', x: t.x, y: t.y });
+      }
       sh.target = -1;
     } else {
       sh.x += (dx / d) * step;
@@ -909,6 +1014,120 @@ function updateShots(s: State) {
     }
   }
   s.shots = s.shots.filter((x) => x.target !== -1);
+}
+
+// ---------- Carriers, fighters, Tenders and explorers ----------
+function carrierStep(s: State, c: Unit) {
+  if (s.time < c.launchAt) return;
+  let n = 0;
+  for (const f of s.units) if (f.parent === c.id && !f.dead) n++;
+  const cap = hangarSize(s, c.team);
+  if (n >= cap) return;
+  c.launchAt = s.time + (has(s, c.team, 'hangar') ? 4 : 6);
+  const f = addUnit(s, c.team, 'fighter', c.x + Math.cos(c.ang) * 20, c.y + Math.sin(c.ang) * 20);
+  f.parent = c.id;
+  f.ang = c.ang;
+}
+
+/** Fighters stay with their Carrier and go for whatever it is attacking. True when this tick is handled. */
+function fighterStep(s: State, f: Unit): boolean {
+  const c = s.byId.get(f.parent);
+  if (!c || c.dead || !c.unit) {
+    // No Carrier to go home to: it runs out of fuel.
+    f.hp -= 8 * DT;
+    if (f.hp <= 0) { f.dead = true; s.fx.push({ x: f.x, y: f.y, t: 0, life: 0.4, kind: 'puff', r: 8 }); }
+    return false;
+  }
+  const ct = c.order.t === 'attack' ? s.byId.get(c.order.id) : null;
+  if (ct && !ct.dead) {
+    if (f.order.t !== 'attack' || f.order.id !== ct.id) setAttack(f, ct.id);
+    return false;
+  }
+  if (f.order.t === 'attack') {
+    const t = s.byId.get(f.order.id);
+    if (t && !t.dead && Math.hypot(t.x - c.x, t.y - c.y) < 320) return false;
+    f.order = { t: 'idle' };
+    stopMoving(f);
+  }
+  // Circle round the Carrier.
+  const a = s.time * 1.6 + f.id * 1.7;
+  const ox = c.x + Math.cos(a) * 46, oy = c.y + Math.sin(a) * 46;
+  f.cd -= DT;
+  if (Math.hypot(f.x - c.x, f.y - c.y) > 260) {
+    if (f.order.t !== 'move') { f.order = { t: 'move', x: c.x, y: c.y, amove: false }; goTo(s, f, tileRect(c.x, c.y), { x: c.x, y: c.y }); }
+    follow(s, f);
+  } else {
+    if (f.order.t === 'move') { f.order = { t: 'idle' }; stopMoving(f); }
+    steerTo(s, f, ox, oy);
+    const t = s.time >= f.scanAt ? acquire(s, f, 150) : null;
+    if (t) setAttack(f, t.id);
+  }
+  return true;
+}
+
+function repairStep(s: State, u: Unit, rate: number) {
+  u.launchAt = s.time + 0.5;
+  let best: Ent | null = null, worst = 1;
+  for (const o of unitsNear(s, u.x, u.y, 150)) {
+    if (o === u || o.team !== u.team || o.hp >= o.mhp) continue;
+    const k = o.hp / o.mhp;
+    if (k < worst) { worst = k; best = o; }
+  }
+  if (!best) {
+    for (const b of s.blds) {
+      if (b.team !== u.team || b.dead || !b.done) continue;
+      const mh = bMaxHp(b);
+      if (b.hp >= mh || gapTo(s, u, b) > 120) continue;
+      const k = b.hp / mh;
+      if (k < worst) { worst = k; best = b; }
+    }
+  }
+  if (!best) return;
+  best.hp = Math.min(best.unit ? best.mhp : bMaxHp(best), best.hp + rate * 0.5);
+  s.fx.push({ x: u.x, y: u.y, x2: best.x, y2: best.y, t: 0, life: 0.45, kind: 'beam', color: '#7dff8a', r: 1.6 });
+}
+
+/** The nearest open spot nobody has charted yet, preferring the way the ship already faces. */
+function exploreTarget(s: State, u: Unit): Pt | null {
+  const { w, h, t } = s.map;
+  const tx = tileOf(u.x), ty = tileOf(u.y);
+  const maxR = Math.max(w, h);
+  for (let r = 5; r < maxR; r += 2) {
+    let best: Pt | null = null, bd = Infinity;
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== r && Math.max(Math.abs(dx), Math.abs(dy)) !== r - 1) continue;
+      const x = tx + dx, y = ty + dy;
+      if (x < 1 || y < 1 || x >= w - 1 || y >= h - 1) continue;
+      const i = y * w + x;
+      if (s.vis[i] !== 0 || t[i] !== GRASS || s.noExplore.has(i)) continue;
+      let da = Math.atan2(dy, dx) - u.ang;
+      while (da > Math.PI) da -= Math.PI * 2;
+      while (da < -Math.PI) da += Math.PI * 2;
+      const score = Math.abs(da) + ((x * 13 + y * 7 + u.id) % 5) * 0.05;
+      if (score < bd) { bd = score; best = { x, y }; }
+    }
+    if (best) return best;
+  }
+  return null;
+}
+
+function exploreStep(s: State, u: Unit, o: { tx: number; ty: number }) {
+  const w = s.map.w;
+  const arrived = o.tx >= 0 && (s.vis[o.ty * w + o.tx] !== 0 || Math.hypot(center(o.tx) - u.x, center(o.ty) - u.y) < 48);
+  const gaveUp = o.tx >= 0 && (u.stuck >= 5 || (!u.goal && !u.needPath));
+  if (o.tx < 0 || arrived || gaveUp) {
+    if (gaveUp && !arrived) s.noExplore.add(o.ty * w + o.tx);
+    const next = u.team === PLAYER ? exploreTarget(s, u) : null;
+    if (!next) {
+      u.order = { t: 'idle' };
+      stopMoving(u);
+      if (u.team === PLAYER) s.events.push({ t: 'msg', text: 'There is nothing left to explore.' });
+      return;
+    }
+    o.tx = next.x; o.ty = next.y;
+    goTo(s, u, tileRect(center(next.x), center(next.y)), { x: center(next.x), y: center(next.y) });
+  }
+  if (follow(s, u)) { u.goal = null; }
 }
 
 // ---------- orders from the player and the computer clans ----------
@@ -964,6 +1183,26 @@ export function cmdStop(s: State, ids: number[]) {
 }
 export function cmdHold(s: State, ids: number[]) {
   for (const u of mine(s, ids)) { if (canFight(u)) { u.order = { t: 'hold' }; stopMoving(u); } }
+}
+
+export function cmdPatrol(s: State, ids: number[], x: number, y: number) {
+  const us = mine(s, ids).filter((u) => canFight(u) || UNITS[u.kind].unarmed);
+  const start = new Map(us.map((u) => [u.id, { x: u.x, y: u.y }]));
+  cmdMove(s, us.map((u) => u.id), x, y, true);
+  for (const u of us) {
+    const o = u.order;
+    if (o.t !== 'move') continue;
+    const p = start.get(u.id)!;
+    u.order = { t: 'patrol', x0: p.x, y0: p.y, x1: o.x, y1: o.y, leg: 1 };
+  }
+}
+
+export function cmdExplore(s: State, ids: number[]) {
+  for (const u of mine(s, ids)) {
+    if (u.kind === 'fighter') continue;
+    u.order = { t: 'explore', tx: -1, ty: -1 };
+    stopMoving(u);
+  }
 }
 
 export function cmdHelpBuild(s: State, ids: number[], bid: number) {
@@ -1059,6 +1298,7 @@ export function cmdCancelBuild(s: State, bid: number) {
 export function trainWhy(s: State, b: Bld, kind: UnitKind): string | null {
   const d = UNITS[kind];
   if (!b.done) return 'Still being built';
+  if (d.needs && !hasBuilt(s, b.team, d.needs)) return `Needs a ${BUILDINGS[d.needs].name}`;
   if (b.queue.length >= 5) return 'Queue is full';
   if (kind === 'fox') {
     if (!s.heroOk) return 'Not in this mission';
@@ -1075,23 +1315,56 @@ export function cmdTrain(s: State, bid: number, kind: UnitKind): boolean {
   if (!b || b.unit || b.dead || !BUILDINGS[b.kind].trains.includes(kind)) return false;
   if (trainWhy(s, b, kind)) return false;
   pay(s, b.team, UNITS[kind].cost);
-  b.queue.push({ kind, tech: false, t: 0, total: UNITS[kind].time });
+  const fast = (b.kind === 'den' || b.kind === 'dock') && b.level > 1 ? 0.65 : 1;
+  b.queue.push({ kind, tech: false, t: 0, total: UNITS[kind].time * fast, cost: { ...UNITS[kind].cost } });
   return true;
 }
 
+/** The level a research would reach if started now (counting any already queued). */
+export function nextTechLevel(s: State, team: number, id: TechId): number {
+  let queued = 0;
+  for (const x of s.blds) if (x.team === team && !x.dead) for (const q of x.queue) if (q.kind === id) queued++;
+  return techLevel(s, team, id) + queued + 1;
+}
 export function techWhy(s: State, b: Bld, id: TechId): string | null {
   if (!b.done) return 'Still being built';
-  if (has(s, b.team, id)) return 'Done';
-  if (s.blds.some((x) => x.team === b.team && x.queue.some((q) => q.kind === id))) return 'Being researched';
+  const lv = nextTechLevel(s, b.team, id);
+  if (techLevel(s, b.team, id) >= TECHS[id].max) return 'Done';
+  if (lv > TECHS[id].max) return 'Being researched';
   if (b.queue.length >= 5) return 'Queue is full';
-  if (!canAfford(s, b.team, TECHS[id].cost)) return 'Not enough ' + (s.players[b.team].res.food < TECHS[id].cost.food ? 'crystal' : 'alloy');
+  const c = techCost(id, lv);
+  if (!canAfford(s, b.team, c)) return 'Not enough ' + (s.players[b.team].res.food < c.food ? 'crystal' : 'alloy');
   return null;
 }
 export function cmdResearch(s: State, bid: number, id: TechId): boolean {
   const b = s.byId.get(bid);
   if (!b || b.unit || b.dead || !BUILDINGS[b.kind].techs.includes(id) || techWhy(s, b, id)) return false;
-  pay(s, b.team, TECHS[id].cost);
-  b.queue.push({ kind: id, tech: true, t: 0, total: TECHS[id].time });
+  const lv = nextTechLevel(s, b.team, id);
+  const c = techCost(id, lv);
+  pay(s, b.team, c);
+  b.queue.push({ kind: id, tech: true, t: 0, total: techTime(id, lv), cost: c });
+  return true;
+}
+
+/** Why a station can't be upgraded right now, or null if it can. */
+export function upgradeWhy(s: State, b: Bld): string | null {
+  const ups = UPGRADES[b.kind];
+  if (!ups) return 'No upgrades';
+  const next = ups[b.level - 1];
+  if (!next) return 'Fully upgraded';
+  if (!b.done) return 'Still being built';
+  if (b.queue.some((q) => q.up)) return 'Being upgraded';
+  if (b.queue.length >= 5) return 'Queue is full';
+  if (next.needs && !hasBuilt(s, b.team, next.needs)) return `Needs a ${BUILDINGS[next.needs].name}`;
+  if (!canAfford(s, b.team, next.cost)) return 'Not enough ' + (s.players[b.team].res.food < next.cost.food ? 'crystal' : 'alloy');
+  return null;
+}
+export function cmdUpgrade(s: State, bid: number): boolean {
+  const b = s.byId.get(bid);
+  if (!b || b.unit || b.dead || upgradeWhy(s, b)) return false;
+  const next = UPGRADES[b.kind]![b.level - 1];
+  pay(s, b.team, next.cost);
+  b.queue.push({ kind: 'up', tech: true, up: true, t: 0, total: next.time, cost: { ...next.cost } });
   return true;
 }
 
@@ -1100,7 +1373,7 @@ export function cmdCancel(s: State, bid: number, index = -1) {
   if (!b || b.unit || !b.queue.length) return;
   const i = index < 0 ? b.queue.length - 1 : index;
   const [q] = b.queue.splice(i, 1);
-  if (q) refund(s, b.team, q.tech ? TECHS[q.kind as TechId].cost : UNITS[q.kind as UnitKind].cost);
+  if (q) refund(s, b.team, q.cost);
 }
 
 export function cmdRally(s: State, bid: number, x: number, y: number) {
@@ -1127,6 +1400,7 @@ export function step(s: State) {
   for (const u of s.units) { u.px = u.x; u.py = u.y; }
   rebuildHash(s);
   s.heroes = s.units.filter((u) => u.kind === 'fox' && !u.dead);
+  s.regen = s.players.map((p) => p.techs.includes('nanites'));
   for (const u of s.units) if (!u.dead) updateUnit(s, u);
   separate(s);
   for (const b of s.blds) if (!b.dead) updateBld(s, b);

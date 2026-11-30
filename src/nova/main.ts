@@ -1,5 +1,5 @@
 // Nova Frontier: menus, controls (mouse, keys and touch) and the game loop.
-import { BKind, BUILDINGS, BUILD_LIST, Cost, DT, HERO_XP, LOST, PLAYER, RES_ICON, TECHS, TILE, TechId, UNITS, UnitKind, WILD, costText } from './data';
+import { BKind, BUILDINGS, BUILD_LIST, Cost, DT, HERO_XP, LOST, PLAYER, RES_ICON, ROMAN, TECHS, TILE, TechId, UNITS, UPGRADES, UnitKind, WILD, costText, stationName, techCost } from './data';
 import { DIFFS, Diff } from './ai';
 import { MapSize, SIZES, STYLES, SkirmishOpts, advance, newSkirmish } from './game';
 import { MapStyle } from './map';
@@ -8,7 +8,7 @@ import { Renderer, View, icon } from './render';
 import {
   Bld, Ent, RALLY_CD, State, Unit, bMaxHp, buildWhy, cmdAbility, cmdBuild, cmdCancel, cmdCancelBuild, cmdHold, cmdMove, cmdRally,
   cmdResearch, cmdReturn, cmdSmart, cmdStop, cmdTrain, entAt, maxHp, placeOk, rad, supply, teamAlive, techWhy, trainWhy,
-  unitArmor, unitAtk, unitRange, visibleTo0,
+  unitArmor, unitAtk, unitRange, visibleTo0, cmdPatrol, cmdExplore, cmdUpgrade, upgradeWhy, nextTechLevel, techLevel, armed, towerAtk, towerRange,
 } from './sim';
 import { isMuted, setMuted, sfx, unlock } from './sound';
 import * as sim from './sim';
@@ -50,7 +50,7 @@ let acc = 0;
 let lastT = 0;
 let endShown = false;
 const view: View = { cam: { x: 0, y: 0, z: 1 }, w: 800, h: 600, sel: new Set(), box: null, ghost: null, pings: [], alpha: 0, hover: null };
-type Mode = null | { t: 'build'; kind: BKind } | { t: 'amove' };
+type Mode = null | { t: 'build'; kind: BKind } | { t: 'amove' } | { t: 'patrol' };
 let mode: Mode = null;
 let buildMenu = false;
 const groups: number[][] = Array.from({ length: 10 }, () => []);
@@ -115,7 +115,7 @@ function startGame(st: State, how: NonNullable<typeof started>) {
   if (home) centerOn(home.x, home.y);
   // No base yet: start with the whole party picked.
   if (!st.blds.some((b) => b.team === PLAYER)) for (const u of st.units) if (u.team === PLAYER) view.sel.add(u.id);
-  infoKey = cmdKey = '';
+  infoKey = cmdKey = groupKey = '';
   msgsEl.innerHTML = '';
   objEl.classList.toggle('min', window.innerWidth < 600 || window.innerHeight < 520);
   if (how.kind === 'mission') say(`${how.m.icon} ${how.m.title}: ${how.m.goal}`, 'gold', 6);
@@ -151,8 +151,12 @@ function handleEvents() {
         if (e.team === PLAYER) { sfx.built(); say(`${BUILDINGS[e.kind as BKind].name} is online`); }
         break;
       case 'research':
-        if (e.team === PLAYER) { sfx.research(); say(`${TECHS[e.kind as TechId].icon} ${TECHS[e.kind as TechId].name} researched`, 'gold'); }
+        if (e.team === PLAYER) { sfx.research(); say(`${TECHS[e.kind as TechId].icon} ${e.text ?? TECHS[e.kind as TechId].name} researched`, 'gold'); }
         break;
+      case 'upgraded':
+        if (e.team === PLAYER) { sfx.research(); say(`⬆️ ${e.text} is ready`, 'gold'); }
+        break;
+      case 'boom': if (seen) sfx.thunk(); break;
       case 'die':
         if (e.id != null) view.sel.delete(e.id);
         if (seen) { if (e.kind && e.kind in BUILDINGS) sfx.crumble(); else sfx.die(); }
@@ -202,7 +206,7 @@ function clickSelect(wx: number, wy: number, shift: boolean, dbl: boolean, pad =
   const e = entAt(s, wx, wy, pad);
   if (!e || !canSee(e)) { if (!shift) pick([]); return; }
   if (dbl && e.unit && e.team === PLAYER) {
-    const ids = s.units.filter((u) => u.team === PLAYER && u.kind === e.kind && onScreen(u)).map((u) => u.id);
+    const ids = s.units.filter((u) => u.team === PLAYER && u.kind === e.kind && u.kind !== 'fighter' && onScreen(u)).map((u) => u.id);
     pick(ids, shift);
     return;
   }
@@ -221,7 +225,7 @@ function boxSelect(x0: number, y0: number, x1: number, y1: number, shift: boolea
   if (!s) return;
   const a = Math.min(x0, x1), b = Math.max(x0, x1), c = Math.min(y0, y1), d = Math.max(y0, y1);
   let ids = s.units.filter((u) => {
-    if (u.team !== PLAYER) return false;
+    if (u.team !== PLAYER || u.kind === 'fighter') return false;
     const p = toScreen(u.x, u.y);
     return p.x >= a && p.x <= b && p.y >= c && p.y <= d;
   });
@@ -297,6 +301,13 @@ function cmdsFor(): Cmd[] {
     }
     out.push({ icon: '✋', key: 'S', name: 'Stop', text: 'Stop what they are doing.', act: () => cmdStop(st, us.map((u) => u.id)) });
     if (fighters.length) out.push({ icon: '🛡️', key: 'H', name: 'Hold', text: 'Hold position and only fight what comes in range.', act: () => cmdHold(st, us.map((u) => u.id)) });
+    if (fighters.length) {
+      out.push({ icon: '🔁', key: 'P', name: 'Patrol', text: 'Then click or tap the map: fly back and forth between here and there, fighting anything that comes along.', on: mode?.t === 'patrol', act: () => { mode = { t: 'patrol' }; } });
+    }
+    out.push({
+      icon: '🧭', key: 'X', name: 'Explore', text: 'Fly off and chart unexplored space by themselves, until there is nothing left to find. Scouts are best at it.',
+      act: () => { cmdExplore(st, us.map((u) => u.id)); say('🧭 Exploring', '', 1.5); sfx.order(); },
+    });
     const fox = us.find((u) => u.kind === 'fox');
     if (fox) {
       const left = Math.max(0, fox.abilityCd - st.time);
@@ -329,7 +340,21 @@ function cmdsFor(): Cmd[] {
   for (const id of d.techs) {
     const t = TECHS[id];
     const why = techWhy(st, b, id);
-    out.push({ icon: t.icon, key: t.key, name: t.name, text: t.text, cost: why === 'Done' ? undefined : t.cost, why, act: () => { if (cmdResearch(st, b.id, id)) sfx.order(); } });
+    const lv = Math.min(t.max, nextTechLevel(st, PLAYER, id));
+    const have = techLevel(st, PLAYER, id);
+    out.push({
+      icon: t.icon, key: t.key, name: t.max > 1 ? `${t.name} ${ROMAN[lv]}` : t.name,
+      text: t.text + (t.max > 1 ? ` (You have level ${have} of ${t.max}.)` : ''),
+      cost: why === 'Done' ? undefined : techCost(id, lv), why, act: () => { if (cmdResearch(st, b.id, id)) sfx.order(); },
+    });
+  }
+  const ups = UPGRADES[b.kind];
+  const next = ups?.[b.level - 1];
+  if (next) {
+    out.push({
+      icon: '⬆️', key: 'U', name: `Upgrade to ${next.name}`, text: next.text, cost: next.cost, why: upgradeWhy(st, b),
+      act: () => { if (cmdUpgrade(st, b.id)) sfx.order(); },
+    });
   }
   if (b.queue.length) out.push({ icon: '❌', key: 'X', name: 'Cancel', text: 'Cancel the last thing in the queue and get the cost back.', act: () => cmdCancel(st, b.id) });
   return out;
@@ -428,16 +453,20 @@ function renderInfo() {
     } else {
       const d = BUILDINGS[e.kind];
       const mh = bMaxHp(e);
+      const title = stationName(e.kind, e.level) + (e.level > 1 ? ` <span class="lvl">${ROMAN[e.level]}</span>` : '');
+      const guns = armed(e) ? `<div class="statrow"><span>⚔️ <b>${towerAtk(s, e)}</b></span><span>🎯 <b>${towerRange(s, e)}</b></span></div>` : '';
+      const research = e.team === PLAYER && d.techs.length
+        ? '<div class="statrow">' + d.techs.map((id) => `<span title="${TECHS[id].name}">${TECHS[id].icon} <b>${techLevel(s!, PLAYER, id)}/${TECHS[id].max}</b></span>`).join('') + '</div>' : '';
       let q = '';
       if (e.team === PLAYER && e.queue.length) {
         q = '<div class="queue"><span class="lbl">Making:</span>' + e.queue.map((it, i) => {
-          const pic = it.tech ? TECHS[it.kind as TechId].icon : icon(it.kind as UnitKind);
+          const pic = it.up ? '⬆️' : it.tech ? TECHS[it.kind as TechId].icon : icon(it.kind as UnitKind);
           return `<button data-q="${i}" title="Tap to cancel">${pic}${i === 0 ? `<i style="width:${pct(it.t / it.total)}"></i>` : ''}</button>`;
         }).join('') + '</div>';
       }
       const sp = e.team === PLAYER ? supply(s, PLAYER) : null;
-      html = `<div class="one"><div class="big">${icon(e.kind, s.players[e.team].color, 'ico b')}</div><div><h3>${owner}${d.name}</h3>
-        <div class="bar"><i style="width:${pct(e.hp / mh)}"></i></div><div class="hpline">${Math.ceil(e.hp)} / ${mh} hull</div>
+      html = `<div class="one"><div class="big">${icon(e.kind, s.players[e.team].color, 'ico b')}</div><div><h3>${owner}${title}</h3>
+        <div class="bar"><i style="width:${pct(e.hp / mh)}"></i></div><div class="hpline">${Math.ceil(e.hp)} / ${mh} hull</div>${guns}${research}
         ${!e.done ? `<div class="bar prog"><i style="width:${pct(e.progress / d.time)}"></i></div><div class="hpline">Being built: ${pct(e.progress / d.time)}</div>` : ''}
         <div class="doing">${d.text}${d.supply && sp ? ` (Crew: ${sp.used} / ${sp.cap})` : ''}${e.done && d.trains.length && e.team === PLAYER ? '<br><span style="opacity:.7">Right-click or tap the map to set where new ships go.</span>' : ''}</div>${q}</div></div>`;
     }
@@ -612,7 +641,7 @@ function frame(now: number) {
     R.draw(s, view);
     R.drawMini(s, view);
     uiTimer -= dt;
-    if (uiTimer <= 0) { uiTimer = 0.12; renderTop(); renderInfo(); renderCmds(); }
+    if (uiTimer <= 0) { uiTimer = 0.12; renderTop(); renderInfo(); renderCmds(); renderGroups(); }
   }
   requestAnimationFrame(frame);
 }
@@ -657,10 +686,11 @@ canvas.addEventListener('pointerdown', (e) => {
       if (prev && Math.abs(prev.tx - tx) <= 1 && Math.abs(prev.ty - ty) <= 1) tryPlace((prev.tx + n / 2) * TILE, (prev.ty + n / 2) * TILE, false);
       else { mouse = { x: e.offsetX, y: e.offsetY, inside: false }; say('Tap again to build it there', '', 1.6); }
     } else if (mode.t === 'build') tryPlace(w.x, w.y, e.shiftKey);
-    else if (mode.t === 'amove') {
+    else if (mode.t === 'amove' || mode.t === 'patrol') {
       const us = myUnits().filter((u) => u.kind !== 'worker');
-      cmdMove(s, us.map((u) => u.id), w.x, w.y, true);
-      view.pings.push({ x: w.x, y: w.y, t: 0, color: '#ff5a5a' });
+      if (mode.t === 'patrol') cmdPatrol(s, us.map((u) => u.id), w.x, w.y);
+      else cmdMove(s, us.map((u) => u.id), w.x, w.y, true);
+      view.pings.push({ x: w.x, y: w.y, t: 0, color: mode.t === 'patrol' ? '#9ff3ff' : '#ff5a5a' });
       sfx.attack();
       if (!e.shiftKey) mode = null;
     }
@@ -784,8 +814,10 @@ mini.addEventListener('pointerdown', (e) => {
   unlock();
   const w = miniWorld(e);
   if (e.button === 2) { order(w.x, w.y); return; }
-  if (mode?.t === 'amove') {
-    cmdMove(s, myUnits().filter((u) => u.kind !== 'worker').map((u) => u.id), w.x, w.y, true);
+  if (mode?.t === 'amove' || mode?.t === 'patrol') {
+    const ids = myUnits().filter((u) => u.kind !== 'worker').map((u) => u.id);
+    if (mode.t === 'patrol') cmdPatrol(s, ids, w.x, w.y);
+    else cmdMove(s, ids, w.x, w.y, true);
     mode = null;
     sfx.attack();
     return;
@@ -796,6 +828,78 @@ mini.addEventListener('pointerdown', (e) => {
 });
 mini.addEventListener('pointermove', (e) => { if (miniDown && s) { const w = miniWorld(e); centerOn(w.x, w.y); } });
 mini.addEventListener('pointerup', () => { miniDown = false; });
+
+// ---------- groups ----------
+const GROUP_SLOTS = 5;
+const groupsEl = $('groups');
+function groupIds(d: number): number[] {
+  if (!s) return [];
+  groups[d] = groups[d].filter((id) => { const e = s!.byId.get(id); return !!e && !e.dead && e.team === PLAYER; });
+  return groups[d];
+}
+function saveGroup(d: number) {
+  const ids = myUnits().filter((u) => u.kind !== 'fighter').map((u) => u.id);
+  const b = myBld();
+  groups[d] = ids.length ? ids : b ? [b.id] : [];
+  if (groups[d].length) { say(`Group ${d} saved (${groups[d].length})`, '', 1.5); sfx.select(); }
+  else say(`Group ${d} cleared`, '', 1.2);
+  groupKey = '';
+}
+/** Pick a group wherever its ships are. Picking it again jumps the camera to them. */
+function selectGroup(d: number) {
+  const ids = groupIds(d);
+  if (!s || !ids.length) return;
+  const now = performance.now();
+  const same = ids.length === view.sel.size && ids.every((id) => view.sel.has(id));
+  if (same || (lastGroupKey.d === d && now - lastGroupKey.t < 450)) {
+    let x = 0, y = 0;
+    for (const id of ids) { const e = s.byId.get(id)!; x += e.x; y += e.y; }
+    centerOn(x / ids.length, y / ids.length);
+  }
+  lastGroupKey = { d, t: now };
+  pick(ids);
+}
+let groupKey = '';
+function renderGroups() {
+  if (!s) return;
+  const parts: string[] = [];
+  let key = '';
+  for (let d = 1; d <= GROUP_SLOTS; d++) {
+    const ids = groupIds(d);
+    const counts = new Map<string, number>();
+    for (const id of ids) { const e = s.byId.get(id)!; counts.set(e.kind, (counts.get(e.kind) ?? 0) + 1); }
+    const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+    const on = ids.length > 0 && ids.length === view.sel.size && ids.every((id) => view.sel.has(id));
+    key += `${d}:${ids.length}:${top}:${on};`;
+    parts.push(`<button class="slot${ids.length ? '' : ' empty'}${on ? ' on' : ''}" data-g="${d}" title="${ids.length ? 'Pick this group (again to jump to it). Right-click or hold to save what you have picked here.' : 'Pick some ships, then tap here to save them as a group.'}">` +
+      `<span class="n">${d}</span>${top ? icon(top as UnitKind, s.players[PLAYER].color, 'ico g') : '<span class="plus">+</span>'}${ids.length ? `<span class="c">${ids.length}</span>` : ''}</button>`);
+  }
+  if (key === groupKey) return;
+  groupKey = key;
+  groupsEl.innerHTML = parts.join('');
+}
+let groupHold: number | null = null;
+let groupHeld = false;
+groupsEl.addEventListener('pointerdown', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-g]');
+  if (!b || !s) return;
+  e.preventDefault();
+  unlock();
+  if (e.button === 2) { saveGroup(Number(b.dataset.g)); return; }
+  groupHeld = false;
+  const d = Number(b.dataset.g);
+  groupHold = window.setTimeout(() => { groupHeld = true; saveGroup(d); navigator.vibrate?.(20); }, 500);
+});
+groupsEl.addEventListener('pointerup', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-g]');
+  if (groupHold) { clearTimeout(groupHold); groupHold = null; }
+  if (!b || !s || e.button === 2 || groupHeld) return;
+  const d = Number(b.dataset.g);
+  if (!groupIds(d).length) { if (view.sel.size) saveGroup(d); else say('Pick some ships first, then tap a slot to save them', '', 2); return; }
+  selectGroup(d);
+});
+groupsEl.addEventListener('pointerleave', () => { if (groupHold) { clearTimeout(groupHold); groupHold = null; } });
+groupsEl.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // ---------- keys ----------
 window.addEventListener('keydown', (e) => {
@@ -810,26 +914,16 @@ window.addEventListener('keydown', (e) => {
     togglePause();
     return;
   }
-  if (k === 'p' || k === 'P' || k === 'F10') { togglePause(); e.preventDefault(); return; }
+  if (k === 'F10' || k === 'Pause') { togglePause(); e.preventDefault(); return; }
   if (paused) return;
   if (/^[0-9]$/.test(k)) {
     const d = Number(k);
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
-      groups[d] = myUnits().map((u) => u.id);
-      if (groups[d].length) say(`Group ${d} saved (${groups[d].length})`, '', 1.5);
+      saveGroup(d);
       return;
     }
-    const ids = groups[d].filter((id) => s!.byId.has(id));
-    groups[d] = ids;
-    if (!ids.length) return;
-    const now = performance.now();
-    if (lastGroupKey.d === d && now - lastGroupKey.t < 400) {
-      const u = s.byId.get(ids[0]);
-      if (u) centerOn(u.x, u.y);
-    }
-    lastGroupKey = { d, t: now };
-    pick(ids);
+    selectGroup(d);
     return;
   }
   if (k === '.') { pickIdle(); return; }
@@ -874,7 +968,7 @@ function setSelectMode(on: boolean) {
 $('b-select').addEventListener('click', () => setSelectMode(!selectMode));
 $('b-army').addEventListener('click', () => {
   if (!s) return;
-  pick(s.units.filter((u) => u.team === PLAYER && u.kind !== 'worker').map((u) => u.id));
+  pick(s.units.filter((u) => u.team === PLAYER && u.kind !== 'worker' && u.kind !== 'fighter' && u.kind !== 'scout').map((u) => u.id));
 });
 $('b-speed').addEventListener('click', () => { speedIdx = (speedIdx + 1) % SPEEDS.length; });
 $('b-sound').addEventListener('click', () => { setMuted(!isMuted()); unlock(); });

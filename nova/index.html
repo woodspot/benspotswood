@@ -42,7 +42,11 @@
         <li>Mining drones mine 💎 <b>crystal</b> from glowing blue clusters and 🔩 <b>alloy</b> from orange-veined asteroids, and fly it home by themselves.</li>
         <li>Pick a drone and press <b>Build</b> to put up stations. Habitats give room for more crew.</li>
         <li>Pick a station to build ships or research upgrades.</li>
-        <li>Lancers beat Interceptors, Interceptors beat Strikers, and Strikers beat Lancers. Siege Cruisers tear down stations.</li>
+        <li>Lancers beat Interceptors, Interceptors beat Strikers and Bombers, and Strikers beat Lancers and Carriers. Siege Cruisers tear down stations.</li>
+        <li>Scouts chart the map, Repair Tenders fix your ships, Bombers blow up whole groups, and Carriers launch fighters. Build a <b>Capital Dock</b> for the big ships.</li>
+        <li><b>Upgrades:</b> the Research Lab improves your whole fleet (most upgrades have 2 or 3 levels), the Shipyard and Capital Dock have upgrades for their own ships, and most stations can be upgraded themselves (⬆️). An upgraded Command Station grows guns.</li>
+        <li><b>Groups:</b> the 5 slots at the bottom left. Pick some ships and tap an empty slot to save them, or right-click / press and hold a slot to save over it. Tap a slot to pick that group wherever its ships are; tap it again to jump to them.</li>
+        <li><b>Patrol</b> flies back and forth and fights whatever comes along. <b>Explore</b> sends ships off to chart space by themselves.</li>
         <li>Your flagship, the <b>Valkyrie</b>, makes nearby ships hit harder, levels up as it fights, and has <b>Overdrive</b>.</li>
         <li>Grey asteroids and purple ion storms block the way. Pirates guard the richest crystal fields.</li>
       </ul>
@@ -50,8 +54,9 @@
       <ul>
         <li><b>Click</b> to pick a ship, or <b>drag a box</b> round several. <b>Shift</b> adds to what you have. <b>Double-click</b> picks every ship of that kind on screen.</li>
         <li><b>Right-click</b> to give an order: empty space to fly, an enemy to attack, crystal or ore to mine, or a half-built station to help.</li>
-        <li><b>A</b> then click: attack-move. <b>S</b>: stop. <b>H</b>: hold. <b>R</b>: Overdrive. <b>Ctrl + 1–9</b> saves a group, <b>1–9</b> picks it again.</li>
-        <li>Arrow keys or the screen edge to look around, mouse wheel to zoom, click the minimap to jump. <b>.</b> picks an idle drone, <b>Space</b> jumps to the last alert, <b>P</b> pauses.</li>
+        <li><b>A</b> then click: attack-move. <b>P</b> then click: patrol. <b>X</b>: explore. <b>S</b>: stop. <b>H</b>: hold. <b>R</b>: Overdrive. <b>U</b>: upgrade a station.</li>
+        <li><b>Ctrl + 1–9</b> saves a group, <b>1–9</b> picks it again (twice to jump to it).</li>
+        <li>Arrow keys or the screen edge to look around, mouse wheel to zoom, click the minimap to jump. <b>.</b> picks an idle drone, <b>Space</b> jumps to the last alert, <b>Esc</b> (with nothing picked) or <b>F10</b> pauses.</li>
       </ul>
       <h3>On a phone or tablet</h3>
       <ul>
@@ -94,6 +99,7 @@
     </div>
     <div class="objectives" id="objectives"></div>
     <div class="msgs" id="msgs"></div>
+    <div class="groups" id="groups"></div>
     <div class="panel">
       <canvas id="mini" width="168" height="168"></canvas>
       <div class="info" id="info"></div>

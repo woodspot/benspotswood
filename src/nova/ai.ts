@@ -1,9 +1,10 @@
 // Nova Frontier: the computer fleets. They gather, build, train, defend and attack using the same orders as the player.
-import { BKind, BUILDINGS, PLAYER, TILE, TechId, UnitKind, WILD } from './data';
+import { BKind, BUILDINGS, MAX_SUPPLY, PLAYER, TILE, TechId, UnitKind, WILD } from './data';
 import { Pt } from './map';
 import {
   Bld, Brain, State, Unit, buildWhy, cmdBuild, cmdGather, cmdHelpBuild, cmdMove, cmdResearch, cmdTrain, free, hostile,
   nearestRes, placeOk, supply, techWhy, teamAlive, tileOf, trainWhy,
+  cmdUpgrade, upgradeWhy,
 } from './sim';
 
 export type Diff = Brain['diff'];
@@ -32,7 +33,7 @@ export function aiStep(s: State) {
   }
 }
 
-const isArmy = (u: Unit) => u.kind !== 'worker' && u.kind !== 'fox';
+const isArmy = (u: Unit) => u.kind !== 'worker' && u.kind !== 'fox' && u.kind !== 'fighter' && u.kind !== 'scout';
 
 function think(s: State, br: Brain) {
   const team = br.team;
@@ -91,12 +92,13 @@ function think(s: State, br: Brain) {
 
   // Room for more critters.
   const building = (k: BKind) => blds.some((b) => b.kind === k && !b.done);
-  if (sp.cap < 60 && sp.cap - sp.used <= 4 + Math.floor(sp.cap / 15) && !building('house')) tryBuild(s, br, 'house', home, workers);
+  if (sp.cap < MAX_SUPPLY && sp.cap - sp.used <= 4 + Math.floor(sp.cap / 15) && !building('house')) tryBuild(s, br, 'house', home, workers);
 
   // Build order.
   if (count('den') === 0 && (workers.length >= 7 || s.time > 100)) tryBuild(s, br, 'den', home, workers);
   else if (count('den') >= 1 && count('tower') < D.towers && s.time > 200) tryBuild(s, br, 'tower', towardEnemy(s, team, home), workers);
   else if (count('den') >= 1 && count('shop') === 0 && s.time > 330) tryBuild(s, br, 'shop', home, workers);
+  else if (count('shop') >= 1 && count('dock') === 0 && br.diff !== 'easy' && s.time > 560 && p.res.wood > 250) tryBuild(s, br, 'dock', home, workers);
   else if (count('den') < (br.diff === 'easy' ? 2 : 3) && s.time > 420 && p.res.wood > 400 && p.res.food > 300 && !building('den')) tryBuild(s, br, 'den', home, workers);
   // A storehouse by the wood once the near trees are gone.
   if (count('store') < 2 && s.time > 150 && !building('store')) {
@@ -110,7 +112,7 @@ function think(s: State, br: Brain) {
   // Upgrades once the army is going.
   const shop = blds.find((b) => b.kind === 'shop' && b.done);
   if (shop && ((army.length >= 5 && br.diff !== 'easy') || s.time > 700)) {
-    for (const id of ['claws', 'hides', 'acorns', 'baskets'] as TechId[]) {
+    for (const id of ['claws', 'hides', 'acorns', 'baskets', 'thrusters', 'claws', 'hides', 'fort', 'nanites'] as TechId[]) {
       if (!techWhy(s, shop, id) && p.res.food > 250 && p.res.wood > 250) { cmdResearch(s, shop.id, id); break; }
     }
   }
@@ -123,6 +125,22 @@ function think(s: State, br: Brain) {
     if (!trainWhy(s, d, k) && (workers.length >= Math.min(6, wantWorkers) || army.length < 2)) cmdTrain(s, d.id, k);
   }
   if (shop && army.length >= 8 && army.filter((u) => u.kind === 'ram').length < 2 && shop.queue.length === 0 && !trainWhy(s, shop, 'ram')) cmdTrain(s, shop.id, 'ram');
+  // Big ships and repair ships later on.
+  const dock = blds.find((b) => b.kind === 'dock' && b.done);
+  if (dock && dock.queue.length === 0) {
+    const want: UnitKind = army.filter((u) => u.kind === 'carrier').length <= army.filter((u) => u.kind === 'bomber').length ? 'carrier' : 'bomber';
+    if (!trainWhy(s, dock, want) && p.res.food > 250) cmdTrain(s, dock.id, want);
+  }
+  const den0 = dens[0];
+  if (den0 && shop && army.length >= 10 && army.filter((u) => u.kind === 'tender').length < 2 && !trainWhy(s, den0, 'tender')) cmdTrain(s, den0.id, 'tender');
+  // Station upgrades once there is money to spare.
+  if (br.diff !== 'easy' && s.time > 420 && p.res.food > 400 && p.res.wood > 450) {
+    const order: BKind[] = ['hall', 'den', 'tower', 'house', 'hall', 'tower'];
+    for (const k of order) {
+      const b = blds.find((x) => x.kind === k && x.done && !upgradeWhy(s, x));
+      if (b) { cmdUpgrade(s, b.id); break; }
+    }
+  }
 
   // Defend the base.
   const threats = s.units.filter((u) => !u.dead && hostile(team, u.team) && blds.some((b) => Math.hypot(b.x - u.x, b.y - u.y) < 12 * TILE));

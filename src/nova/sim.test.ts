@@ -7,6 +7,7 @@ import { advance, newSkirmish } from './game';
 import { MISSIONS, newMission, missionStep } from './missions';
 import {
   State, addBld, addUnit, cmdAbility, cmdBuild, cmdGather, cmdMove, cmdTrain, free, newState, step, supply, teamAlive, trainWhy, unitAtk,
+  bMaxHp, cmdExplore, cmdPatrol, cmdResearch, cmdUpgrade, techLevel, techWhy, towerAtk, unitArmor, upgradeWhy, updateVision,
 } from './sim';
 
 const run = (s: State, secs: number, fn = step) => { for (let i = 0; i < secs / DT; i++) fn(s); };
@@ -286,4 +287,148 @@ describe('campaign', () => {
       }
     }
   }, 30000);
+});
+
+describe('upgrades, new ships and new orders', () => {
+  const rich = (s: State) => { s.players[PLAYER].res = { food: 99999, wood: 99999 }; };
+
+  test('research has levels that stack, and each level costs more', () => {
+    const s = field();
+    rich(s);
+    addBld(s, PLAYER, 'den', 2, 2);
+    const lab = addBld(s, PLAYER, 'shop', 10, 10);
+    const sp = addUnit(s, PLAYER, 'spear', 30 * TILE, 30 * TILE);
+    const before = s.players[PLAYER].res.food;
+    expect(cmdResearch(s, lab.id, 'claws')).toBe(true);
+    const first = before - s.players[PLAYER].res.food;
+    expect(cmdResearch(s, lab.id, 'claws')).toBe(true);
+    const second = before - first - s.players[PLAYER].res.food;
+    expect(second).toBeGreaterThan(first);
+    expect(cmdResearch(s, lab.id, 'claws')).toBe(true);
+    expect(techWhy(s, lab, 'claws')).toBe('Being researched');
+    run(s, 130);
+    expect(techLevel(s, PLAYER, 'claws')).toBe(3);
+    expect(unitAtk(s, sp)).toBe(UNITS.spear.atk + 6);
+    expect(techWhy(s, lab, 'claws')).toBe('Done');
+    cmdResearch(s, lab.id, 'hides');
+    run(s, 40);
+    expect(unitArmor(s, sp)).toBe(UNITS.spear.armor + 1);
+  });
+
+  test('the Command Station upgrades into an armed Citadel, then a Star Fortress once there is a Lab', () => {
+    const s = field();
+    rich(s);
+    const hall = addBld(s, PLAYER, 'hall', 5, 5);
+    const hp1 = bMaxHp(hall);
+    expect(cmdUpgrade(s, hall.id)).toBe(true);
+    run(s, 46);
+    expect(hall.level).toBe(2);
+    expect(bMaxHp(hall)).toBeGreaterThan(hp1);
+    expect(supply(s, PLAYER).cap).toBe(14);
+    expect(upgradeWhy(s, hall)).toMatch(/Research Lab/);
+    const r = addUnit(s, WILD, 'rat', hall.x + 150, hall.y);
+    r.home = null;
+    run(s, 8);
+    expect(r.dead || r.hp < UNITS.rat.hp).toBe(true);
+    addBld(s, PLAYER, 'den', 20, 2);
+    addBld(s, PLAYER, 'shop', 20, 20);
+    expect(cmdUpgrade(s, hall.id)).toBe(true);
+    run(s, 61);
+    expect(hall.level).toBe(3);
+    expect(upgradeWhy(s, hall)).toBe('Fully upgraded');
+  });
+
+  test('turrets and habitats upgrade too', () => {
+    const s = field();
+    rich(s);
+    addBld(s, PLAYER, 'hall', 2, 2);
+    const t = addBld(s, PLAYER, 'tower', 12, 12);
+    const h = addBld(s, PLAYER, 'house', 20, 20);
+    const atk = towerAtk(s, t);
+    cmdUpgrade(s, t.id);
+    cmdUpgrade(s, h.id);
+    run(s, 31);
+    expect(towerAtk(s, t)).toBeGreaterThan(atk);
+    expect(supply(s, PLAYER).cap).toBe(10 + 11);
+  });
+
+  test('a Bomber blast hurts a whole group', () => {
+    const s = field();
+    const bomber = addUnit(s, PLAYER, 'bomber', 10 * TILE, 15 * TILE);
+    const rats = [0, 1, 2, 3].map((i) => { const r = addUnit(s, WILD, 'rat', 16 * TILE + (i % 2) * 18, 15 * TILE + Math.floor(i / 2) * 18); r.home = null; r.order = { t: 'hold' }; return r; });
+    s.units.forEach((u) => { if (u.team === WILD) u.home = { x: u.x, y: u.y }; });
+    cmdMove(s, [bomber.id], 16 * TILE, 15 * TILE, true);
+    for (let i = 0; i < 8 / DT && rats.filter((r) => r.hp < UNITS.rat.hp).length < 3; i++) step(s);
+    expect(rats.filter((r) => r.hp < UNITS.rat.hp || r.dead).length).toBeGreaterThanOrEqual(3);
+  });
+
+  test('a Carrier launches fighters that fight for it', () => {
+    const s = field();
+    const c = addUnit(s, PLAYER, 'carrier', 10 * TILE, 15 * TILE);
+    run(s, 25);
+    expect(s.units.filter((u) => u.parent === c.id).length).toBe(4);
+    const r = addUnit(s, WILD, 'boar', 15 * TILE, 15 * TILE);
+    r.home = null;
+    run(s, 30);
+    expect(r.dead).toBe(true);
+    // Lose the Carrier and the fighters run out of fuel.
+    c.dead = true;
+    run(s, 8);
+    expect(s.units.filter((u) => u.kind === 'fighter').length).toBe(0);
+  });
+
+  test('a Repair Tender fixes damaged ships nearby', () => {
+    const s = field();
+    const sp = addUnit(s, PLAYER, 'spear', 10 * TILE, 10 * TILE);
+    addUnit(s, PLAYER, 'tender', 11 * TILE, 11 * TILE);
+    sp.hp = 30;
+    run(s, 6);
+    expect(sp.hp).toBeGreaterThan(70);
+  });
+
+  test('patrol flies back and forth', () => {
+    const s = field();
+    const u = addUnit(s, PLAYER, 'hare', 5 * TILE, 20 * TILE);
+    cmdPatrol(s, [u.id], 30 * TILE, 20 * TILE);
+    let far = 0;
+    for (let i = 0; i < 25 / DT; i++) { step(s); far = Math.max(far, u.x); }
+    expect(far).toBeGreaterThan(28 * TILE);
+    expect(u.order.t).toBe('patrol');
+    for (let i = 0; i < 6 / DT && u.x > 8 * TILE; i++) step(s);
+    expect(u.x).toBeLessThan(8 * TILE);
+  });
+
+  test('explore charts the map by itself', () => {
+    const s = newSkirmish({ style: 'meadow', size: 'small', foes: 1, diff: 'easy', seed: 3, wild: false });
+    s.brains.length = 0;
+    const scout = addUnit(s, PLAYER, 'scout', s.blds[0].x + 80, s.blds[0].y);
+    updateVision(s);
+    const seen = () => s.vis.reduce((a, v) => a + (v ? 1 : 0), 0) / s.vis.length;
+    const start = seen();
+    cmdExplore(s, [scout.id]);
+    run(s, 90);
+    expect(seen()).toBeGreaterThan(start + 0.4);
+  }, 20000);
+
+  test('new ships need their stations', () => {
+    const s = field();
+    rich(s);
+    addBld(s, PLAYER, 'hall', 2, 2);
+    const den = addBld(s, PLAYER, 'den', 10, 10);
+    expect(trainWhy(s, den, 'tender')).toMatch(/Research Lab/);
+    addBld(s, PLAYER, 'shop', 20, 10);
+    expect(trainWhy(s, den, 'tender')).toBeNull();
+    const dock = addBld(s, PLAYER, 'dock', 20, 20);
+    expect(cmdTrain(s, dock.id, 'carrier')).toBe(true);
+  });
+
+  test('computer fleets research and upgrade as the game goes on', () => {
+    const s = newSkirmish({ style: 'meadow', size: 'medium', foes: 1, diff: 'hard', seed: 6, wild: false });
+    addBrain(s, PLAYER, 'hard');
+    run(s, 900, (x) => { if (!x.over) advance(x); });
+    const techs = s.players[1].techs.length + s.players[0].techs.length;
+    const ups = s.blds.filter((b) => b.level > 1).length;
+    expect(techs).toBeGreaterThan(2);
+    expect(ups + s.units.filter((u) => ['bomber', 'carrier', 'tender'].includes(u.kind)).length).toBeGreaterThan(0);
+  }, 60000);
 });

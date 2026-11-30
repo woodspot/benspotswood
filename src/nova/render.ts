@@ -1,5 +1,5 @@
 // Nova Frontier: drawing space, stations and ships on a canvas. Everything is drawn in code (no image files).
-import { BKind, BUILDINGS, LOST, PLAYER, TILE, UNITS, UnitKind, WILD } from './data';
+import { BKind, BUILDINGS, LOST, PLAYER, ROMAN, TILE, UNITS, UnitKind, WILD } from './data';
 import { BUSH, BUSH_FOOD, GRASS, ROCK, TREE, WATER, mulberryHash } from './map';
 import { Bld, Ent, State, Unit, bMaxHp, center, maxHp, rad, visibleTo0 } from './sim';
 
@@ -121,6 +121,55 @@ export function drawShip(g: CanvasRenderingContext2D, kind: UnitKind, color: str
       light(0.75, 0, 0.2, '#fff3b0');
       break;
     }
+    case 'scout':
+      g.strokeStyle = '#9ff3ff';
+      g.lineWidth = Math.max(1, r * 0.08);
+      g.beginPath(); g.moveTo(0.1 * r, 0); g.lineTo(-0.5 * r, -0.9 * r); g.moveTo(0.1 * r, 0); g.lineTo(-0.5 * r, 0.9 * r); g.stroke();
+      g.lineWidth = Math.max(1, r * 0.1);
+      body([[1.35, 0], [0.2, 0.32], [-0.9, 0.24], [-1.05, 0], [-0.9, -0.24], [0.2, -0.32]]);
+      accent([[-0.55, 0.26], [-0.95, 0.65], [-0.85, 0.22]]);
+      accent([[-0.55, -0.26], [-0.95, -0.65], [-0.85, -0.22]]);
+      light(0.25, 0, 0.26);
+      break;
+    case 'tender':
+      body([[1.0, 0.3], [0.6, 0.75], [-0.6, 0.8], [-1.05, 0.4], [-1.05, -0.4], [-0.6, -0.8], [0.6, -0.75], [1.0, -0.3]]);
+      accent([[-0.6, 0.8], [-0.35, 0.78], [-0.35, -0.78], [-0.6, -0.8]]);
+      g.fillStyle = '#ffffff';
+      g.fillRect(-0.05 * r, -0.45 * r, 0.3 * r, 0.9 * r);
+      g.fillRect(-0.35 * r, -0.15 * r, 0.9 * r, 0.3 * r);
+      g.fillStyle = '#5ee06a';
+      g.fillRect(0.02 * r, -0.38 * r, 0.16 * r, 0.76 * r);
+      g.fillRect(-0.28 * r, -0.08 * r, 0.76 * r, 0.16 * r);
+      break;
+    case 'bomber':
+      body([[1.1, 0], [0.3, 0.35], [-0.55, 1.15], [-1.0, 1.05], [-0.8, 0.3], [-1.1, 0], [-0.8, -0.3], [-1.0, -1.05], [-0.55, -1.15], [0.3, -0.35]]);
+      accent([[-0.55, 1.15], [-1.0, 1.05], [-0.85, 0.75], [-0.45, 0.85]]);
+      accent([[-0.55, -1.15], [-1.0, -1.05], [-0.85, -0.75], [-0.45, -0.85]]);
+      g.fillStyle = '#3a4350';
+      for (const y of [-0.18, 0.18]) g.fillRect(-0.7 * r, (y - 0.07) * r, 0.9 * r, 0.14 * r);
+      light(0.55, 0, 0.15, '#ffd890');
+      break;
+    case 'carrier':
+      body([[1.25, 0.2], [1.25, -0.2], [0.9, -0.6], [-1.2, -0.6], [-1.3, -0.3], [-1.3, 0.3], [-1.2, 0.6], [0.9, 0.6]]);
+      g.strokeStyle = 'rgba(255,240,180,0.8)';
+      g.lineWidth = Math.max(1, r * 0.05);
+      g.setLineDash([r * 0.15, r * 0.12]);
+      g.beginPath(); g.moveTo(-1.0 * r, 0); g.lineTo(1.1 * r, 0); g.stroke();
+      g.setLineDash([]);
+      accent([[0.9, 0.6], [0.3, 0.6], [0.3, 0.4], [0.9, 0.4]]);
+      accent([[0.9, -0.6], [0.3, -0.6], [0.3, -0.4], [0.9, -0.4]]);
+      accent([[-0.8, 0.6], [-1.2, 0.6], [-1.2, 0.42], [-0.8, 0.42]]);
+      accent([[-0.8, -0.6], [-1.2, -0.6], [-1.2, -0.42], [-0.8, -0.42]]);
+      g.fillStyle = shade(hull, -0.2);
+      g.fillRect(-0.4 * r, -0.85 * r, 0.5 * r, 0.32 * r);
+      g.strokeStyle = shade(hull, -0.55);
+      g.strokeRect(-0.4 * r, -0.85 * r, 0.5 * r, 0.32 * r);
+      light(-0.15, -0.7, 0.08);
+      break;
+    case 'fighter':
+      body([[1.2, 0], [-0.6, 0.75], [-0.3, 0], [-0.6, -0.75]]);
+      accent([[0.5, 0.12], [1.2, 0], [0.5, -0.12]]);
+      break;
     case 'rat':
       body([[1.2, 0.1], [0.35, 0.5], [-0.15, 0.95], [-0.4, 0.42], [-1.0, 0.6], [-0.8, 0], [-1.0, -0.5], [-0.3, -0.4], [0.1, -0.85], [0.4, -0.3]]);
       accent([[0.35, 0.5], [-0.15, 0.95], [-0.05, 0.45]]);
@@ -245,6 +294,20 @@ function drawStation(g: CanvasRenderingContext2D, kind: BKind, color: string, n:
       g.beginPath(); g.moveTo(0, 0); g.lineTo(0, h * 0.28); g.stroke();
       g.restore();
       blink(-h * 0.65, h * 0.4, 0.7);
+      break;
+    case 'dock':
+      // A big open frame with a Carrier taking shape inside.
+      metal(-h * 0.95, -h * 0.9, n * 0.95, h * 0.22, 3);
+      metal(-h * 0.95, h * 0.68, n * 0.95, h * 0.22, 3);
+      metal(h * 0.73, -h * 0.9, h * 0.22, n * 0.9, 3);
+      for (const y of [-0.68, 0.68]) for (const x of [-0.6, -0.1, 0.4]) { g.fillStyle = '#8a97a6'; g.fillRect(x * h, y * h - 3, 4, 6); }
+      g.fillStyle = rgba(color, 0.14);
+      g.fillRect(-h * 0.95, -h * 0.68, h * 1.68, h * 1.36);
+      g.save();
+      g.globalAlpha *= 0.6;
+      drawShip(g, 'carrier', color, h * 0.5);
+      g.restore();
+      blink(-h * 0.85, -h * 0.79, 0); blink(-h * 0.85, h * 0.79, 1.2); blink(h * 0.84, 0, 2.4);
       break;
     case 'camp':
       g.fillStyle = '#5a3f2c';
@@ -751,7 +814,7 @@ export class Renderer {
       g.fillText(`★${u.level}`, x, y - r - 12);
     }
     const mh = maxHp(u);
-    if (v.sel.has(u.id) || u.hp < mh || v.hover === u) this.bar(x, y - r - 8, r * 2 + 4, u.hp / mh);
+    if (u.kind !== 'fighter' && (v.sel.has(u.id) || u.hp < mh || v.hover === u)) this.bar(x, y - r - 8, r * 2 + 4, u.hp / mh);
   }
 
   private drawBld(s: State, b: Bld, v: View, time: number) {
@@ -776,15 +839,47 @@ export class Renderer {
     } else {
       drawStation(g, b.kind, color, n, time, true);
     }
-    if (b.kind === 'tower') {
-      // The turret barrel swings towards what it last shot at.
+    if (b.done && b.level >= 2) {
+      // Upgraded stations wear extra armour rings.
+      g.strokeStyle = rgba(color, 0.75);
+      g.lineWidth = 3;
+      for (let i = 0; i < 6; i++) {
+        const a0 = (i / 6) * Math.PI * 2 + time * 0.2;
+        g.beginPath(); g.arc(0, 0, n * 0.56, a0, a0 + 0.6); g.stroke();
+      }
+      if (b.level >= 3) {
+        g.strokeStyle = rgba(color, 0.45);
+        g.lineWidth = 2;
+        for (let i = 0; i < 8; i++) {
+          const a0 = (i / 8) * Math.PI * 2 - time * 0.3;
+          g.beginPath(); g.arc(0, 0, n * 0.64, a0, a0 + 0.4); g.stroke();
+        }
+      }
+    }
+    if (b.kind === 'tower' || (b.kind === 'hall' && b.level >= 2)) {
+      // The gun swings towards what it last shot at.
       g.rotate(b.ang);
-      g.fillStyle = '#c9d2dc';
-      g.fillRect(0, -3.5, n * 0.45, 7);
-      g.fillStyle = '#3a4350';
-      g.fillRect(n * 0.38, -4.5, 6, 9);
+      const long = b.kind === 'tower' ? n * (0.45 + 0.08 * (b.level - 1)) : n * 0.3;
+      const thick = b.kind === 'tower' ? 7 + 2 * (b.level - 1) : 6;
+      const barrels = b.kind === 'hall' ? (b.level >= 3 ? [-7, 7] : [0]) : b.level >= 3 ? [-5, 5] : [0];
+      for (const off of barrels) {
+        g.fillStyle = '#c9d2dc';
+        g.fillRect(0, off - thick / 2, long, thick);
+        g.fillStyle = '#3a4350';
+        g.fillRect(long - 6, off - thick / 2 - 1, 6, thick + 2);
+      }
     }
     g.restore();
+    if (b.level >= 2) {
+      const bx = b.x - n / 2 + 4, by = y0 + 4;
+      g.fillStyle = 'rgba(4,10,24,0.85)';
+      g.beginPath(); g.roundRect(bx, by, 22, 15, 4); g.fill();
+      g.strokeStyle = color; g.lineWidth = 1; g.stroke();
+      g.fillStyle = '#ffe9a6';
+      g.font = 'bold 10px system-ui, sans-serif';
+      g.textAlign = 'center';
+      g.fillText(ROMAN[b.level], bx + 11, by + 11);
+    }
     if (b.flash > 0) {
       g.globalAlpha = (b.flash / 0.15) * 0.3;
       g.fillStyle = '#fff';
