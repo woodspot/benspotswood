@@ -4,11 +4,15 @@ import {
   type Difficulty, type JellyId, type MapDef, type Mode, type Pt, type Role, type Target, type TowerId,
 } from './data';
 import { decode, deleteDraft, encode, loadDrafts, newId, problems, saveDraft, snap, toMap, type Draft } from './mapkit';
-import { drawMapPreview, View, type Ghost } from './render';
+import {
+  COMBOS, CURSES, dailyFor, JAM_MAX, PERKS, RELICS, SPELL_IDS, SPELLS, SPOON_R, streak, TOFFEE_R, todayKey, WEATHER, WEATHER_PICKS, CARD_EVERY,
+  type Card, type SpellId, type WeatherPick,
+} from './extras';
+import { drawMapPreview, JAM_ICON, View, type Aim, type Ghost } from './render';
 import { firstRound } from './rounds';
 import {
-  allowed, collect, DT, load, newGame, place, placeProblem, save, sell, sellValue, startRound, step, towerCost, upgrade, upgradeCost,
-  type Saved, type State, type Tower,
+  allowed, canCast, cast, chooseCard, choosePerk, collect, DT, load, newGame, perkOffer, place, placeProblem, save, sell, sellValue, spellWait,
+  startRound, step, towerCost, upgrade, upgradeCost, type GameOpts, type Saved, type State, type Tower,
 } from './sim';
 import { isMuted, setMuted, sfx, unlock } from './sound';
 
@@ -69,10 +73,12 @@ function showTowerInfo(id: TowerId, t?: Tower, back?: () => void): void {
   showDialog(TOWER[id].name, towerInfoHtml(id, t, game), back ? [['Back', back], ['Close', closeDialog]] : [['Close', closeDialog]], true);
 }
 
-type GuideTab = 'towers' | 'jellies' | 'modes';
+type GuideTab = 'towers' | 'jellies' | 'combos' | 'extras' | 'modes';
+const COMBO_KEY = 'jellysiege.combos';
+const comboBook = (): string[] => JSON.parse(localStorage.getItem(COMBO_KEY) ?? '[]');
 function showGuide(tab: GuideTab = 'towers'): void {
-  const tabs = `<div class="tabs">${(['towers', 'jellies', 'modes'] as const)
-    .map((x) => `<button data-tab="${x}" class="${x === tab ? 'on' : ''}">${x[0].toUpperCase() + x.slice(1)}</button>`).join('')}</div>`;
+  const tabs = `<div class="tabs">${(['towers', 'jellies', 'combos', 'extras', 'modes'] as const)
+    .map((x) => `<button data-tab="${x}" class="${x === tab ? 'on' : ''}">${x === 'extras' ? 'Spells & more' : x[0].toUpperCase() + x.slice(1)}</button>`).join('')}</div>`;
   let body = '';
   if (tab === 'towers') {
     body = (['attack', 'support', 'money'] as Role[])
@@ -83,8 +89,25 @@ function showGuide(tab: GuideTab = 'towers'): void {
   } else if (tab === 'jellies') {
     body = `<p class="note">Each hit knocks a layer off. The jelly underneath is a different colour and usually quicker. If a jelly gets through, you lose a life for every layer left in it.</p>
       <div class="jelly-list">${(Object.keys(JELLY) as JellyId[]).map(jellyCard).join('')}</div>`;
+  } else if (tab === 'combos') {
+    const book = comboBook();
+    body = `<p class="note">Put two of the right towers side by side and they help each other: a gold line joins them. You've found ${book.length} of ${COMBOS.length}.</p>
+      <div class="guide-list">${COMBOS.map((c) => book.includes(c.id)
+        ? `<div class="guide-item"><span class="gi-icon">${TOWER[c.a].icon}${TOWER[c.b].icon}</span><span><b>${c.icon} ${c.name}</b><br><small>${TOWER[c.a].name} + ${TOWER[c.b].name}. ${c.desc}</small></span></div>`
+        : `<div class="guide-item locked"><span class="gi-icon">${TOWER[c.a].icon}❔</span><span><b>???</b><br><small>Try putting a ${TOWER[c.a].name} right next to another tower.</small></span></div>`).join('')}</div>`;
+  } else if (tab === 'extras') {
+    body = `<h3>${JAM_ICON} Jam and spells</h3><p class="note">Popped jellies sometimes drop a jar of jam (tap it), bosses drop three, and you get 1 at the end of every round. Spend jam on spells with the buttons at the bottom left of the map (keys Q, W, E).</p>
+      <div class="guide-list">${SPELL_IDS.map((id) => `<div class="guide-item"><span class="gi-icon">${SPELLS[id].icon}</span><span><b>${SPELLS[id].name}</b> <em>${SPELLS[id].cost} ${JAM_ICON}</em><br><small>${SPELLS[id].desc} Ready again after ${SPELLS[id].cd} seconds.</small></span></div>`).join('')}</div>
+      <h3>⭐ Stars and perks</h3><p class="note">Attack towers earn a star at 150, 600 and 2000 pops; money towers at 400, 1500 and 5000 coins. Each star lets you pick one of two perks: tap the tower when it shows a <b>!</b>.</p>
+      <div class="guide-list">${(Object.keys(PERKS) as (keyof typeof PERKS)[]).map((k) => `<div class="guide-item"><span class="gi-icon">${PERKS[k].icon}</span><span><b>${PERKS[k].name}</b> <small>(${PERKS[k].role})</small><br><small>${PERKS[k].desc}</small></span></div>`).join('')}</div>
+      <h3>🍮 Jelly tricks</h3><p class="note">Jellies of the same kind squashed together for a moment (often in a frost cloud) merge into the next jelly up. Popped jellies sometimes leave a splash of goo that speeds up the next ones over it. The Big Wobbler dives under the path, and the Jelly King calls guards and freezes your best tower.</p>
+      <h3>🌦️ Weather</h3><div class="guide-list">${(Object.keys(WEATHER) as (keyof typeof WEATHER)[]).map((w) => `<div class="guide-item"><span class="gi-icon">${WEATHER[w].icon}</span><span><b>${WEATHER[w].name}</b><br><small>${WEATHER[w].about}</small></span></div>`).join('')}
+        <div class="guide-item"><span class="gi-icon">🔄</span><span><b>Changing</b><br><small>The weather changes every 5 rounds.</small></span></div></div>
+      <h3>🍓 Jam Run relics</h3><div class="guide-list">${(Object.keys(RELICS) as (keyof typeof RELICS)[]).map((r) => `<div class="guide-item"><span class="gi-icon">${RELICS[r].icon}</span><span><b>${RELICS[r].name}</b><br><small>${RELICS[r].desc}</small></span></div>`).join('')}</div>
+      <h3>💀 Jam Run curses</h3><p class="note">Curses pay a pile of coins straight away, but stay for the whole run.</p><div class="guide-list">${(Object.keys(CURSES) as (keyof typeof CURSES)[]).map((c) => `<div class="guide-item"><span class="gi-icon">${CURSES[c].icon}</span><span><b>${CURSES[c].name}</b><br><small>${CURSES[c].desc}</small></span></div>`).join('')}</div>`;
   } else {
     body = `<div class="guide-list">${MODE_IDS.map((m) => `<div class="guide-item"><span><b>${MODES[m].name}</b><br><small>${MODES[m].about}</small></span></div>`).join('')}
+      <div class="guide-item"><span><b>📅 Daily Jelly</b><br><small>One map, mode and weather a day, the same for everyone, with rounds of their own. Keep a streak going!</small></span></div>
       <div class="guide-item"><span><b>Difficulty</b><br><small>Easy: 150 lives, 15% cheaper. Normal: 100 lives. Hard: 40 lives, 15% dearer.</small></span></div></div>`;
   }
   const d = showDialog('Guide', tabs + body, [['Close', closeDialog]], true);
@@ -117,10 +140,24 @@ function jellyCard(k: JellyId): string {
 let pickedMap = MAPS[0].id;
 let pickedDiff: Difficulty = 'normal';
 let pickedMode: Mode = 'standard';
+let pickedWeather: WeatherPick = 'clear';
+const DAILY_KEY = 'jellysiege.daily';
+const dailyPlayed = (): Record<string, number> => JSON.parse(localStorage.getItem(DAILY_KEY) ?? '{}');
+function noteDaily(st: State, start = false): void {
+  if (!st.daily) return;
+  const d = dailyPlayed();
+  d[st.daily] = Math.max(d[st.daily] ?? 0, start ? 0 : st.round - 1);
+  localStorage.setItem(DAILY_KEY, JSON.stringify(d));
+}
+const newSeed = () => 1 + Math.floor(Math.random() * 99999);
+/** The same kind of game again: same map and settings (and the same day's seed). */
+const optsOf = (st: State): GameOpts => ({ weather: st.weatherPick, seed: st.daily ? st.seed : st.mode === 'run' ? newSeed() : 0, daily: st.daily });
+const again = (st: State) => newGame(st.map, st.diff, st.mode, optsOf(st));
 
 const bestKey = (map: string, diff: Difficulty, mode: Mode) => `${map}.${diff}${mode === 'standard' ? '' : '.' + mode}`;
 const best = (): Record<string, number> => JSON.parse(localStorage.getItem(BEST_KEY) ?? '{}');
 function noteBest(st: State): void {
+  if (st.daily) return noteDaily(st);
   const b = best();
   const k = bestKey(st.map.id, st.diff, st.mode);
   const reached = st.round - 1;
@@ -195,12 +232,35 @@ function showMenu(): void {
     };
   });
   $('mode-about').textContent = MODES[pickedMode].about;
+  $('weathers').innerHTML = WEATHER_PICKS.map((w) => `<button class="chip${w === pickedWeather ? ' on' : ''}" data-w="${w}">${w === 'changing' ? '🔄 Changing' : `${WEATHER[w].icon} ${WEATHER[w].name}`}</button>`).join('');
+  $('weathers').querySelectorAll<HTMLButtonElement>('.chip').forEach((el) => {
+    el.onclick = () => {
+      pickedWeather = el.dataset.w as WeatherPick;
+      showMenu();
+    };
+  });
+  $('weather-about').textContent = pickedWeather === 'changing' ? 'A new kind of weather every 5 rounds.' : WEATHER[pickedWeather].about;
+  const today = dailyFor(todayKey());
+  const played = dailyPlayed();
+  const dm = MAPS.find((m) => m.id === today.map)!;
+  const wName = today.weather === 'changing' ? '🔄 Changing weather' : `${WEATHER[today.weather].icon} ${WEATHER[today.weather].name}`;
+  const st = streak(played);
+  $('daily').innerHTML = `<div><b>📅 Daily Jelly</b><small>${esc(dm.name)} · ${MODES[today.mode].name} · ${wName}</small>
+    <small>${played[today.date] !== undefined ? `Best today: round ${played[today.date]}` : 'Not played yet today'}${st ? ` · 🔥 ${st} day${st > 1 ? 's' : ''} in a row` : ''}</small></div>
+    <button class="btn alt small" id="daily-go">Play today's</button>`;
+  $('daily-go').onclick = () => {
+    unlock();
+    localStorage.removeItem(SAVE_KEY);
+    const g = newGame(dm, 'normal', today.mode, { seed: today.seed, weather: today.weather, daily: today.date });
+    noteDaily(g, true);
+    startGame(g);
+  };
   const sv = savedGame();
   const cont = $<HTMLButtonElement>('continue');
   cont.hidden = !sv;
   if (sv) {
     const name = MAPS.find((m) => m.id === sv.map)?.name ?? sv.mapDef?.name ?? 'map';
-    cont.textContent = `Continue: ${name}, round ${sv.round}`;
+    cont.textContent = `Continue${sv.daily ? ' the Daily' : sv.mode === 'run' ? ' the Jam Run' : ''}: ${name}, round ${sv.round}`;
   }
 }
 
@@ -208,7 +268,7 @@ $('play').onclick = () => {
   unlock();
   const map = allMaps().find((m) => m.id === pickedMap) ?? MAPS[0];
   localStorage.removeItem(SAVE_KEY);
-  startGame(newGame(map, pickedDiff, pickedMode));
+  startGame(newGame(map, pickedDiff, pickedMode, { weather: pickedWeather, seed: pickedMode === 'run' ? newSeed() : 0 }));
 };
 $('continue').onclick = () => {
   unlock();
@@ -250,9 +310,13 @@ let autoStart = localStorage.getItem('jellysiege.auto') === '1';
 let autoTimer = 0;
 let testing: Draft | null = null; // playing a map from the editor
 let inGameOver = false;
+let aiming: SpellId | null = null;
+let aim: Aim | null = null;
 
 function startGame(state: State): void {
   s = state;
+  // Fresh dice each game; a daily game keeps the day's, so everyone plays the same one.
+  if (!s.daily) s.rng = (Math.random() * 2 ** 32) >>> 0;
   $('menu').hidden = true;
   $('editor').hidden = true;
   $('game').hidden = false;
@@ -263,10 +327,14 @@ function startGame(state: State): void {
   placing = null;
   ghost = null;
   sel = null;
+  aiming = null;
+  aim = null;
+  spellKey = '';
   view.resize();
   view.clearFx();
   renderPanel();
   updateHud();
+  if (s.run?.offer) showCards();
   if (!running) {
     running = true;
     lastFrame = performance.now();
@@ -290,8 +358,9 @@ function frame(now: number): void {
     if (acc > DT) acc = 0;
     if (autoTimer > 0 && (autoTimer -= dt) <= 0 && !s.inRound && !s.lost) begin();
   }
-  view.draw(s, live ? dt * speed : 0, sel, ghost);
+  view.draw(s, live ? dt * speed : 0, sel, ghost, aim);
   updateHud();
+  updateSpells();
   requestAnimationFrame(frame);
 }
 
@@ -321,7 +390,52 @@ function handleEvents(): void {
         sfx.flame();
         break;
       case 'coin':
-        sfx.coin();
+        if (ev.jam) sfx.jam();
+        else sfx.coin();
+        break;
+      case 'reflect':
+        sfx.clang();
+        break;
+      case 'gum':
+        sfx.gum();
+        break;
+      case 'merge':
+        sfx.squish();
+        break;
+      case 'dive':
+        sfx.dive();
+        break;
+      case 'kingFreeze':
+        sfx.frost();
+        showNews('👑', 'The Jelly King froze a tower!', `Your ${TOWER[ev.tower].name} is frozen for 6 seconds.`);
+        break;
+      case 'guards':
+        sfx.leak();
+        break;
+      case 'combo': {
+        sfx.combo();
+        const book = comboBook();
+        if (!book.includes(ev.id)) {
+          book.push(ev.id);
+          localStorage.setItem(COMBO_KEY, JSON.stringify(book));
+          const c = COMBOS.find((x) => x.id === ev.id)!;
+          showNews(c.icon, `New combo: ${c.name}!`, c.desc, 'combos');
+        }
+        if (sel) renderPanel();
+        break;
+      }
+      case 'star':
+        sfx.star();
+        if (sel === ev.tower) renderPanel();
+        break;
+      case 'weather':
+        showNews(WEATHER[ev.weather].icon, `The weather changed: ${WEATHER[ev.weather].name}`, WEATHER[ev.weather].about, 'extras');
+        break;
+      case 'spell':
+        sfx.spell();
+        break;
+      case 'cards':
+        showCards();
         break;
       case 'shoot':
         if (ev.tower === 'frog' || ev.tower === 'cactus' || ev.tower === 'roo') sfx.spit();
@@ -353,8 +467,8 @@ function handleEvents(): void {
           noteBest(s);
         }
         inGameOver = true;
-        showDialog('The jellies got through!', `<p>You made it to round ${s.round} on ${esc(s.map.name)}.</p>`, [
-          ['Try again', () => startGame(newGame(s.map, s.diff, s.mode))],
+        showDialog('The jellies got through!', `<p>You made it to round ${s.round} on ${esc(s.map.name)}${s.daily ? " in today's Daily Jelly" : s.mode === 'run' ? ' on your Jam Run' : ''}.</p>`, [
+          ['Try again', () => startGame(again(s))],
           [testing ? 'Back to editor' : 'Menu', exitGame],
         ]);
         break;
@@ -389,17 +503,59 @@ function announceNew(): void {
   localStorage.setItem('jellysiege.seen', JSON.stringify([...seen]));
   if (s.round === 1) return; // Lime and Orange: nothing to warn about yet
   const k = fresh[fresh.length - 1];
+  showNews(`<img src="${view.jellyPicture(k, 40)}" alt="" />`, `New jelly: ${JELLY[k].name}`, JELLY[k].about, 'jellies');
+}
+let newsTimer = 0;
+/** A banner across the top of the map. Tap it to open that part of the guide. */
+function showNews(pic: string, title: string, text: string, tab: GuideTab | null = null): void {
   const el = $('news');
-  el.innerHTML = `<img src="${view.jellyPicture(k, 40)}" alt="" /><span><b>New jelly: ${JELLY[k].name}</b><small>${JELLY[k].about}</small></span><em>ⓘ</em>`;
+  el.innerHTML = `${pic.startsWith('<') ? pic : `<span class="news-icon">${pic}</span>`}<span><b>${esc(title)}</b><small>${esc(text)}</small></span>${tab ? '<em>ⓘ</em>' : ''}`;
   el.hidden = false;
   el.onclick = () => {
     el.hidden = true;
-    showGuide('jellies');
+    if (tab) showGuide(tab);
   };
   clearTimeout(newsTimer);
   newsTimer = window.setTimeout(() => (el.hidden = true), 7000);
 }
-let newsTimer = 0;
+
+// ── Jam Run cards ──────────────────────────────────────────────
+
+function cardHtml(c: Card): string {
+  if (c.kind === 'tower') {
+    const t = TOWER[c.id];
+    return `<span class="card-kind">New tower</span><span class="card-icon">${t.icon}</span><b>${t.name}</b><small>${t.desc}</small>`;
+  }
+  if (c.kind === 'relic') return `<span class="card-kind">Relic</span><span class="card-icon">${RELICS[c.id].icon}</span><b>${RELICS[c.id].name}</b><small>${RELICS[c.id].desc}</small>`;
+  return `<span class="card-kind curse">Curse · +💰${c.pay}</span><span class="card-icon">${CURSES[c.id].icon}</span><b>${CURSES[c.id].name}</b><small>${CURSES[c.id].desc} Pays 💰${c.pay} now.</small>`;
+}
+function showCards(): void {
+  const offer = s.run?.offer;
+  if (!offer) return;
+  inGameOver = true; // a choice has to be made
+  const d = showDialog('🍓 Pick a card', `<p>Round ${s.round - 1} done. Choose one to take with you.</p><div class="cards">${offer
+    .map((c, i) => `<button class="card card-${c.kind}" data-card="${i}">${cardHtml(c)}</button>`).join('')}</div>${runSummary()}`, [], true);
+  d.querySelectorAll<HTMLButtonElement>('[data-card]').forEach((b) => (b.onclick = () => {
+    const c = chooseCard(s, Number(b.dataset.card));
+    if (!c) return;
+    inGameOver = false;
+    sfx.upgrade();
+    closeDialog();
+    renderPanel();
+    if (!testing) localStorage.setItem(SAVE_KEY, JSON.stringify(save(s)));
+    if (autoStart) autoTimer = 0.8;
+  }));
+}
+function runSummary(): string {
+  const r = s.run;
+  if (!r) return '';
+  const chips = [
+    ...r.pool.map((t) => `<span title="${esc(TOWER[t].name)}">${TOWER[t].icon}</span>`),
+    ...r.relics.map((x) => `<span title="${esc(RELICS[x].name)}: ${esc(RELICS[x].desc)}">${RELICS[x].icon}</span>`),
+    ...r.curses.map((x) => `<span class="curse" title="${esc(CURSES[x].name)}: ${esc(CURSES[x].desc)}">${CURSES[x].icon}</span>`),
+  ];
+  return `<p class="run-sum">Your run so far: ${chips.join('')}</p>`;
+}
 
 // ── HUD ────────────────────────────────────────────────────────
 
@@ -407,9 +563,9 @@ let shownCash = -1;
 function updateHud(): void {
   $('lives').textContent = `❤️ ${s.lives}`;
   $('cash').textContent = `💰 ${s.cash}`;
-  $('round').textContent = `Round ${s.round}${s.round <= WIN_ROUND ? ` / ${WIN_ROUND}` : ''}`;
+  $('round').textContent = `Round ${s.round}${s.round <= WIN_ROUND ? ` / ${WIN_ROUND}` : ''}${s.weather !== 'clear' ? ` ${WEATHER[s.weather].icon}` : ''}`;
   const go = $<HTMLButtonElement>('go');
-  go.hidden = s.inRound || s.lost;
+  go.hidden = s.inRound || s.lost || !!s.run?.offer;
   go.textContent = `▶ Round ${s.round}`;
   $('speed').textContent = `${speed}×`;
   $('pause').textContent = paused ? '▶' : '⏸';
@@ -446,11 +602,57 @@ $('quit').onclick = () => {
   const btns: Btn[] = [
     ['Keep playing', closeDialog],
     ['Guide', () => showGuide()],
-    ['Restart', () => startGame(newGame(s.map, s.diff, s.mode))],
+    ['Restart', () => startGame(again(s))],
     [testing ? 'Back to editor' : 'Menu', exitGame],
   ];
-  showDialog('Paused', `<p>${esc(s.map.name)} · ${DIFF[s.diff].name} · ${MODES[s.mode].name}</p><p>${testing ? 'Test games are not saved.' : 'Your game is saved at the end of each round.'}</p>`, btns);
+  showDialog('Paused', `<p>${esc(s.map.name)} · ${DIFF[s.diff].name} · ${MODES[s.mode].name} · ${WEATHER[s.weather].icon} ${WEATHER[s.weather].name}${s.daily ? ' · 📅 Daily' : ''}</p>${runSummary()}<p>${testing ? 'Test games are not saved.' : 'Your game is saved at the end of each round.'}</p>`, btns);
 };
+
+// ── Spells ─────────────────────────────────────────────────────
+
+let spellKey = '';
+function updateSpells(): void {
+  const key = `${s.jam}|${s.inRound}|${aiming}|${SPELL_IDS.map((id) => Math.ceil(spellWait(s, id))).join(',')}`;
+  if (key === spellKey) return;
+  spellKey = key;
+  $('spells').innerHTML = `<span class="jam" title="Jam: tap the jars that pop out of jellies">${JAM_ICON} ${s.jam}<small>/${JAM_MAX}</small></span>${SPELL_IDS.map((id, i) => {
+    const sp = SPELLS[id];
+    const wait = Math.ceil(spellWait(s, id));
+    const ok = canCast(s, id);
+    return `<button class="spell${ok ? '' : ' off'}${aiming === id ? ' on' : ''}" data-spell="${id}" title="${esc(sp.name)}: ${esc(sp.desc)} (${'QWE'[i]})">
+      <span>${sp.icon}</span><em>${sp.cost}${JAM_ICON}</em>${wait ? `<i>${wait}</i>` : ''}</button>`;
+  }).join('')}`;
+  $('spells').querySelectorAll<HTMLButtonElement>('[data-spell]').forEach((b) => (b.onclick = () => useSpell(b.dataset.spell as SpellId)));
+}
+function useSpell(id: SpellId): void {
+  unlock();
+  if (aiming === id) {
+    aiming = null;
+    aim = null;
+    spellKey = '';
+    return;
+  }
+  if (!canCast(s, id)) {
+    sfx.nope();
+    const sp = SPELLS[id];
+    const why = !s.inRound ? 'Spells work during a round.' : s.jam < sp.cost ? `${sp.name} needs ${sp.cost} jam.` : `${sp.name} is ready in ${Math.ceil(spellWait(s, id))}s.`;
+    view.floatText(500, 560, why);
+    return;
+  }
+  if (!SPELLS[id].aim) {
+    cast(s, id);
+    handleEvents();
+    return;
+  }
+  placing = null;
+  ghost = null;
+  sel = null;
+  renderPanel();
+  aiming = id;
+  aim = null;
+  spellKey = '';
+  view.floatText(500, 560, `Tap the map to use ${SPELLS[id].name}`);
+}
 
 // ── The side panel: the shop, or the picked tower ──────────────
 
@@ -478,10 +680,23 @@ function renderPanel(): void {
       ? `<div class="targets">${TARGETS.map((x) => `<button data-t="${x}" class="${t.target === x ? 'on' : ''}">${TARGET_NAME[x]}</button>`).join('')}</div>`
       : '';
     const sub = def.role === 'attack' ? `${t.pops} popped` : def.role === 'money' ? `earned 💰${t.earned}` : 'helping towers in range';
+    const offer = perkOffer(t);
+    const perkHtml = offer.length
+      ? `<div class="perk-pick"><b>⭐ New star! Pick a perk:</b>${offer.map((k) => `<button class="perk-btn" data-perk="${k}"><span>${PERKS[k].icon}</span><b>${PERKS[k].name}</b><small>${PERKS[k].desc}</small></button>`).join('')}</div>`
+      : '';
+    const extras = [
+      ...t.perks.map((k) => `<span title="${esc(PERKS[k].desc)}">${PERKS[k].icon} ${PERKS[k].name}</span>`),
+      ...t.combos.map((id) => {
+        const c = COMBOS.find((x) => x.id === id)!;
+        return `<span class="combo" title="${esc(c.desc)}">${c.icon} ${c.name}</span>`;
+      }),
+    ];
+    const starLine = t.stars ? '⭐'.repeat(t.stars) + ' ' : '';
     p.innerHTML = `<div class="tinfo">
-      <div class="thead"><span class="ticon">${def.icon}</span><div><b>${def.name}</b><small>${sub}</small></div>
+      <div class="thead"><span class="ticon">${def.icon}</span><div><b>${def.name}</b><small>${starLine}${sub}</small></div>
         <button class="x" id="tinfo" title="Everything this tower does">ⓘ</button><button class="x" id="desel" title="Close (Esc)">✕</button></div>
       <p class="stats">${statLine(t.kind, t.eff).map((x) => `<span>${x}</span>`).join('')}</p>
+      ${perkHtml}${extras.length ? `<p class="stats perks">${extras.join('')}</p>` : ''}
       ${targets}${paths}
       <button class="sell" id="sell">Sell for 💰${sellValue(t)}</button>
     </div>`;
@@ -498,6 +713,14 @@ function renderPanel(): void {
           sfx.upgrade();
           renderPanel();
         } else sfx.nope();
+      };
+    });
+    p.querySelectorAll<HTMLButtonElement>('[data-perk]').forEach((b) => {
+      b.onclick = () => {
+        if (choosePerk(s, t, b.dataset.perk as keyof typeof PERKS)) {
+          sfx.star();
+          renderPanel();
+        }
       };
     });
     p.querySelectorAll<HTMLButtonElement>('.targets button').forEach((b) => {
@@ -521,7 +744,15 @@ function renderPanel(): void {
     const hint = placing
       ? `<b>${TOWER[placing].name}</b>: ${TOWER[placing].desc}<br>Tap the map to put it down. <button id="more" class="link">More info</button> · <button id="cancel" class="link">Cancel</button>`
       : 'Pick a tower, then tap the map. Tap ⓘ to see what a tower does.';
-    p.innerHTML = `<div class="hint">${hint}</div>${section('attack')}${section('support')}${section('money')}`;
+    const run = s.run
+      ? `<button class="run-bar" id="run-bar">🍓 Jam Run: ${s.run.relics.length} relic${s.run.relics.length === 1 ? '' : 's'}, ${s.run.curses.length} curse${s.run.curses.length === 1 ? '' : 's'} · next card after round ${Math.ceil(s.round / CARD_EVERY) * CARD_EVERY}</button>`
+      : '';
+    p.innerHTML = `${run}<div class="hint">${hint}</div>${section('attack')}${section('support')}${section('money')}`;
+    const rb = document.getElementById('run-bar');
+    if (rb) rb.onclick = () => showDialog('🍓 Your Jam Run', runSummary() + `<div class="guide-list">${[
+      ...s.run!.relics.map((x) => `<div class="guide-item"><span class="gi-icon">${RELICS[x].icon}</span><span><b>${RELICS[x].name}</b><br><small>${RELICS[x].desc}</small></span></div>`),
+      ...s.run!.curses.map((x) => `<div class="guide-item"><span class="gi-icon">${CURSES[x].icon}</span><span><b>${CURSES[x].name}</b> <small>(curse)</small><br><small>${CURSES[x].desc}</small></span></div>`),
+    ].join('') || '<p class="note">No relics or curses yet. You get a card every 5 rounds.</p>'}</div>`, [['Close', closeDialog]], true);
     p.querySelectorAll<HTMLElement>('.buy').forEach((b) => {
       b.onclick = (e) => {
         unlock();
@@ -555,6 +786,8 @@ function refreshAfford(): void {
 }
 
 function pick(id: TowerId | null): void {
+  aiming = null;
+  aim = null;
   placing = placing === id ? null : id;
   ghost = null;
   sel = null;
@@ -574,6 +807,11 @@ const canvas = $<HTMLCanvasElement>('view');
 let downOnMap = false;
 
 function updateGhost(e: PointerEvent): void {
+  if (aiming) {
+    const { x, y } = view.toWorld(e.clientX, e.clientY);
+    aim = { x, y, r: aiming === 'spoon' ? SPOON_R : TOFFEE_R, icon: SPELLS[aiming].icon };
+    return;
+  }
   if (!placing) return;
   const { x, y } = view.toWorld(e.clientX, e.clientY);
   ghost = { kind: placing, x, y, ok: !placeProblem(s, placing, x, y) && s.cash >= towerCost(s, placing) };
@@ -584,7 +822,7 @@ canvas.addEventListener('pointerdown', (e) => {
   downOnMap = true;
   canvas.setPointerCapture(e.pointerId);
   const { x, y } = view.toWorld(e.clientX, e.clientY);
-  if (!placing && collect(s, x, y)) {
+  if (!placing && !aiming && collect(s, x, y)) {
     handleEvents();
     downOnMap = false;
     return;
@@ -606,6 +844,15 @@ canvas.addEventListener('pointerup', (e) => {
   if (!downOnMap) return;
   downOnMap = false;
   const { x, y } = view.toWorld(e.clientX, e.clientY);
+  if (aiming) {
+    const id = aiming;
+    aiming = null;
+    aim = null;
+    spellKey = '';
+    if (cast(s, id, x, y)) handleEvents();
+    else sfx.nope();
+    return;
+  }
   if (placing) {
     const id = placing;
     if (s.cash < towerCost(s, id)) {
@@ -636,7 +883,7 @@ addEventListener('keydown', (e) => {
   else if (e.key === 'Escape') {
     pick(null);
     select(null);
-  } else if (e.key === ' ') {
+  } else if ('qwe'.includes(e.key.toLowerCase()) && e.key.length === 1) useSpell(SPELL_IDS['qwe'.indexOf(e.key.toLowerCase())]); else if (e.key === ' ') {
     e.preventDefault();
     unlock();
     if (!s.inRound) begin();
@@ -757,7 +1004,7 @@ function renderEd(): void {
   $('ed-test').onclick = () => {
     unlock();
     const d = JSON.parse(JSON.stringify(draft)) as Draft;
-    startGame(newGame(toMap(cleanDraft()), pickedDiff, pickedMode));
+    startGame(newGame(toMap(cleanDraft()), pickedDiff, pickedMode, { weather: pickedWeather, seed: pickedMode === 'run' ? newSeed() : 0 }));
     testing = d;
   };
   $('ed-save').onclick = () => {
@@ -915,4 +1162,4 @@ showMenu();
 
 // For testing: ?debug gives the console a handle on the game.
 if (location.search.includes('debug'))
-  Object.assign(window, { jelly: { get s() { return s; }, step, view, handleEvents, sel: (t: Tower | null) => select(t), draw: () => view.draw(s, 0.016, sel, ghost) } });
+  Object.assign(window, { jelly: { get s() { return s; }, step, view, handleEvents, sel: (t: Tower | null) => select(t), draw: () => view.draw(s, 0.016, sel, ghost, aim), cast, start: startGame, newGame, load } });

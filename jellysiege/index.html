@@ -23,12 +23,15 @@
     <div class="diffs" id="diffs"></div>
     <div class="mode-row" id="modes"></div>
     <p class="mode-about" id="mode-about"></p>
+    <div class="mode-row" id="weathers"></div>
+    <p class="mode-about" id="weather-about"></p>
     <div class="actions">
       <button id="continue" class="btn alt" hidden></button>
       <button id="play" class="btn">Play</button>
     </div>
+    <div class="daily" id="daily"></div>
     <div class="actions small">
-      <button id="guide" class="btn ghost">📖 Tower &amp; jelly guide</button>
+      <button id="guide" class="btn ghost">📖 Guide</button>
       <button id="import" class="btn ghost">📥 Import a map code</button>
     </div>
     <details class="how">
@@ -40,8 +43,12 @@
         <li><b>Iron</b> jellies shrug off darts, spikes and frost: use bombs, fire, lightning, or anything that says "breaks iron". A Wise Turtle can teach nearby towers to break iron.</li>
         <li>Money towers (Sun Tree, Coin Hamster, Piggy Bank) pay for themselves over time. Tap the 💰 bags the hamster digs up.</li>
         <li>Bosses come every 10 rounds from round 20. Beat the <b>Jelly King</b> on round 40 to win.</li>
+        <li>Popped jellies sometimes drop 🍓 jam. Spend it on spells (bottom left): Sugar Rush, Big Spoon and Toffee Puddle.</li>
+        <li>Some towers make a <b>combo</b> when they sit side by side (a gold line joins them). Find them all in the guide.</li>
+        <li>Towers earn ⭐ stars as they pop. Each star lets you pick a perk.</li>
+        <li>Try <b>🍓 Jam Run</b> for a different game every time, and the <b>📅 Daily Jelly</b> for one new challenge a day.</li>
         <li>Make your own maps with <b>+ New map</b>, and share them as a code.</li>
-        <li>Keys: 1–9 towers, Space start, F speed (up to 10×), P pause, Esc cancel.</li>
+        <li>Keys: 1–9 towers, Q W E spells, Space start, F speed (up to 10×), P pause, Esc cancel.</li>
       </ul>
     </details>
   </section>
@@ -60,6 +67,7 @@
         <button id="mute" class="pill btn-s" title="Sound"></button>
         <button id="quit" class="pill btn-s" title="Menu">☰</button>
       </div>
+      <div class="spells" id="spells"></div>
       <div class="go-wrap">
         <label class="auto"><input type="checkbox" id="auto" /> Auto</label>
         <button id="go" class="go">▶ Start</button>

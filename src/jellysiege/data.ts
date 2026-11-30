@@ -7,7 +7,7 @@ export const PATH_W = 44;
 
 // ── Jellies ────────────────────────────────────────────────────
 
-export type JellyId = 'lime' | 'orange' | 'aqua' | 'violet' | 'rose' | 'twin' | 'iron' | 'boss' | 'king';
+export type JellyId = 'lime' | 'orange' | 'aqua' | 'violet' | 'rose' | 'twin' | 'iron' | 'mirror' | 'ghost' | 'sticky' | 'boss' | 'king';
 export type DmgType = 'sharp' | 'blast' | 'energy' | 'cold' | 'fire' | 'heavy';
 
 export interface JellyDef {
@@ -20,6 +20,9 @@ export interface JellyDef {
   reward: number; // coins when this layer pops
   armored?: boolean; // shrugs off sharp and cold hits
   big?: boolean; // a boss: health bar, takes boss-buster bonus, only half slowed
+  shield?: boolean; // the first hit bounces off
+  ghost?: boolean; // towers can't aim at it unless they can see ghosts
+  sticky?: boolean; // gums up the nearest tower when it pops
   about: string;
 }
 
@@ -31,8 +34,11 @@ export const JELLY: Record<JellyId, JellyDef> = {
   rose: { name: 'Rose', hp: 1, speed: 235, r: 14, color: '#ff5fa8', children: ['violet'], reward: 1, about: 'The fastest jelly of all. Put towers early on the path.' },
   twin: { name: 'Twin', hp: 1, speed: 120, r: 15, color: '#2f3b63', children: ['rose', 'rose'], reward: 1, about: 'Looks slow, but pops into two of the fastest jellies.' },
   iron: { name: 'Iron', hp: 1, speed: 62, r: 15, color: '#9aa4b0', children: ['twin', 'twin'], reward: 1, armored: true, about: 'Darts, spikes and frost bounce off. Use bombs, lightning, fire or anything that "breaks iron".' },
-  boss: { name: 'Big Wobbler', hp: 220, speed: 30, r: 34, color: '#c24bd6', children: ['iron', 'twin', 'twin', 'iron'], reward: 40, big: true, about: 'A boss with 220 health. Only half slowed by frost. Bombs with Boss Buster wreck it.' },
-  king: { name: 'Jelly King', hp: 1400, speed: 20, r: 46, color: '#e2463b', children: ['boss', 'boss'], reward: 200, big: true, about: 'The final boss, on round 40: 1400 health, and two Big Wobblers inside.' },
+  mirror: { name: 'Mirror', hp: 1, speed: 110, r: 14, color: '#c9e6f2', children: ['violet'], reward: 2, shield: true, about: 'Shiny! The first hit bounces straight off it, so it takes one more hit than it looks.' },
+  ghost: { name: 'Ghost', hp: 1, speed: 140, r: 14, color: '#e9e4ff', children: ['rose'], reward: 2, ghost: true, about: 'Towers cannot aim at it, though stray hits still pop it. Sniper Owls, Storm Orbs and towers near a Wise Turtle can see it.' },
+  sticky: { name: 'Toffee', hp: 1, speed: 90, r: 15, color: '#b8742e', children: ['aqua', 'aqua'], reward: 2, sticky: true, about: 'When it pops, the closest tower gets gummed up and stops for a second and a half.' },
+  boss: { name: 'Big Wobbler', hp: 220, speed: 30, r: 34, color: '#c24bd6', children: ['iron', 'twin', 'twin', 'iron'], reward: 40, big: true, about: 'A boss with 220 health. When it gets hurt it ducks under the path for a moment, where nothing can hit it (twice). Only half slowed by frost.' },
+  king: { name: 'Jelly King', hp: 1400, speed: 20, r: 46, color: '#e2463b', children: ['boss', 'boss'], reward: 200, big: true, about: 'The final boss, on round 40: 1400 health and two Big Wobblers inside. It calls in Twin bodyguards, and when it gets hurt badly it freezes your best tower for a while.' },
 };
 
 const rbeCache = new Map<JellyId, number>();
@@ -99,6 +105,8 @@ export interface Stats {
   magnet: boolean; // coin bags are picked up straight away
   lucky: number; // chance a coin bag is worth five times as much
   bounty: number; // coins for every pop in range
+  seeGhost: boolean; // can aim at ghost jellies
+  buffGhost: boolean; // towers in range can see ghosts
 }
 
 export interface Upgrade {
@@ -125,7 +133,7 @@ const DEFAULT: Stats = {
   slow: 0, slowTime: 0, bossSlow: false, brittle: false, chain: 0, jump: 0, bossMul: 1, cone: 0, burnDmg: 0, burnTime: 0,
   piles: 0, pileLife: 0, hitSlow: 0, shrapnel: 0,
   buffRate: 0, buffRange: 0, buffPierce: 0, buffDmg: 0, buffIron: false,
-  income: 0, interest: 0, interestCap: 0, coins: 0, coinValue: 0, magnet: false, lucky: 0, bounty: 0,
+  income: 0, interest: 0, interestCap: 0, coins: 0, coinValue: 0, magnet: false, lucky: 0, bounty: 0, seeGhost: false, buffGhost: false,
 };
 
 const up = (name: string, cost: number, desc: string, apply: (s: Stats) => void): Upgrade => ({ name, cost, desc, apply });
@@ -332,8 +340,8 @@ export const TOWERS: TowerDef[] = [
   },
   {
     id: 'turtle', name: 'Wise Turtle', icon: '🐢', cost: 500, r: 19, role: 'support',
-    desc: 'Pops nothing, but makes towers around it better. Towers in range see 10% further.',
-    base: { range: 150, rate: 0, dmg: 0, buffRange: 0.1 },
+    desc: 'Pops nothing, but makes towers around it better. Towers in range see 10% further and can see Ghost jellies.',
+    base: { range: 150, rate: 0, dmg: 0, buffRange: 0.1, buffGhost: true },
     paths: [
       [
         up('Sharp Lessons', 400, 'Towers in range pop 1 more with each shot.', (s) => { s.buffPierce = 1; }),
@@ -437,6 +445,7 @@ export function statLine(id: TowerId, s: Stats): string[] {
     if (s.buffPierce) out.push(`+${s.buffPierce} pops`);
     if (s.buffDmg) out.push(`+${s.buffDmg} damage`);
     if (s.buffIron) out.push('breaks iron');
+    if (s.buffGhost) out.push('sees ghosts');
     return out;
   }
   if (s.range < 2000) out.push(`range ${Math.round(s.range)}`);
@@ -447,6 +456,7 @@ export function statLine(id: TowerId, s: Stats): string[] {
   else if (id === 'orb') out.push(`jumps ${s.chain}`);
   else if (id !== 'owl') out.push(`pops ${s.pierce}`);
   out.push(breaksIron(s) ? 'breaks iron' : 'not iron');
+  if (s.seeGhost || id === 'owl' || id === 'orb') out.push('sees ghosts');
   return out;
 }
 
@@ -537,9 +547,10 @@ export const DIFF: Record<Difficulty, { name: string; lives: number; costMul: nu
 };
 export const priceOf = (base: number, diff: Difficulty) => Math.round((base * DIFF[diff].costMul) / 5) * 5;
 
-export type Mode = 'standard' | 'speedy' | 'sudden' | 'nomoney' | 'double';
+export type Mode = 'standard' | 'run' | 'speedy' | 'sudden' | 'nomoney' | 'double';
 export const MODES: Record<Mode, { name: string; about: string }> = {
   standard: { name: 'Standard', about: 'The normal game.' },
+  run: { name: '🍓 Jam Run', about: 'A different game every time: start with 3 random towers. Every 5 rounds pick a card: a new tower, a relic, or a curse that pays.' },
   speedy: { name: 'Speedy', about: 'Every jelly moves 30% faster.' },
   sudden: { name: 'One Life', about: 'A single jelly getting through ends the game.' },
   nomoney: { name: 'No Money Towers', about: 'No Sun Trees, Hamsters or Piggy Banks. Bigger end-of-round bonus.' },

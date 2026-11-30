@@ -142,6 +142,32 @@ export const sfx = {
   win() {
     [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, f, 0.3, 'triangle', 0.18, i * 0.14));
   },
+  jam() {
+    tone(500, 900, 0.1, 'sine', 0.14);
+    tone(900, 1300, 0.1, 'sine', 0.1, 0.07);
+  },
+  gum() {
+    if (every('gum', 150)) tone(140, 90, 0.18, 'triangle', 0.12);
+  },
+  squish() {
+    if (every('squish', 120)) {
+      tone(300, 120, 0.12, 'sine', 0.12);
+      hiss(0.1, 'lowpass', 600, 0.1);
+    }
+  },
+  dive() {
+    if (every('dive', 300)) hiss(0.5, 'lowpass', 500, 0.2);
+  },
+  combo() {
+    [523, 659, 784, 1047].forEach((f, i) => tone(f, f, 0.16, 'triangle', 0.12, i * 0.06));
+  },
+  star() {
+    [988, 1319, 1568].forEach((f, i) => tone(f, f, 0.2, 'sine', 0.12, i * 0.08));
+  },
+  spell() {
+    tone(400, 1600, 0.35, 'sine', 0.12);
+    hiss(0.3, 'highpass', 4000, 0.06);
+  },
   lose() {
     [392, 330, 262, 196].forEach((f, i) => tone(f, f * 0.98, 0.35, 'triangle', 0.18, i * 0.2));
   },

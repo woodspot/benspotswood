@@ -50,6 +50,9 @@ export function unlocked(n: number): JellyId[] {
   if (n >= 13) out.push('rose');
   if (n >= 15) out.push('twin');
   if (n >= 17) out.push('iron');
+  if (n >= 22) out.push('mirror');
+  if (n >= 24) out.push('ghost');
+  if (n >= 27) out.push('sticky');
   return out;
 }
 
@@ -62,9 +65,9 @@ export function bossesFor(n: number): JellyId[] {
   return [];
 }
 
-function groupsFor(n: number): Group[] {
+function groupsFor(n: number, seed: number): Group[] {
   if (n <= EARLY.length) return EARLY[n - 1];
-  const rng = mulberry32(n * 977 + 13);
+  const rng = mulberry32(n * 977 + 13 + seed * 7919);
   const bosses = bossesFor(n);
   const kinds = unlocked(n);
   // Boss rounds have fewer small jellies.
@@ -84,9 +87,10 @@ function groupsFor(n: number): Group[] {
   return out;
 }
 
-export function roundSpawns(n: number): Spawn[] {
+/** What comes in round n. A seed (for daily games) shuffles rounds after the first ten. */
+export function roundSpawns(n: number, seed = 0): Spawn[] {
   const out: Spawn[] = [];
-  for (const gr of groupsFor(n)) for (let i = 0; i < gr.count; i++) out.push({ t: gr.at + i * gr.gap, kind: gr.kind });
+  for (const gr of groupsFor(n, seed)) for (let i = 0; i < gr.count; i++) out.push({ t: gr.at + i * gr.gap, kind: gr.kind });
   return out.sort((a, b) => a.t - b.t);
 }
 
