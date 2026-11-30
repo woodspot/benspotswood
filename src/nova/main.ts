@@ -305,7 +305,7 @@ function cmdsFor(): Cmd[] {
       out.push({ icon: '🔁', key: 'P', name: 'Patrol', text: 'Then click or tap the map: fly back and forth between here and there, fighting anything that comes along.', on: mode?.t === 'patrol', act: () => { mode = { t: 'patrol' }; } });
     }
     out.push({
-      icon: '🧭', key: 'X', name: 'Explore', text: 'Fly off and chart unexplored space by themselves, until there is nothing left to find. Scouts are best at it.',
+      icon: '🧭', key: 'X', name: 'Explore', text: 'Fly off and chart unexplored space by themselves. Once everything is charted they roam the map and keep watch. Scouts are best at it.',
       act: () => { cmdExplore(st, us.map((u) => u.id)); say('🧭 Exploring', '', 1.5); sfx.order(); },
     });
     const fox = us.find((u) => u.kind === 'fox');

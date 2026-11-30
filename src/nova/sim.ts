@@ -15,7 +15,7 @@ export type Order =
   | { t: 'build'; id: number }
   | { t: 'hold' }
   | { t: 'patrol'; x0: number; y0: number; x1: number; y1: number; leg: number }
-  | { t: 'explore'; tx: number; ty: number };
+  | { t: 'explore'; tx: number; ty: number; roam?: boolean };
 
 export interface Unit {
   id: number;
@@ -143,6 +143,8 @@ export interface State {
   mapDirty: boolean;
   /** Unexplored tiles an explorer couldn't reach, so nobody keeps trying. */
   noExplore: Set<number>;
+  /** Set once the whole map has been charted and explorers have started roaming. */
+  charted: boolean;
   /** Which fleets have Repair Nanites (worked out each tick). */
   regen: boolean[];
 }
@@ -167,7 +169,7 @@ export function newState(map: GameMap, teams: { team: number; ai: boolean }[], o
     map, occ: new Int32Array(map.w * map.h), units: [], blds: [], shots: [], fx: [], players, byId: new Map(), nextId: 1,
     time: 0, tick: 0, vis: new Uint8Array(map.w * map.h), revealAll: false, events: [], rng: mulberry32((opts.seed ?? map.seed) * 31 + 5),
     over: null, overText: '', stats: { gathered: { food: 0, wood: 0 }, trained: {}, built: {}, kills: 0, lost: 0, campsDown: 0 },
-    heroOk: opts.heroOk ?? true, heroXp, mission: null, brains: [], alertAt: -99, pathsThisTick: 0, hash: new Map(), heroes: [], mapDirty: true, noExplore: new Set(), regen: [],
+    heroOk: opts.heroOk ?? true, heroXp, mission: null, brains: [], alertAt: -99, pathsThisTick: 0, hash: new Map(), heroes: [], mapDirty: true, noExplore: new Set(), charted: false, regen: [],
   };
 }
 
@@ -1111,20 +1113,41 @@ function exploreTarget(s: State, u: Unit): Pt | null {
   return null;
 }
 
-function exploreStep(s: State, u: Unit, o: { tx: number; ty: number }) {
+/** Somewhere far off to roam to once everything is charted, preferring places out of sight right now. */
+function roamTarget(s: State, u: Unit): Pt | null {
+  const { w, h, t } = s.map;
+  const tx = tileOf(u.x), ty = tileOf(u.y);
+  let fallback: Pt | null = null;
+  for (let i = 0; i < 80; i++) {
+    const x = 1 + Math.floor(s.rng() * (w - 2)), y = 1 + Math.floor(s.rng() * (h - 2));
+    const k = y * w + x;
+    if (t[k] !== GRASS || s.occ[k] || s.noExplore.has(k) || Math.hypot(x - tx, y - ty) < 10) continue;
+    if (s.vis[k] === 1) return { x, y };
+    fallback ??= { x, y };
+  }
+  return fallback;
+}
+
+function exploreStep(s: State, u: Unit, o: { tx: number; ty: number; roam?: boolean }) {
   const w = s.map.w;
-  const arrived = o.tx >= 0 && (s.vis[o.ty * w + o.tx] !== 0 || Math.hypot(center(o.tx) - u.x, center(o.ty) - u.y) < 48);
+  const near = o.tx >= 0 && Math.hypot(center(o.tx) - u.x, center(o.ty) - u.y) < 48;
+  const arrived = o.tx >= 0 && (near || (!o.roam && s.vis[o.ty * w + o.tx] !== 0));
   const gaveUp = o.tx >= 0 && (u.stuck >= 5 || (!u.goal && !u.needPath));
   if (o.tx < 0 || arrived || gaveUp) {
     if (gaveUp && !arrived) s.noExplore.add(o.ty * w + o.tx);
-    const next = u.team === PLAYER ? exploreTarget(s, u) : null;
+    let next = u.team === PLAYER ? exploreTarget(s, u) : null;
+    o.roam = !next;
     if (!next) {
-      u.order = { t: 'idle' };
-      stopMoving(u);
-      if (u.team === PLAYER) s.events.push({ t: 'msg', text: 'There is nothing left to explore.' });
-      return;
+      // Nothing left to chart: wander about and keep an eye on things.
+      if (u.team === PLAYER && !s.charted) {
+        s.charted = true;
+        s.events.push({ t: 'msg', text: 'The whole map is charted. Explorers will roam and keep watch.' });
+      }
+      next = roamTarget(s, u);
     }
+    if (!next) { u.order = { t: 'idle' }; stopMoving(u); return; }
     o.tx = next.x; o.ty = next.y;
+    u.stuck = 0;
     goTo(s, u, tileRect(center(next.x), center(next.y)), { x: center(next.x), y: center(next.y) });
   }
   if (follow(s, u)) { u.goal = null; }

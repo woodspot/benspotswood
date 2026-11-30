@@ -410,6 +410,22 @@ describe('upgrades, new ships and new orders', () => {
     expect(seen()).toBeGreaterThan(start + 0.4);
   }, 20000);
 
+  test('once everything is charted, explorers roam instead of stopping', () => {
+    const s = newSkirmish({ style: 'meadow', size: 'small', foes: 1, diff: 'easy', seed: 3, wild: false });
+    s.brains.length = 0;
+    s.vis.fill(1);
+    const scout = addUnit(s, PLAYER, 'scout', s.blds[0].x + 80, s.blds[0].y);
+    cmdExplore(s, [scout.id]);
+    const spots = new Set<string>();
+    for (let i = 0; i < 60 / DT; i++) {
+      step(s);
+      if (i % 30 === 0) spots.add(`${Math.floor(scout.x / 320)},${Math.floor(scout.y / 320)}`);
+    }
+    expect(s.charted).toBe(true);
+    expect(scout.order.t).toBe('explore');
+    expect(spots.size).toBeGreaterThan(4);
+  }, 20000);
+
   test('new ships need their stations', () => {
     const s = field();
     rich(s);
