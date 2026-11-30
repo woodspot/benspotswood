@@ -18,14 +18,16 @@ export const STYLES: Record<MapStyle, { label: string; text: string }> = {
   islands: { label: '🟣 Nebula', text: 'Big ion storms and winding ways round them.' },
 };
 
-export interface SkirmishOpts { style: MapStyle; size: MapSize; foes: number; diff: Diff; seed: number; wild: boolean }
+/** cap: most crew a fleet can have; 0 means no limit. */
+export interface SkirmishOpts { style: MapStyle; size: MapSize; foes: number; diff: Diff; seed: number; wild: boolean; cap?: number }
+export const CAPS: [number, string][] = [[80, '80'], [120, '120'], [200, '200'], [0, 'No limit']];
 
 export function newSkirmish(o: SkirmishOpts): State {
   const n = SIZES[o.size].n;
   const map = genMap({ w: n, h: n, seed: o.seed, style: o.style, clans: o.foes + 1, spots: o.size === 'small' ? 3 : o.size === 'medium' ? 5 : 7 });
   const teams = [{ team: PLAYER, ai: false }];
   for (let t = 1; t <= o.foes; t++) teams.push({ team: t, ai: true });
-  const s = newState(map, teams, { heroOk: true, seed: o.seed });
+  const s = newState(map, teams, { heroOk: true, seed: o.seed, cap: o.cap === 0 ? Infinity : o.cap ?? 80 });
   map.starts.forEach((p, i) => placeStart(s, i, p));
   for (let t = 1; t <= o.foes; t++) addBrain(s, t, o.diff);
   if (o.wild) {

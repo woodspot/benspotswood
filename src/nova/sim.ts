@@ -145,6 +145,8 @@ export interface State {
   noExplore: Set<number>;
   /** Set once the whole map has been charted and explorers have started roaming. */
   charted: boolean;
+  /** Most crew a fleet can have (Infinity for no limit). */
+  supplyCap: number;
   /** Which fleets have Repair Nanites (worked out each tick). */
   regen: boolean[];
 }
@@ -154,7 +156,7 @@ const MELEE_REACH = 6;
 /** How close a gatherer or builder has to be to work. */
 const REACH = 10;
 
-export function newState(map: GameMap, teams: { team: number; ai: boolean }[], opts: { heroOk?: boolean; heroXp?: number; res?: Cost; seed?: number } = {}): State {
+export function newState(map: GameMap, teams: { team: number; ai: boolean }[], opts: { heroOk?: boolean; heroXp?: number; res?: Cost; seed?: number; cap?: number } = {}): State {
   const players: Player[] = [];
   for (let t = 0; t < 6; t++) {
     const p = teams.find((x) => x.team === t);
@@ -169,7 +171,7 @@ export function newState(map: GameMap, teams: { team: number; ai: boolean }[], o
     map, occ: new Int32Array(map.w * map.h), units: [], blds: [], shots: [], fx: [], players, byId: new Map(), nextId: 1,
     time: 0, tick: 0, vis: new Uint8Array(map.w * map.h), revealAll: false, events: [], rng: mulberry32((opts.seed ?? map.seed) * 31 + 5),
     over: null, overText: '', stats: { gathered: { food: 0, wood: 0 }, trained: {}, built: {}, kills: 0, lost: 0, campsDown: 0 },
-    heroOk: opts.heroOk ?? true, heroXp, mission: null, brains: [], alertAt: -99, pathsThisTick: 0, hash: new Map(), heroes: [], mapDirty: true, noExplore: new Set(), charted: false, regen: [],
+    heroOk: opts.heroOk ?? true, heroXp, mission: null, brains: [], alertAt: -99, pathsThisTick: 0, hash: new Map(), heroes: [], mapDirty: true, noExplore: new Set(), charted: false, supplyCap: opts.cap ?? MAX_SUPPLY, regen: [],
   };
 }
 
@@ -332,7 +334,7 @@ export function supply(s: State, team: number): { used: number; cap: number } {
     if (b.done) cap += supplyOf(b);
     for (const q of b.queue) if (!q.tech && !q.up) used += UNITS[q.kind as UnitKind].supply;
   }
-  return { used, cap: Math.min(MAX_SUPPLY, cap) };
+  return { used, cap: Math.min(s.supplyCap, cap) };
 }
 
 // ---------- looking around ----------
@@ -1329,7 +1331,7 @@ export function trainWhy(s: State, b: Bld, kind: UnitKind): string | null {
   }
   if (!canAfford(s, b.team, d.cost)) return 'Not enough ' + (s.players[b.team].res.food < d.cost.food ? 'crystal' : 'alloy');
   const sp = supply(s, b.team);
-  if (sp.used + d.supply > sp.cap) return sp.cap >= MAX_SUPPLY ? 'Your fleet is as big as it can get' : 'Build more Habitats';
+  if (sp.used + d.supply > sp.cap) return sp.cap >= s.supplyCap ? 'Your fleet is as big as it can get' : 'Build more Habitats';
   return null;
 }
 

@@ -426,6 +426,16 @@ describe('upgrades, new ships and new orders', () => {
     expect(spots.size).toBeGreaterThan(4);
   }, 20000);
 
+  test('the fleet size setting sets the crew limit, or takes it away', () => {
+    for (const [cap, want] of [[120, 120], [0, 200]] as const) {
+      const s = newSkirmish({ style: 'meadow', size: 'small', foes: 1, diff: 'easy', seed: 2, wild: false, cap });
+      for (let i = 0; i < 20; i++) addBld(s, PLAYER, 'house', 2 + (i % 10) * 2, 30 + Math.floor(i / 10) * 2);
+      expect(supply(s, PLAYER).cap).toBe(Math.min(want, 10 + 20 * 6));
+    }
+    const s = newSkirmish({ style: 'meadow', size: 'small', foes: 1, diff: 'easy', seed: 2, wild: false });
+    expect(s.supplyCap).toBe(80);
+  });
+
   test('new ships need their stations', () => {
     const s = field();
     rich(s);

@@ -1,14 +1,14 @@
 // Nova Frontier: menus, controls (mouse, keys and touch) and the game loop.
 import { BKind, BUILDINGS, BUILD_LIST, Cost, DT, HERO_XP, LOST, PLAYER, RES_ICON, ROMAN, TECHS, TILE, TechId, UNITS, UPGRADES, UnitKind, WILD, costText, stationName, techCost } from './data';
 import { DIFFS, Diff } from './ai';
-import { MapSize, SIZES, STYLES, SkirmishOpts, advance, newSkirmish } from './game';
+import { CAPS, MapSize, SIZES, STYLES, SkirmishOpts, advance, newSkirmish } from './game';
 import { MapStyle } from './map';
 import { MISSIONS, Mission, missionOf, newMission, objText } from './missions';
 import { Renderer, View, icon } from './render';
 import {
   Bld, Ent, RALLY_CD, State, Unit, bMaxHp, buildWhy, cmdAbility, cmdBuild, cmdCancel, cmdCancelBuild, cmdHold, cmdMove, cmdRally,
   cmdResearch, cmdReturn, cmdSmart, cmdStop, cmdTrain, entAt, maxHp, placeOk, rad, supply, teamAlive, techWhy, trainWhy,
-  unitArmor, unitAtk, unitRange, visibleTo0, cmdPatrol, cmdExplore, cmdUpgrade, upgradeWhy, nextTechLevel, techLevel, armed, towerAtk, towerRange,
+  unitArmor, unitAtk, unitRange, visibleTo0, cmdPatrol, cmdExplore, cmdUpgrade, supplyOf, upgradeWhy, nextTechLevel, techLevel, armed, towerAtk, towerRange,
 } from './sim';
 import { isMuted, setMuted, sfx, unlock } from './sound';
 import * as sim from './sim';
@@ -30,7 +30,7 @@ function loadCamp(): Camp {
 const saveCamp = (c: Camp) => localStorage.setItem('novafrontier.campaign', JSON.stringify(c));
 let camp = loadCamp();
 
-const SK_DEFAULT: SkirmishOpts = { style: 'meadow', size: 'medium', foes: 1, diff: 'normal', seed: 1, wild: true };
+const SK_DEFAULT: SkirmishOpts = { style: 'meadow', size: 'medium', foes: 1, diff: 'normal', seed: 1, wild: true, cap: 80 };
 function loadSk(): SkirmishOpts {
   try { return { ...SK_DEFAULT, ...JSON.parse(localStorage.getItem('novafrontier.skirmish') ?? '{}') }; } catch { return { ...SK_DEFAULT }; }
 }
@@ -468,7 +468,7 @@ function renderInfo() {
       html = `<div class="one"><div class="big">${icon(e.kind, s.players[e.team].color, 'ico b')}</div><div><h3>${owner}${title}</h3>
         <div class="bar"><i style="width:${pct(e.hp / mh)}"></i></div><div class="hpline">${Math.ceil(e.hp)} / ${mh} hull</div>${guns}${research}
         ${!e.done ? `<div class="bar prog"><i style="width:${pct(e.progress / d.time)}"></i></div><div class="hpline">Being built: ${pct(e.progress / d.time)}</div>` : ''}
-        <div class="doing">${d.text}${d.supply && sp ? ` (Crew: ${sp.used} / ${sp.cap})` : ''}${e.done && d.trains.length && e.team === PLAYER ? '<br><span style="opacity:.7">Right-click or tap the map to set where new ships go.</span>' : ''}</div>${q}</div></div>`;
+        <div class="doing">${e.kind === 'house' ? `Living space for ${supplyOf(e)} more crew.` : d.text}${d.supply && sp ? ` (Crew: ${sp.used} / ${sp.cap})` : ''}${e.done && d.trains.length && e.team === PLAYER ? '<br><span style="opacity:.7">Right-click or tap the map to set where new ships go.</span>' : ''}</div>${q}</div></div>`;
     }
   } else {
     html = '<div class="many">' + sel.slice(0, 36).map((e) => {
@@ -1012,6 +1012,7 @@ function renderMenu() {
   chips($('sk-foes'), [[1, '1'], [2, '2'], [3, '3']], sk.foes, (v) => { sk.foes = v; saveSk(); });
   chips($('sk-diff'), (Object.keys(DIFFS) as Diff[]).map((k) => [k, DIFFS[k].label]), sk.diff, (v) => { sk.diff = v; saveSk(); });
   chips($('sk-wild'), [[true, 'Yes'], [false, 'No']], sk.wild, (v) => { sk.wild = v; saveSk(); });
+  chips($('sk-cap'), CAPS, sk.cap ?? 80, (v) => { sk.cap = v; saveSk(); });
   const w = loadWins();
   const wl = (Object.keys(DIFFS) as Diff[]).filter((k) => w[k]).map((k) => `${DIFFS[k].label}: ${w[k]}`).join(' · ');
   $('sk-best').textContent = wl ? `Skirmish wins: ${wl}` : '';

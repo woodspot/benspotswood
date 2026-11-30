@@ -1,5 +1,5 @@
 // Nova Frontier: the computer fleets. They gather, build, train, defend and attack using the same orders as the player.
-import { BKind, BUILDINGS, MAX_SUPPLY, PLAYER, TILE, TechId, UnitKind, WILD } from './data';
+import { BKind, BUILDINGS, PLAYER, TILE, TechId, UnitKind, WILD } from './data';
 import { Pt } from './map';
 import {
   Bld, Brain, State, Unit, buildWhy, cmdBuild, cmdGather, cmdHelpBuild, cmdMove, cmdResearch, cmdTrain, free, hostile,
@@ -92,7 +92,8 @@ function think(s: State, br: Brain) {
 
   // Room for more critters.
   const building = (k: BKind) => blds.some((b) => b.kind === k && !b.done);
-  if (sp.cap < MAX_SUPPLY && sp.cap - sp.used <= 4 + Math.floor(sp.cap / 15) && !building('house')) tryBuild(s, br, 'house', home, workers);
+  // With no limit the computer still stops growing at 200 crew, so games stay smooth.
+  if (sp.cap < Math.min(s.supplyCap, 200) && sp.cap - sp.used <= 4 + Math.floor(sp.cap / 15) && !building('house')) tryBuild(s, br, 'house', home, workers);
 
   // Build order.
   if (count('den') === 0 && (workers.length >= 7 || s.time > 100)) tryBuild(s, br, 'den', home, workers);
