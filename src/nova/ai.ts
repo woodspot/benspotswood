@@ -1,4 +1,4 @@
-// Critter Clans: the computer clans. They gather, build, train, defend and attack using the same orders as the player.
+// Nova Frontier: the computer fleets. They gather, build, train, defend and attack using the same orders as the player.
 import { BKind, BUILDINGS, PLAYER, TILE, TechId, UnitKind, WILD } from './data';
 import { Pt } from './map';
 import {

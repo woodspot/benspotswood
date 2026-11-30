@@ -1,4 +1,4 @@
-// Critter Clans: the game world. No drawing here, so it can run headless in tests.
+// Nova Frontier: the game world. No drawing here, so it can run headless in tests.
 import {
   BUILDINGS, BKind, Cost, DT, HERO_XP, LOST, MAX_SUPPLY, PLAYER, Res, TECHS, TEAM_COLORS, TEAM_NAMES, TILE, Tag, TechId,
   UNITS, UnitKind, WILD, heroAtk, heroHp, heroLevelFor, mulberry32,
@@ -40,6 +40,8 @@ export interface Unit {
   level: number;
   home: Pt | null;
   face: number;
+  /** Which way the ship points, in radians. */
+  ang: number;
   flash: number;
   buff: number;
   abilityCd: number;
@@ -71,6 +73,8 @@ export interface Bld {
   queue: QItem[];
   rally: Pt | null;
   cd: number;
+  /** Which way a turret points. */
+  ang: number;
   flash: number;
   seen: boolean;
   dead: boolean;
@@ -79,7 +83,7 @@ export interface Bld {
 export type Ent = Unit | Bld;
 
 export interface Shot { x: number; y: number; target: number; dmg: number; team: number; from: number; tags: Partial<Record<Tag, number>>; speed: number; sx: number; sy: number }
-export interface Fx { x: number; y: number; t: number; life: number; kind: 'puff' | 'hit' | 'ring' | 'text' | 'dust'; text?: string; color?: string; r?: number }
+export interface Fx { x: number; y: number; t: number; life: number; kind: 'puff' | 'hit' | 'ring' | 'text' | 'dust' | 'beam'; text?: string; color?: string; r?: number; x2?: number; y2?: number }
 export interface Player { team: number; res: Cost; techs: TechId[]; ai: boolean; alive: boolean; gather: number; name: string; color: string }
 export interface Ev { t: string; x?: number; y?: number; team?: number; text?: string; kind?: string; id?: number }
 export interface Stats { gathered: Cost; trained: Partial<Record<UnitKind, number>>; built: Partial<Record<BKind, number>>; kills: number; lost: number; campsDown: number }
@@ -189,7 +193,7 @@ export function addUnit(s: State, team: number, kind: UnitKind, x: number, y: nu
   const u: Unit = {
     id: s.nextId++, team, kind, unit: true, x, y, px: x, py: y, hp: kind === 'fox' ? heroHp(level) : UNITS[kind].hp, cd: 0,
     order: { t: 'idle' }, path: [], goal: null, goalPt: null, needPath: false, repathAt: 0, carry: 0, carryRes: null, gtx: -1, gty: -1,
-    xp: kind === 'fox' ? s.heroXp[team] ?? 0 : 0, level, home: team === WILD ? { x, y } : null, face: 1, flash: 0, buff: 0, abilityCd: 0,
+    xp: kind === 'fox' ? s.heroXp[team] ?? 0 : 0, level, home: team === WILD ? { x, y } : null, face: 1, ang: team === PLAYER ? -Math.PI / 2 : Math.PI / 2, flash: 0, buff: 0, abilityCd: 0,
     scanAt: s.time + ((s.nextId * 7) % 13) / 30, hitBy: 0, stuck: 0, checkAt: 0, lastX: x, lastY: y, swing: 0, dead: false,
   };
   s.units.push(u);
@@ -201,7 +205,7 @@ export function addBld(s: State, team: number, kind: BKind, tx: number, ty: numb
   const d = BUILDINGS[kind];
   const b: Bld = {
     id: s.nextId++, team, kind, unit: false, tx, ty, x: (tx + d.size / 2) * TILE, y: (ty + d.size / 2) * TILE, size: d.size,
-    hp: done ? d.hp : Math.max(1, d.hp * 0.1), done, progress: done ? d.time : 0, queue: [], rally: null, cd: 0, flash: 0, seen: false, dead: false,
+    hp: done ? d.hp : Math.max(1, d.hp * 0.1), done, progress: done ? d.time : 0, queue: [], rally: null, cd: 0, ang: -Math.PI / 2, flash: 0, seen: false, dead: false,
   };
   for (let y = ty; y < ty + d.size; y++) for (let x = tx; x < tx + d.size; x++) {
     if (x >= 0 && y >= 0 && x < s.map.w && y < s.map.h) {
@@ -425,6 +429,7 @@ function follow(s: State, u: Unit): boolean {
   const step = Math.min(d, unitSpeed(s, u) * DT);
   moveBy(s, u, (dx / d) * step, (dy / d) * step);
   if (Math.abs(dx) > 1) u.face = dx < 0 ? -1 : 1;
+  turnTo(u, Math.atan2(dy, dx));
   // Stuck behind something? Look for a new way.
   if (s.time >= u.checkAt) {
     const moved = Math.hypot(u.x - u.lastX, u.y - u.lastY);
@@ -444,6 +449,15 @@ function steerTo(s: State, u: Unit, x: number, y: number) {
   const step = Math.min(d, unitSpeed(s, u) * DT);
   moveBy(s, u, (dx / d) * step, (dy / d) * step);
   if (Math.abs(dx) > 1) u.face = dx < 0 ? -1 : 1;
+  turnTo(u, Math.atan2(dy, dx));
+}
+
+/** Turn smoothly towards an angle. */
+export function turnTo(u: Unit, a: number) {
+  let d = a - u.ang;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  u.ang += Math.max(-0.35, Math.min(0.35, d));
 }
 
 /** Close but not touching: walk straight at the nearest edge of a box of tiles. */
@@ -496,7 +510,7 @@ export function hurt(s: State, e: Ent, raw: number, team: number, fromId: number
   e.flash = 0.15;
   if (e.team === PLAYER && hostile(team, PLAYER) && s.time - s.alertAt > 12) {
     s.alertAt = s.time;
-    s.events.push({ t: 'alert', x: e.x, y: e.y, text: e.unit && e.kind === 'worker' ? 'Your gatherers are under attack!' : 'Your clan is under attack!' });
+    s.events.push({ t: 'alert', x: e.x, y: e.y, text: e.unit && e.kind === 'worker' ? 'Your mining drones are under attack!' : 'Your base is under attack!' });
   }
   const from = s.byId.get(fromId);
   if (e.unit) {
@@ -546,7 +560,7 @@ export function giveXp(s: State, h: Unit, n: number) {
     h.hp += gain;
     s.fx.push({ x: h.x, y: h.y, t: 0, life: 1.2, kind: 'ring', color: '#ffd54a', r: 60 });
     s.fx.push({ x: h.x, y: h.y - 30, t: 0, life: 1.6, kind: 'text', text: `Level ${lv}!`, color: '#ffd54a' });
-    s.events.push({ t: 'level', x: h.x, y: h.y, team: h.team, text: `Captain Rusty reached level ${lv}` });
+    s.events.push({ t: 'level', x: h.x, y: h.y, team: h.team, text: `${UNITS.fox.name} reached level ${lv}` });
   }
 }
 export const nextLevelXp = (lv: number) => HERO_XP[lv] ?? null;
@@ -584,7 +598,8 @@ function swingAt(s: State, u: Unit, t: Ent) {
     s.events.push({ t: 'shoot', x: u.x, y: u.y, team: u.team });
   } else {
     hurt(s, t, dmg, u.team, u.id);
-    s.fx.push({ x: (u.x + t.x) / 2, y: (u.y + t.y) / 2, t: 0, life: 0.25, kind: 'hit' });
+    s.fx.push({ x: u.x, y: u.y, x2: t.x, y2: t.y, t: 0, life: u.kind === 'ram' ? 0.35 : 0.18, kind: 'beam', color: s.players[u.team].color, r: u.kind === 'ram' ? 5 : u.kind === 'fox' ? 3.5 : 2.5 });
+    s.fx.push({ x: t.x, y: t.y, t: 0, life: 0.25, kind: 'hit' });
     s.events.push({ t: 'hit', x: t.x, y: t.y, team: u.team, kind: u.kind });
   }
 }
@@ -658,6 +673,7 @@ function updateUnit(s: State, u: Unit) {
       if (gap <= reach) {
         stopMoving(u);
         if (Math.abs(t.x - u.x) > 1) u.face = t.x < u.x ? -1 : 1;
+        turnTo(u, Math.atan2(t.y - u.y, t.x - u.x));
         if (u.cd <= 0) swingAt(s, u, t);
         break;
       }
@@ -725,6 +741,7 @@ function gatherStep(s: State, u: Unit, o: { tx: number; ty: number }) {
   if (tileGap(u, o.tx, o.ty) <= REACH) {
     stopMoving(u);
     u.face = center(o.tx) < u.x ? -1 : 1;
+    turnTo(u, Math.atan2(center(o.ty) - u.y, center(o.tx) - u.x));
     if (u.cd <= 0) {
       const base = res === 'wood' ? 0.8 : 0.62;
       u.cd = base * (has(s, u.team, 'baskets') ? 0.85 : 1);
@@ -777,7 +794,7 @@ function returnStep(s: State, u: Unit) {
     const n = u.carry * p.gather;
     p.res[u.carryRes ?? 'wood'] += n;
     if (u.team === PLAYER) s.stats.gathered[u.carryRes ?? 'wood'] += u.carry;
-    if (u.team === PLAYER) s.fx.push({ x: u.x, y: u.y - 18, t: 0, life: 0.9, kind: 'text', text: `+${u.carry}`, color: u.carryRes === 'food' ? '#ff8a8a' : '#c9a36a' });
+    if (u.team === PLAYER) s.fx.push({ x: u.x, y: u.y - 18, t: 0, life: 0.9, kind: 'text', text: `+${u.carry}`, color: u.carryRes === 'food' ? '#7ff3ff' : '#ffb870' });
     u.carry = 0;
     stopMoving(u);
     u.order = u.gtx >= 0 ? { t: 'gather', tx: u.gtx, ty: u.gty } : { t: 'idle' };
@@ -867,7 +884,8 @@ function updateBld(s: State, b: Bld) {
       }
       if (best) {
         b.cd = BUILDINGS[b.kind].rate ?? 1;
-        s.shots.push({ x: b.x, y: b.y - 30, sx: b.x, sy: b.y - 30, target: best.id, dmg: towerAtk(s, b), team: b.team, from: b.id, tags: {}, speed: 420 });
+        b.ang = Math.atan2(best.y - b.y, best.x - b.x);
+        s.shots.push({ x: b.x + Math.cos(b.ang) * 24, y: b.y + Math.sin(b.ang) * 24, sx: b.x, sy: b.y, target: best.id, dmg: towerAtk(s, b), team: b.team, from: b.id, tags: {}, speed: 420 });
         s.events.push({ t: 'shoot', x: b.x, y: b.y, team: b.team });
       }
     }
@@ -1015,7 +1033,7 @@ export function placeOk(s: State, team: number, kind: BKind, tx: number, ty: num
 export function buildWhy(s: State, team: number, kind: BKind): string | null {
   const d = BUILDINGS[kind];
   if (d.needs && !hasBuilt(s, team, d.needs)) return `Needs a ${BUILDINGS[d.needs].name}`;
-  if (!canAfford(s, team, d.cost)) return 'Not enough ' + (s.players[team].res.wood < d.cost.wood ? 'wood' : 'berries');
+  if (!canAfford(s, team, d.cost)) return 'Not enough ' + (s.players[team].res.wood < d.cost.wood ? 'alloy' : 'crystal');
   return null;
 }
 
@@ -1044,11 +1062,11 @@ export function trainWhy(s: State, b: Bld, kind: UnitKind): string | null {
   if (b.queue.length >= 5) return 'Queue is full';
   if (kind === 'fox') {
     if (!s.heroOk) return 'Not in this mission';
-    if (s.units.some((u) => u.team === b.team && u.kind === 'fox' && !u.dead) || s.blds.some((x) => x.team === b.team && x.queue.some((q) => q.kind === 'fox'))) return 'Only one Captain';
+    if (s.units.some((u) => u.team === b.team && u.kind === 'fox' && !u.dead) || s.blds.some((x) => x.team === b.team && x.queue.some((q) => q.kind === 'fox'))) return 'Only one flagship';
   }
-  if (!canAfford(s, b.team, d.cost)) return 'Not enough ' + (s.players[b.team].res.food < d.cost.food ? 'berries' : 'wood');
+  if (!canAfford(s, b.team, d.cost)) return 'Not enough ' + (s.players[b.team].res.food < d.cost.food ? 'crystal' : 'alloy');
   const sp = supply(s, b.team);
-  if (sp.used + d.supply > sp.cap) return sp.cap >= MAX_SUPPLY ? 'Your clan is as big as it can get' : 'Build more Cozy Nests';
+  if (sp.used + d.supply > sp.cap) return sp.cap >= MAX_SUPPLY ? 'Your fleet is as big as it can get' : 'Build more Habitats';
   return null;
 }
 
@@ -1066,7 +1084,7 @@ export function techWhy(s: State, b: Bld, id: TechId): string | null {
   if (has(s, b.team, id)) return 'Done';
   if (s.blds.some((x) => x.team === b.team && x.queue.some((q) => q.kind === id))) return 'Being researched';
   if (b.queue.length >= 5) return 'Queue is full';
-  if (!canAfford(s, b.team, TECHS[id].cost)) return 'Not enough ' + (s.players[b.team].res.food < TECHS[id].cost.food ? 'berries' : 'wood');
+  if (!canAfford(s, b.team, TECHS[id].cost)) return 'Not enough ' + (s.players[b.team].res.food < TECHS[id].cost.food ? 'crystal' : 'alloy');
   return null;
 }
 export function cmdResearch(s: State, bid: number, id: TechId): boolean {

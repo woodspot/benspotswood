@@ -1,4 +1,4 @@
-// Critter Clans: map making. Every map comes from a seed, so the same seed gives the same map.
+// Nova Frontier: map making. Grass is open space, trees are ore asteroids, bushes are crystal clusters, water is an ion storm and rock is solid asteroid. Every map comes from a seed, so the same seed gives the same map.
 import { mulberry32 } from './data';
 
 export const GRASS = 0, WATER = 1, ROCK = 2, TREE = 3, BUSH = 4;

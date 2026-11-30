@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#060912" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Nova Frontier" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Nova Frontier</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/src/nova/style.css" />
+</head>
+<body>
+  <section id="menu" class="menu">
+    <a class="back" href="/">⬅ Games</a>
+    <h1>Nova Frontier</h1>
+    <p class="sub">Mine the asteroids, build your fleet, and take the star system.</p>
+    <div class="tabs" id="menu-tabs">
+      <button data-tab="campaign" class="on">🚀 Campaign</button>
+      <button data-tab="skirmish">⚔️ Skirmish</button>
+      <button data-tab="how">❓ How to play</button>
+    </div>
+    <div id="tab-campaign" class="tab">
+      <div id="missions" class="missions"></div>
+      <p class="note" id="hero-note"></p>
+    </div>
+    <div id="tab-skirmish" class="tab" hidden>
+      <div class="opt"><span>Map</span><div id="sk-style" class="chips"></div></div>
+      <p class="note" id="sk-style-about"></p>
+      <div class="opt"><span>Size</span><div id="sk-size" class="chips"></div></div>
+      <div class="opt"><span>Rival fleets</span><div id="sk-foes" class="chips"></div></div>
+      <div class="opt"><span>Difficulty</span><div id="sk-diff" class="chips"></div></div>
+      <div class="opt"><span>Pirates</span><div id="sk-wild" class="chips"></div></div>
+      <div class="actions"><button id="sk-play" class="btn">Launch</button></div>
+      <p class="note" id="sk-best"></p>
+    </div>
+    <div id="tab-how" class="tab how" hidden>
+      <h3>The basics</h3>
+      <ul>
+        <li>Mining drones mine 💎 <b>crystal</b> from glowing blue clusters and 🔩 <b>alloy</b> from orange-veined asteroids, and fly it home by themselves.</li>
+        <li>Pick a drone and press <b>Build</b> to put up stations. Habitats give room for more crew.</li>
+        <li>Pick a station to build ships or research upgrades.</li>
+        <li>Lancers beat Interceptors, Interceptors beat Strikers, and Strikers beat Lancers. Siege Cruisers tear down stations.</li>
+        <li>Your flagship, the <b>Valkyrie</b>, makes nearby ships hit harder, levels up as it fights, and has <b>Overdrive</b>.</li>
+        <li>Grey asteroids and purple ion storms block the way. Pirates guard the richest crystal fields.</li>
+      </ul>
+      <h3>On a computer</h3>
+      <ul>
+        <li><b>Click</b> to pick a ship, or <b>drag a box</b> round several. <b>Shift</b> adds to what you have. <b>Double-click</b> picks every ship of that kind on screen.</li>
+        <li><b>Right-click</b> to give an order: empty space to fly, an enemy to attack, crystal or ore to mine, or a half-built station to help.</li>
+        <li><b>A</b> then click: attack-move. <b>S</b>: stop. <b>H</b>: hold. <b>R</b>: Overdrive. <b>Ctrl + 1–9</b> saves a group, <b>1–9</b> picks it again.</li>
+        <li>Arrow keys or the screen edge to look around, mouse wheel to zoom, click the minimap to jump. <b>.</b> picks an idle drone, <b>Space</b> jumps to the last alert, <b>P</b> pauses.</li>
+      </ul>
+      <h3>On a phone or tablet</h3>
+      <ul>
+        <li><b>Tap</b> a ship to pick it. <b>Double-tap</b> picks every ship of that kind on screen. With ships picked, <b>tap</b> anywhere to send them: empty space to fly, an enemy to attack, crystal or ore to mine.</li>
+        <li><b>Drag one finger</b> to look around, and <b>pinch</b> to zoom.</li>
+        <li>To pick a group, turn on <b>▢ Select</b> (top right) and drag a box, or press and hold, then drag.</li>
+        <li><b>⚔️ Army</b> picks every warship. <b>✖</b> next to what you have picked lets it go.</li>
+        <li>Turn your phone sideways for the most room.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="brief" class="overlay" hidden>
+    <div class="card brief">
+      <div class="brief-icon" id="brief-icon"></div>
+      <h2 id="brief-title"></h2>
+      <div id="brief-story"></div>
+      <p class="goal" id="brief-goal"></p>
+      <div class="actions">
+        <button id="brief-back" class="btn ghost">Back</button>
+        <button id="brief-go" class="btn">Launch</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="game" class="game" hidden>
+    <canvas id="view"></canvas>
+    <div class="top">
+      <span class="pill" id="r-food" title="Crystal"></span>
+      <span class="pill" id="r-wood" title="Alloy"></span>
+      <span class="pill" id="r-sup" title="Crew / room"></span>
+      <span class="pill" id="r-time"></span>
+      <span class="grow"></span>
+      <button class="pill btnp" id="b-select" title="Drag a box to pick a group">▢ Select</button>
+      <button class="pill btnp" id="b-idle" title="Pick an idle drone (.)">🛰️ <span id="idle-n">0</span></button>
+      <button class="pill btnp" id="b-army" title="Pick every warship">⚔️ Army</button>
+      <button class="pill btnp" id="b-speed" title="Game speed"></button>
+      <button class="pill btnp" id="b-sound" title="Sound"></button>
+      <button class="pill btnp" id="b-menu" title="Pause (P)">⏸</button>
+    </div>
+    <div class="objectives" id="objectives"></div>
+    <div class="msgs" id="msgs"></div>
+    <div class="panel">
+      <canvas id="mini" width="168" height="168"></canvas>
+      <div class="info" id="info"></div>
+      <div class="cmds" id="cmds"></div>
+    </div>
+    <div class="tip" id="tip" hidden></div>
+  </section>
+
+  <section id="pause" class="overlay" hidden>
+    <div class="card">
+      <h2>Paused</h2>
+      <div class="col">
+        <button id="p-resume" class="btn">Keep playing</button>
+        <button id="p-restart" class="btn alt">Start this game again</button>
+        <button id="p-quit" class="btn ghost">Back to the menu</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="end" class="overlay" hidden>
+    <div class="card">
+      <h2 id="end-title"></h2>
+      <p id="end-text"></p>
+      <div class="stats" id="end-stats"></div>
+      <div class="col">
+        <button id="e-next" class="btn">Next mission</button>
+        <button id="e-again" class="btn alt">Play again</button>
+        <button id="e-menu" class="btn ghost">Back to the menu</button>
+      </div>
+    </div>
+  </section>
+
+  <script type="module" src="/src/nova/main.ts"></script>
+</body>
+</html>

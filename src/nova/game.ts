@@ -1,4 +1,4 @@
-// Critter Clans: setting up a game, and running it one tick at a time.
+// Nova Frontier: setting up a game, and running it one tick at a time.
 import { PLAYER } from './data';
 import { Diff, addBrain, aiStep } from './ai';
 import { guards, missionStep } from './missions';
@@ -12,10 +12,10 @@ export const SIZES: Record<MapSize, { n: number; label: string }> = {
   large: { n: 88, label: 'Large' },
 };
 export const STYLES: Record<MapStyle, { label: string; text: string }> = {
-  meadow: { label: '🌼 Meadow', text: 'Open fields with woods and ponds.' },
-  rivers: { label: '🏞️ River', text: 'A river down the middle, with three shallow fords to cross.' },
-  pass: { label: '⛰️ Ridges', text: 'Rocky ridges with narrow gaps: good for holding a line.' },
-  islands: { label: '🏝️ Lakes', text: 'Big lakes and winding ways round them.' },
+  meadow: { label: '🌌 Open Space', text: 'Wide open space with asteroid fields and the odd ion storm.' },
+  rivers: { label: '🌀 The Rift', text: 'An ion rift down the middle, with three calm gaps to cross.' },
+  pass: { label: '☄️ Asteroid Belt', text: 'Walls of asteroids with narrow gaps: good for holding a line.' },
+  islands: { label: '🟣 Nebula', text: 'Big ion storms and winding ways round them.' },
 };
 
 export interface SkirmishOpts { style: MapStyle; size: MapSize; foes: number; diff: Diff; seed: number; wild: boolean }
@@ -51,15 +51,15 @@ function skirmishEnd(s: State) {
   for (const p of foes) {
     if (!teamAlive(s, p.team) && p.alive) {
       p.alive = false;
-      s.events.push({ t: 'msg', text: `The ${p.name} clan is beaten!` });
+      s.events.push({ t: 'msg', text: `The ${p.name} is beaten!` });
     }
   }
   if (!s.players.some((p) => p.alive && p.team >= 1 && p.team <= 3)) {
     s.over = 'win';
-    s.overText = 'Every rival clan is beaten.';
+    s.overText = 'Every rival fleet is beaten.';
   } else if (!teamAlive(s, PLAYER) && !s.units.some((u) => u.team === PLAYER && !u.dead)) {
     s.over = 'lose';
-    s.overText = 'Your clan has nothing left.';
+    s.overText = 'Your fleet has nothing left.';
   }
 }
 

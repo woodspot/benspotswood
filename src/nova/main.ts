@@ -1,10 +1,10 @@
-// Critter Clans: menus, controls and the game loop.
-import { BKind, BUILDINGS, BUILD_LIST, Cost, DT, HERO_XP, LOST, PLAYER, TECHS, TILE, TechId, UNITS, UnitKind, WILD, costText } from './data';
+// Nova Frontier: menus, controls (mouse, keys and touch) and the game loop.
+import { BKind, BUILDINGS, BUILD_LIST, Cost, DT, HERO_XP, LOST, PLAYER, RES_ICON, TECHS, TILE, TechId, UNITS, UnitKind, WILD, costText } from './data';
 import { DIFFS, Diff } from './ai';
 import { MapSize, SIZES, STYLES, SkirmishOpts, advance, newSkirmish } from './game';
 import { MapStyle } from './map';
 import { MISSIONS, Mission, missionOf, newMission, objText } from './missions';
-import { Renderer, View } from './render';
+import { Renderer, View, icon } from './render';
 import {
   Bld, Ent, RALLY_CD, State, Unit, bMaxHp, buildWhy, cmdAbility, cmdBuild, cmdCancel, cmdCancelBuild, cmdHold, cmdMove, cmdRally,
   cmdResearch, cmdReturn, cmdSmart, cmdStop, cmdTrain, entAt, maxHp, placeOk, rad, supply, teamAlive, techWhy, trainWhy,
@@ -22,22 +22,22 @@ const R = new Renderer(canvas, mini);
 interface Camp { won: string[]; heroXp: number }
 function loadCamp(): Camp {
   try {
-    const c = JSON.parse(localStorage.getItem('critterclans.campaign') ?? '');
+    const c = JSON.parse(localStorage.getItem('novafrontier.campaign') ?? '');
     if (c && Array.isArray(c.won)) return { won: c.won, heroXp: Number(c.heroXp) || 0 };
   } catch { /* first visit */ }
   return { won: [], heroXp: 0 };
 }
-const saveCamp = (c: Camp) => localStorage.setItem('critterclans.campaign', JSON.stringify(c));
+const saveCamp = (c: Camp) => localStorage.setItem('novafrontier.campaign', JSON.stringify(c));
 let camp = loadCamp();
 
 const SK_DEFAULT: SkirmishOpts = { style: 'meadow', size: 'medium', foes: 1, diff: 'normal', seed: 1, wild: true };
 function loadSk(): SkirmishOpts {
-  try { return { ...SK_DEFAULT, ...JSON.parse(localStorage.getItem('critterclans.skirmish') ?? '{}') }; } catch { return { ...SK_DEFAULT }; }
+  try { return { ...SK_DEFAULT, ...JSON.parse(localStorage.getItem('novafrontier.skirmish') ?? '{}') }; } catch { return { ...SK_DEFAULT }; }
 }
 let sk = loadSk();
-const saveSk = () => localStorage.setItem('critterclans.skirmish', JSON.stringify(sk));
+const saveSk = () => localStorage.setItem('novafrontier.skirmish', JSON.stringify(sk));
 function loadWins(): Record<string, number> {
-  try { return JSON.parse(localStorage.getItem('critterclans.wins') ?? '{}'); } catch { return {}; }
+  try { return JSON.parse(localStorage.getItem('novafrontier.wins') ?? '{}'); } catch { return {}; }
 }
 
 // ---------- the game being played ----------
@@ -117,9 +117,9 @@ function startGame(st: State, how: NonNullable<typeof started>) {
   if (!st.blds.some((b) => b.team === PLAYER)) for (const u of st.units) if (u.team === PLAYER) view.sel.add(u.id);
   infoKey = cmdKey = '';
   msgsEl.innerHTML = '';
-  objEl.classList.toggle('min', window.innerWidth < 600);
+  objEl.classList.toggle('min', window.innerWidth < 600 || window.innerHeight < 520);
   if (how.kind === 'mission') say(`${how.m.icon} ${how.m.title}: ${how.m.goal}`, 'gold', 6);
-  else say('Knock down every rival clan’s buildings to win.', 'gold', 5);
+  else say('Destroy every rival station to win.', 'gold', 5);
 }
 
 // ---------- messages ----------
@@ -145,10 +145,10 @@ function handleEvents() {
         view.pings.push({ x: e.x!, y: e.y!, t: 0, color: '#ff5a5a' });
         break;
       case 'trained':
-        if (e.team === PLAYER) { sfx.trained(); if (e.kind !== 'worker') say(`${UNITS[e.kind as UnitKind].icon} ${UNITS[e.kind as UnitKind].name} is ready`); }
+        if (e.team === PLAYER) { sfx.trained(); if (e.kind !== 'worker') say(`${UNITS[e.kind as UnitKind].name} is ready`); }
         break;
       case 'built':
-        if (e.team === PLAYER) { sfx.built(); say(`${BUILDINGS[e.kind as BKind].icon} ${BUILDINGS[e.kind as BKind].name} is built`); }
+        if (e.team === PLAYER) { sfx.built(); say(`${BUILDINGS[e.kind as BKind].name} is online`); }
         break;
       case 'research':
         if (e.team === PLAYER) { sfx.research(); say(`${TECHS[e.kind as TechId].icon} ${TECHS[e.kind as TechId].name} researched`, 'gold'); }
@@ -156,7 +156,7 @@ function handleEvents() {
       case 'die':
         if (e.id != null) view.sel.delete(e.id);
         if (seen) { if (e.kind && e.kind in BUILDINGS) sfx.crumble(); else sfx.die(); }
-        if (e.team !== PLAYER && e.kind === 'hall' && e.team !== WILD && e.team !== LOST) say(`The ${s.players[e.team!].name} Burrow Hall is down!`, 'gold');
+        if (e.team !== PLAYER && e.kind === 'hall' && e.team !== WILD && e.team !== LOST) say(`The ${s.players[e.team!].name} Command Station is destroyed!`, 'gold');
         break;
       case 'hit': if (seen) sfx.hit(); break;
       case 'shoot': if (seen) sfx.shoot(); break;
@@ -197,9 +197,9 @@ function pick(ids: number[], add = false) {
   if (ids.length) sfx.select();
 }
 
-function clickSelect(wx: number, wy: number, shift: boolean, dbl: boolean) {
+function clickSelect(wx: number, wy: number, shift: boolean, dbl: boolean, pad = 6) {
   if (!s) return;
-  const e = entAt(s, wx, wy, 6);
+  const e = entAt(s, wx, wy, pad);
   if (!e || !canSee(e)) { if (!shift) pick([]); return; }
   if (dbl && e.unit && e.team === PLAYER) {
     const ids = s.units.filter((u) => u.team === PLAYER && u.kind === e.kind && onScreen(u)).map((u) => u.id);
@@ -225,7 +225,7 @@ function boxSelect(x0: number, y0: number, x1: number, y1: number, shift: boolea
     const p = toScreen(u.x, u.y);
     return p.x >= a && p.x <= b && p.y >= c && p.y <= d;
   });
-  // A box round fighters and gatherers picks just the fighters.
+  // A box round warships and drones picks just the warships.
   if (ids.some((u) => u.kind !== 'worker') && !shift) ids = ids.filter((u) => u.kind !== 'worker');
   if (ids.length) pick(ids.map((u) => u.id), shift);
   else if (!shift) pick([]);
@@ -261,7 +261,7 @@ function tryPlace(wx: number, wy: number, keep: boolean) {
   const why = buildWhy(s, PLAYER, kind);
   if (why) { sfx.nope(); say(why); return; }
   if (!placeOk(s, PLAYER, kind, tx, ty)) { sfx.nope(); say('Can’t build there'); return; }
-  // The nearest picked gatherer goes; the rest carry on.
+  // The nearest picked drone goes; the rest carry on.
   const cx = (tx + n / 2) * TILE, cy = (ty + n / 2) * TILE;
   const w = [...workers].sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy))[0];
   const b = cmdBuild(s, [w.id], kind, tx, ty);
@@ -284,30 +284,30 @@ function cmdsFor(): Cmd[] {
       for (const k of BUILD_LIST) {
         const d = BUILDINGS[k];
         out.push({
-          icon: d.icon, key: d.key, name: d.name, text: d.text + (d.supply ? ` Room +${d.supply}.` : ''), cost: d.cost, why: buildWhy(st, PLAYER, k),
+          icon: icon(k), key: d.key, name: d.name, text: d.text + (d.supply ? ` Crew room +${d.supply}.` : ''), cost: d.cost, why: buildWhy(st, PLAYER, k),
           on: mode?.t === 'build' && mode.kind === k,
           act: () => { mode = { t: 'build', kind: k }; },
         });
       }
-      out.push({ icon: '↩️', key: 'ESCAPE', name: 'Back', text: 'Back to the gatherer’s orders.', act: () => { buildMenu = false; mode = null; view.ghost = null; } });
+      out.push({ icon: '↩️', key: 'ESCAPE', name: 'Back', text: 'Back to the drone’s orders.', act: () => { buildMenu = false; mode = null; view.ghost = null; } });
       return out;
     }
     if (fighters.length) {
-      out.push({ icon: '⚔️', key: 'A', name: 'Attack-move', text: 'Click the map: walk there and fight anything on the way.', on: mode?.t === 'amove', act: () => { mode = { t: 'amove' }; } });
+      out.push({ icon: '⚔️', key: 'A', name: 'Attack-move', text: 'Then click or tap the map: fly there and fight anything on the way.', on: mode?.t === 'amove', act: () => { mode = { t: 'amove' }; } });
     }
     out.push({ icon: '✋', key: 'S', name: 'Stop', text: 'Stop what they are doing.', act: () => cmdStop(st, us.map((u) => u.id)) });
-    if (fighters.length) out.push({ icon: '🛡️', key: 'H', name: 'Hold', text: 'Stand still and only fight what comes in reach.', act: () => cmdHold(st, us.map((u) => u.id)) });
+    if (fighters.length) out.push({ icon: '🛡️', key: 'H', name: 'Hold', text: 'Hold position and only fight what comes in range.', act: () => cmdHold(st, us.map((u) => u.id)) });
     const fox = us.find((u) => u.kind === 'fox');
     if (fox) {
       const left = Math.max(0, fox.abilityCd - st.time);
       out.push({
-        icon: '📣', key: 'R', name: 'Rally', text: 'Critters near Captain Rusty hit 30% harder and move 15% faster for 10 seconds.',
-        why: left > 0 ? `Ready in ${Math.ceil(left)}s` : null, cool: left / RALLY_CD, act: () => { if (cmdAbility(st, fox.id)) say('📣 Rally!', 'gold', 2); },
+        icon: '🔥', key: 'R', name: 'Overdrive', text: 'Ships near the Valkyrie hit 30% harder and fly 15% faster for 10 seconds.',
+        why: left > 0 ? `Ready in ${Math.ceil(left)}s` : null, cool: left / RALLY_CD, act: () => { if (cmdAbility(st, fox.id)) say('🔥 Overdrive!', 'gold', 2); },
       });
     }
     if (workers.length) {
-      out.push({ icon: '🔨', key: 'B', name: 'Build', text: 'Pick a building to put up.', act: () => { buildMenu = true; } });
-      if (workers.some((u) => u.carry > 0)) out.push({ icon: '🧺', key: 'G', name: 'Bring it home', text: 'Take what they carry to the nearest drop-off.', act: () => cmdReturn(st, workers.map((u) => u.id)) });
+      out.push({ icon: '🔧', key: 'B', name: 'Build', text: 'Pick a station to build.', act: () => { buildMenu = true; } });
+      if (workers.some((u) => u.carry > 0)) out.push({ icon: '📦', key: 'G', name: 'Bring it home', text: 'Take what they carry to the nearest drop-off.', act: () => cmdReturn(st, workers.map((u) => u.id)) });
     }
     return out;
   }
@@ -315,14 +315,14 @@ function cmdsFor(): Cmd[] {
   if (!b) return out;
   const d = BUILDINGS[b.kind];
   if (!b.done) {
-    out.push({ icon: '❌', key: 'X', name: 'Cancel building', text: 'Knock it down and get the cost back.', act: () => { cmdCancelBuild(st, b.id); pick([]); } });
+    out.push({ icon: '❌', key: 'X', name: 'Cancel', text: 'Stop building it and get the cost back.', act: () => { cmdCancelBuild(st, b.id); pick([]); } });
     return out;
   }
   for (const k of d.trains) {
     if (k === 'fox' && !st.heroOk) continue;
     const u = UNITS[k];
     out.push({
-      icon: u.icon, key: u.key, name: k === 'fox' && st.heroXp[PLAYER] > 0 ? 'Bring back Captain Rusty' : u.name, text: u.text + (u.supply > 1 ? ` Takes ${u.supply} room.` : ''),
+      icon: icon(k), key: u.key, name: k === 'fox' && st.heroXp[PLAYER] > 0 ? 'Rebuild the Valkyrie' : u.name, text: u.text + (u.supply > 1 ? ` Takes ${u.supply} crew.` : ''),
       cost: u.cost, why: trainWhy(st, b, k), act: () => { if (cmdTrain(st, b.id, k)) sfx.order(); },
     });
   }
@@ -340,6 +340,7 @@ const tipEl = $('tip');
 let cmdKey = '';
 let cmdList: Cmd[] = [];
 let hoverCmd = -1;
+let tipTimer = 0;
 function renderCmds() {
   cmdList = cmdsFor();
   const key = JSON.stringify(cmdList.map((c) => [c.icon, c.why, c.on, c.cool ? Math.ceil(c.cool * 20) : 0, c.name]));
@@ -351,7 +352,19 @@ function renderCmds() {
     b.className = 'cmd' + (c.why ? ' off' : '') + (c.on ? ' on' : '');
     b.innerHTML = `${c.icon}<span class="k">${c.key === 'ESCAPE' ? 'Esc' : c.key}</span>` + (c.cost ? `<span class="c">${costText(c.cost)}</span>` : '') +
       (c.cool ? `<span class="cool" style="transform:scaleY(${c.cool.toFixed(2)})"></span>` : '');
-    b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); unlock(); runCmd(c); });
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      unlock();
+      // Touch screens have no hover, so show what the button does for a moment.
+      if (e.pointerType === 'touch') {
+        hoverCmd = i;
+        showTip();
+        clearTimeout(tipTimer);
+        tipTimer = window.setTimeout(() => { hoverCmd = -1; showTip(); }, 2200);
+      }
+      runCmd(c);
+    });
     b.addEventListener('pointerenter', () => { hoverCmd = i; showTip(); });
     b.addEventListener('pointerleave', () => { if (hoverCmd === i) { hoverCmd = -1; showTip(); } });
     cmdsEl.appendChild(b);
@@ -378,12 +391,12 @@ let infoKey = '';
 const pct = (k: number) => `${Math.round(Math.max(0, Math.min(1, k)) * 100)}%`;
 function doing(u: Unit): string {
   const o = u.order;
-  if (o.t === 'gather') return u.carryRes === 'food' ? `Picking berries (${u.carry})` : `Chopping wood (${u.carry})`;
-  if (o.t === 'ret') return `Carrying ${u.carry} ${u.carryRes === 'food' ? 'berries' : 'wood'} home`;
+  if (o.t === 'gather') return u.carryRes === 'food' ? `Mining crystal (${u.carry})` : `Mining alloy (${u.carry})`;
+  if (o.t === 'ret') return `Carrying ${u.carry} ${u.carryRes === 'food' ? 'crystal' : 'alloy'} home`;
   if (o.t === 'build') return 'Building';
   if (o.t === 'attack') return 'Fighting';
-  if (o.t === 'move') return o.amove ? 'Marching (attack-move)' : 'Walking';
-  if (o.t === 'hold') return 'Holding still';
+  if (o.t === 'move') return o.amove ? 'Flying (attack-move)' : 'Flying';
+  if (o.t === 'hold') return 'Holding position';
   return u.kind === 'worker' ? 'Idle' : 'Ready';
 }
 function renderInfo() {
@@ -394,8 +407,8 @@ function renderInfo() {
     const m = missionOf(s);
     const counts: Partial<Record<UnitKind, number>> = {};
     for (const u of s.units) if (u.team === PLAYER) counts[u.kind] = (counts[u.kind] ?? 0) + 1;
-    const line = (Object.keys(counts) as UnitKind[]).map((k) => `${UNITS[k].icon} ${counts[k]}`).join('  ');
-    html = `<div class="doing">${m ? `<b>${m.icon} ${m.title}</b><br>` : ''}Click a critter or building to see what it can do.<br><span style="opacity:.8">${line}</span></div>`;
+    const line = (Object.keys(counts) as UnitKind[]).map((k) => `${icon(k, undefined, 'ico s')} ${counts[k]}`).join('  ');
+    html = `<div class="doing">${m ? `<b>${m.icon} ${m.title}</b><br>` : ''}Pick a ship or station to see what it can do.<br><span style="opacity:.8">${line}</span></div>`;
   } else if (sel.length === 1) {
     const e = sel[0];
     const owner = e.team === PLAYER ? '' : `<span style="color:${s.players[e.team].color}">${s.players[e.team].name}</span> · `;
@@ -408,9 +421,9 @@ function renderInfo() {
         const prev = HERO_XP[e.level - 1] ?? 0;
         extra = `<div class="hpline">Level ${e.level}${next ? ` · ${e.xp} / ${next} xp` : ' (top level)'}</div>` + (next ? `<div class="bar xp"><i style="width:${pct((e.xp - prev) / (next - prev))}"></i></div>` : '');
       }
-      html = `<div class="one"><div class="big">${d.icon}</div><div><h3>${owner}${d.name}</h3>
-        <div class="bar"><i style="width:${pct(e.hp / mh)}"></i></div><div class="hpline">${Math.ceil(e.hp)} / ${mh} health</div>${extra}
-        <div class="statrow"><span>⚔️ <b>${Math.round(unitAtk(s, e))}</b></span><span>🛡️ <b>${unitArmor(s, e)}</b></span>${d.shot ? `<span>🎯 <b>${unitRange(s, e)}</b></span>` : ''}<span>👟 <b>${d.speed}</b></span>${e.buff > s.time ? '<span>📣 Rallied</span>' : ''}</div>
+      html = `<div class="one"><div class="big">${icon(e.kind, s.players[e.team].color, 'ico b')}</div><div><h3>${owner}${d.name}</h3>
+        <div class="bar"><i style="width:${pct(e.hp / mh)}"></i></div><div class="hpline">${Math.ceil(e.hp)} / ${mh} hull</div>${extra}
+        <div class="statrow"><span>⚔️ <b>${Math.round(unitAtk(s, e))}</b></span><span>🛡️ <b>${unitArmor(s, e)}</b></span>${d.shot ? `<span>🎯 <b>${unitRange(s, e)}</b></span>` : ''}<span>👟 <b>${d.speed}</b></span>${e.buff > s.time ? '<span>🔥 Overdrive</span>' : ''}</div>
         ${e.team === PLAYER ? `<div class="doing">${doing(e)}</div>` : ''}</div></div>`;
     } else {
       const d = BUILDINGS[e.kind];
@@ -418,23 +431,24 @@ function renderInfo() {
       let q = '';
       if (e.team === PLAYER && e.queue.length) {
         q = '<div class="queue"><span class="lbl">Making:</span>' + e.queue.map((it, i) => {
-          const icon = it.tech ? TECHS[it.kind as TechId].icon : UNITS[it.kind as UnitKind].icon;
-          return `<button data-q="${i}" title="Click to cancel">${icon}${i === 0 ? `<i style="width:${pct(it.t / it.total)}"></i>` : ''}</button>`;
+          const pic = it.tech ? TECHS[it.kind as TechId].icon : icon(it.kind as UnitKind);
+          return `<button data-q="${i}" title="Tap to cancel">${pic}${i === 0 ? `<i style="width:${pct(it.t / it.total)}"></i>` : ''}</button>`;
         }).join('') + '</div>';
       }
       const sp = e.team === PLAYER ? supply(s, PLAYER) : null;
-      html = `<div class="one"><div class="big">${d.icon}</div><div><h3>${owner}${d.name}</h3>
-        <div class="bar"><i style="width:${pct(e.hp / mh)}"></i></div><div class="hpline">${Math.ceil(e.hp)} / ${mh} health</div>
+      html = `<div class="one"><div class="big">${icon(e.kind, s.players[e.team].color, 'ico b')}</div><div><h3>${owner}${d.name}</h3>
+        <div class="bar"><i style="width:${pct(e.hp / mh)}"></i></div><div class="hpline">${Math.ceil(e.hp)} / ${mh} hull</div>
         ${!e.done ? `<div class="bar prog"><i style="width:${pct(e.progress / d.time)}"></i></div><div class="hpline">Being built: ${pct(e.progress / d.time)}</div>` : ''}
-        <div class="doing">${d.text}${d.supply && sp ? ` (Room: ${sp.used} / ${sp.cap})` : ''}${e.done && d.trains.length && e.team === PLAYER ? '<br><span style="opacity:.7">Right-click the map to set where new critters go.</span>' : ''}</div>${q}</div></div>`;
+        <div class="doing">${d.text}${d.supply && sp ? ` (Crew: ${sp.used} / ${sp.cap})` : ''}${e.done && d.trains.length && e.team === PLAYER ? '<br><span style="opacity:.7">Right-click or tap the map to set where new ships go.</span>' : ''}</div>${q}</div></div>`;
     }
   } else {
     html = '<div class="many">' + sel.slice(0, 36).map((e) => {
-      const icon = e.unit ? UNITS[e.kind].icon : BUILDINGS[e.kind].icon;
+      const pic = icon(e.kind, s!.players[e.team].color);
       const k = e.unit ? e.hp / maxHp(e) : e.hp / bMaxHp(e);
-      return `<button data-id="${e.id}" title="Click to pick just this one (Shift: drop it)">${icon}<i style="width:${pct(k)};background:${k > 0.6 ? '#5ee06a' : k > 0.3 ? '#f2c94c' : '#ef5350'}"></i></button>`;
+      return `<button data-id="${e.id}" title="Pick just this one (Shift: drop it)">${pic}<i style="width:${pct(k)};background:${k > 0.6 ? '#5ee06a' : k > 0.3 ? '#f2c94c' : '#ef5350'}"></i></button>`;
     }).join('') + (sel.length > 36 ? `<span class="lbl">+${sel.length - 36}</span>` : '') + '</div>';
   }
+  if (sel.length) html = '<button class="clear" data-clear title="Let go (Esc)">✖</button>' + html;
   if (html === infoKey) return;
   infoKey = html;
   infoEl.innerHTML = html;
@@ -444,6 +458,7 @@ infoEl.addEventListener('pointerdown', (e) => {
   const t = (e.target as HTMLElement).closest('button');
   if (!t) return;
   e.preventDefault();
+  if (t.dataset.clear != null) { pick([]); return; }
   if (t.dataset.q != null) { const b = myBld(); if (b) { cmdCancel(s, b.id, Number(t.dataset.q)); sfx.order(); } return; }
   const id = Number(t.dataset.id);
   if (e.shiftKey) view.sel.delete(id);
@@ -461,11 +476,11 @@ let shownTip = -1;
 function renderTop() {
   if (!s) return;
   const p = s.players[PLAYER];
-  $('r-food').textContent = `🍎 ${Math.floor(p.res.food)}`;
-  $('r-wood').textContent = `🌲 ${Math.floor(p.res.wood)}`;
+  $('r-food').textContent = `${RES_ICON.food} ${Math.floor(p.res.food)}`;
+  $('r-wood').textContent = `${RES_ICON.wood} ${Math.floor(p.res.wood)}`;
   const sp = supply(s, PLAYER);
   const supEl = $('r-sup');
-  supEl.textContent = `🏠 ${sp.used} / ${sp.cap}`;
+  supEl.textContent = `👥 ${sp.used} / ${sp.cap}`;
   supEl.classList.toggle('warn', sp.used >= sp.cap);
   const t = Math.floor(s.time);
   $('r-time').textContent = `⏱ ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
@@ -486,7 +501,7 @@ function renderTop() {
     if (m.tips[shownTip] && s.time < 600 + tipAt) html += `<div class="tipline">💡 ${m.tips[shownTip]}</div>`;
   } else {
     const foes = started?.kind === 'skirmish' ? started.o.foes : 0;
-    html = `<b>${objEl.classList.contains('min') ? '▸' : '▾'} ⚔️ Skirmish</b><div class="cur">Knock down every rival clan’s buildings.</div>` + s.players.filter((x) => x.team >= 1 && x.team <= foes)
+    html = `<b>${objEl.classList.contains('min') ? '▸' : '▾'} ⚔️ Skirmish</b><div class="cur">Destroy every rival station.</div>` + s.players.filter((x) => x.team >= 1 && x.team <= foes)
       .map((x) => `<div class="${teamAlive(s!, x.team) ? '' : 'ok'}"><span style="color:${x.color}">■</span> ${x.name}${teamAlive(s!, x.team) ? '' : ' (beaten)'}</div>`).join('');
   }
   if (objEl.innerHTML !== html) objEl.innerHTML = html;
@@ -505,11 +520,11 @@ function showEnd() {
   const trained = Object.values(st.trained).reduce((a, b) => a + (b ?? 0), 0);
   $('end-stats').innerHTML = [
     ['Time', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`],
-    ['Berries gathered', Math.floor(st.gathered.food)],
-    ['Wood gathered', Math.floor(st.gathered.wood)],
-    ['Critters trained', trained],
-    ['Enemies knocked out', st.kills],
-    ['Critters lost', st.lost],
+    ['Crystal mined', Math.floor(st.gathered.food)],
+    ['Alloy mined', Math.floor(st.gathered.wood)],
+    ['Ships built', trained],
+    ['Enemies destroyed', st.kills],
+    ['Ships lost', st.lost],
   ].map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('');
   let next: Mission | null = null;
   if (started.kind === 'mission') {
@@ -525,7 +540,7 @@ function showEnd() {
     const w = loadWins();
     const k = started.o.diff;
     w[k] = (w[k] ?? 0) + 1;
-    localStorage.setItem('critterclans.wins', JSON.stringify(w));
+    localStorage.setItem('novafrontier.wins', JSON.stringify(w));
   }
   const nb = $('e-next');
   nb.hidden = !next;
@@ -634,7 +649,14 @@ canvas.addEventListener('pointerdown', (e) => {
   if (e.button === 2) { order(w.x, w.y); down = null; return; }
   if (e.button === 1) { dragging = true; return; }
   if (e.button === 0 && mode) {
-    if (mode.t === 'build') tryPlace(w.x, w.y, e.shiftKey);
+    if (mode.t === 'build' && touch) {
+      // On a touch screen the first tap shows where it would go, and a second tap there builds it.
+      const n = BUILDINGS[mode.kind].size;
+      const tx = Math.round(w.x / TILE - n / 2), ty = Math.round(w.y / TILE - n / 2);
+      const prev = view.ghost;
+      if (prev && Math.abs(prev.tx - tx) <= 1 && Math.abs(prev.ty - ty) <= 1) tryPlace((prev.tx + n / 2) * TILE, (prev.ty + n / 2) * TILE, false);
+      else { mouse = { x: e.offsetX, y: e.offsetY, inside: false }; say('Tap again to build it there', '', 1.6); }
+    } else if (mode.t === 'build') tryPlace(w.x, w.y, e.shiftKey);
     else if (mode.t === 'amove') {
       const us = myUnits().filter((u) => u.kind !== 'worker');
       cmdMove(s, us.map((u) => u.id), w.x, w.y, true);
@@ -643,6 +665,11 @@ canvas.addEventListener('pointerdown', (e) => {
       if (!e.shiftKey) mode = null;
     }
     down = null;
+    return;
+  }
+  if (touch && selectMode) {
+    down.box = true;
+    view.box = { x0: down.x, y0: down.y, x1: down.x, y1: down.y };
     return;
   }
   if (touch) {
@@ -705,7 +732,11 @@ function endPointer(e: PointerEvent) {
   if (view.box) {
     const b = view.box;
     view.box = null;
-    if (Math.abs(b.x1 - b.x0) > 6 || Math.abs(b.y1 - b.y0) > 6) { boxSelect(b.x0, b.y0, b.x1, b.y1, e.shiftKey); return; }
+    if (Math.abs(b.x1 - b.x0) > 6 || Math.abs(b.y1 - b.y0) > 6) {
+      boxSelect(b.x0, b.y0, b.x1, b.y1, e.shiftKey);
+      if (selectMode) setSelectMode(false);
+      return;
+    }
   }
   if (d.moved) return;
   const w = toWorld(d.x, d.y);
@@ -713,12 +744,13 @@ function endPointer(e: PointerEvent) {
   const dbl = now - lastClick.t < 350 && Math.hypot(d.x - lastClick.x, d.y - lastClick.y) < 12;
   lastClick = { t: now, x: d.x, y: d.y };
   if (d.touch) {
-    // Tap: pick what's there, or, with critters picked, tell them to go there.
-    const ent = entAt(s, w.x, w.y, 10);
+    // Tap: pick what's there, or, with ships picked, tell them to go there.
+    const ent = entAt(s, w.x, w.y, 14);
     const mineThere = ent && canSee(ent) && ent.team === PLAYER;
-    if (myUnits().length && !mineThere) { order(w.x, w.y); return; }
+    const helpBuild = ent && !ent.unit && ent.team === PLAYER && !ent.done && myUnits().some((u) => u.kind === 'worker');
+    if (myUnits().length && (!mineThere || helpBuild)) { order(w.x, w.y); return; }
     if (!ent && myBld()) { order(w.x, w.y); return; }
-    clickSelect(w.x, w.y, false, dbl);
+    clickSelect(w.x, w.y, false, dbl, 14);
     return;
   }
   clickSelect(w.x, w.y, e.shiftKey, dbl);
@@ -774,6 +806,7 @@ window.addEventListener('keydown', (e) => {
     if (mode) { mode = null; view.ghost = null; return; }
     if (buildMenu) { buildMenu = false; return; }
     if (!$('end').hidden) return;
+    if (view.sel.size) { pick([]); return; }
     togglePause();
     return;
   }
@@ -832,6 +865,13 @@ function togglePause() {
 }
 
 $('b-idle').addEventListener('click', pickIdle);
+let selectMode = false;
+function setSelectMode(on: boolean) {
+  selectMode = on;
+  $('b-select').classList.toggle('on', on);
+  if (on) say('Drag a box round the ships you want', '', 2);
+}
+$('b-select').addEventListener('click', () => setSelectMode(!selectMode));
 $('b-army').addEventListener('click', () => {
   if (!s) return;
   pick(s.units.filter((u) => u.team === PLAYER && u.kind !== 'worker').map((u) => u.id));
@@ -870,7 +910,7 @@ function renderMenu() {
     b.onclick = () => showBrief(m);
     ms.appendChild(b);
   });
-  $('hero-note').textContent = camp.heroXp > 0 ? `🦊 Captain Rusty: level ${heroLevel(camp.heroXp)}` : '';
+  $('hero-note').textContent = camp.heroXp > 0 ? `★ Flagship Valkyrie: level ${heroLevel(camp.heroXp)}` : '';
 
   chips($('sk-style'), (Object.keys(STYLES) as MapStyle[]).map((k) => [k, STYLES[k].label]), sk.style, (v) => { sk.style = v; saveSk(); });
   $('sk-style-about').textContent = STYLES[sk.style].text;
@@ -916,7 +956,7 @@ renderMenu();
 requestAnimationFrame(frame);
 
 if (location.search.includes('debug')) {
-  (window as unknown as Record<string, unknown>).clans = {
+  (window as unknown as Record<string, unknown>).nova = {
     get s() { return s; }, view, advance, centerOn, pick,
     reveal() { if (s) s.revealAll = !s.revealAll; },
     rad, cmdsFor, sim,
