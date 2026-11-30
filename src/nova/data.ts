@@ -55,49 +55,49 @@ export const UNITS: Record<UnitKind, UnitDef> = {
   scout: {
     name: 'Scout', key: 'W',
     text: 'Very fast, sees far, and has no guns. Send it to Explore and it charts the map by itself.',
-    cost: { food: 40, wood: 20 }, supply: 1, hp: 60, atk: 0, range: 0, rate: 1, armor: 0, speed: 150, sight: 13, time: 10, r: 9,
+    cost: { food: 30, wood: 30 }, supply: 1, hp: 60, atk: 0, range: 0, rate: 1, armor: 0, speed: 150, sight: 13, time: 10, r: 9,
     tags: ['mounted'], bonus: {}, unarmed: true,
   },
   spear: {
     name: 'Lancer', key: 'Q',
     text: 'A tough, heavily armoured ship with a short plasma lance. Strong against Interceptors and fighters.',
-    cost: { food: 60, wood: 20 }, supply: 1, hp: 120, atk: 8, range: 34, rate: 1.0, armor: 2, speed: 62, sight: 7, time: 16, r: 11,
+    cost: { food: 50, wood: 35 }, supply: 1, hp: 120, atk: 8, range: 34, rate: 1.0, armor: 2, speed: 62, sight: 7, time: 16, r: 11,
     tags: ['infantry'], bonus: { mounted: 2.5, beast: 1.3 },
   },
   sling: {
     name: 'Striker', key: 'W',
     text: 'Fires missiles from long range. Strong against Lancers and Carriers. Keep it behind your front line.',
-    cost: { food: 45, wood: 40 }, supply: 1, hp: 70, atk: 8, range: 150, rate: 1.2, armor: 0, speed: 66, sight: 9, time: 16, r: 10,
+    cost: { food: 40, wood: 45 }, supply: 1, hp: 70, atk: 8, range: 150, rate: 1.2, armor: 0, speed: 66, sight: 9, time: 16, r: 10,
     tags: ['ranged'], bonus: { infantry: 2.2, capital: 1.6 }, shot: true,
   },
   hare: {
     name: 'Interceptor', key: 'E',
     text: 'Fast and hard-hitting. Strong against Strikers and Bombers, and great for raiding mining drones.',
-    cost: { food: 80, wood: 30 }, supply: 2, hp: 115, atk: 11, range: 24, rate: 0.9, armor: 1, speed: 118, sight: 9, time: 20, r: 12,
+    cost: { food: 65, wood: 50 }, supply: 2, hp: 115, atk: 11, range: 24, rate: 0.9, armor: 1, speed: 118, sight: 9, time: 20, r: 12,
     tags: ['mounted'], bonus: { ranged: 2, worker: 1.5 },
   },
   tender: {
     name: 'Repair Tender', key: 'R',
     text: 'No guns, but repairs the most damaged ship or station near it. Needs a Research Lab.',
-    cost: { food: 70, wood: 60 }, supply: 2, hp: 110, atk: 0, range: 0, rate: 1, armor: 1, speed: 70, sight: 8, time: 22, r: 12,
+    cost: { food: 50, wood: 80 }, supply: 2, hp: 110, atk: 0, range: 0, rate: 1, armor: 1, speed: 70, sight: 8, time: 22, r: 12,
     tags: ['infantry'], bonus: {}, unarmed: true, heal: 9, needs: 'shop',
   },
   ram: {
     name: 'Siege Cruiser', key: 'Q',
     text: 'Slow, but its bombardment cannon tears stations apart. Weak against other ships.',
-    cost: { food: 100, wood: 120 }, supply: 3, hp: 280, atk: 32, range: 60, rate: 2.4, armor: 3, speed: 46, sight: 7, time: 28, r: 15,
+    cost: { food: 80, wood: 150 }, supply: 3, hp: 280, atk: 32, range: 60, rate: 2.4, armor: 3, speed: 46, sight: 7, time: 28, r: 15,
     tags: ['siege'], bonus: { building: 3, infantry: 0.3, ranged: 0.3, mounted: 0.3, worker: 0.3, hero: 0.3, beast: 0.3, capital: 0.5 },
   },
   bomber: {
     name: 'Bomber', key: 'Q',
     text: 'Drops bombs that blow up everything close together. Great against groups, but Interceptors catch it easily.',
-    cost: { food: 110, wood: 90 }, supply: 3, hp: 160, atk: 14, range: 110, rate: 2.2, armor: 1, speed: 58, sight: 8, time: 26, r: 14,
+    cost: { food: 90, wood: 120 }, supply: 3, hp: 160, atk: 14, range: 110, rate: 2.2, armor: 1, speed: 58, sight: 8, time: 26, r: 14,
     tags: ['ranged'], bonus: { infantry: 1.3, worker: 1.5, building: 1.2 }, shot: true, splash: 55,
   },
   carrier: {
     name: 'Carrier', key: 'W',
     text: 'A huge capital ship with no guns of its own. It launches fighters that swarm whatever it is attacking, and builds new ones as they are lost.',
-    cost: { food: 200, wood: 200 }, supply: 5, hp: 520, atk: 0, range: 190, rate: 1, armor: 3, speed: 42, sight: 10, time: 40, r: 20,
+    cost: { food: 160, wood: 240 }, supply: 5, hp: 520, atk: 0, range: 190, rate: 1, armor: 3, speed: 42, sight: 10, time: 40, r: 20,
     tags: ['capital'], bonus: {},
   },
   fighter: {
@@ -109,7 +109,7 @@ export const UNITS: Record<UnitKind, UnitDef> = {
   fox: {
     name: 'Flagship Valkyrie', key: 'F',
     text: 'Your flagship. Ships nearby hit 10% harder. Overdrive (R) makes them hit 30% harder and fly faster for 10 seconds. Gains a level with every battle and keeps it.',
-    cost: { food: 150, wood: 80 }, supply: 0, hp: 300, atk: 15, range: 40, rate: 1.0, armor: 3, speed: 86, sight: 10, time: 25, r: 14,
+    cost: { food: 120, wood: 120 }, supply: 0, hp: 300, atk: 15, range: 40, rate: 1.0, armor: 3, speed: 86, sight: 10, time: 25, r: 14,
     tags: ['hero'], bonus: { beast: 1.3 },
   },
   rat: {
@@ -176,12 +176,12 @@ export const BUILDINGS: Record<BKind, BDef> = {
   shop: {
     name: 'Research Lab', key: 'W',
     text: 'Researches upgrades for your whole fleet and builds Siege Cruisers. Needs a Shipyard.',
-    cost: { food: 100, wood: 150 }, hp: 800, size: 3, time: 40, supply: 0, trains: ['ram'], techs: ['claws', 'acorns', 'hides', 'thrusters', 'baskets', 'fort', 'nanites'], drop: false, sight: 6, armor: 3, needs: 'den',
+    cost: { food: 60, wood: 190 }, hp: 800, size: 3, time: 40, supply: 0, trains: ['ram'], techs: ['claws', 'acorns', 'hides', 'thrusters', 'baskets', 'fort', 'nanites'], drop: false, sight: 6, armor: 3, needs: 'den',
   },
   dock: {
     name: 'Capital Dock', key: 'C',
     text: 'Builds the big ships: Bombers and Carriers. Needs a Research Lab.',
-    cost: { food: 150, wood: 200 }, hp: 1100, size: 3, time: 50, supply: 0, trains: ['bomber', 'carrier'], techs: ['hangar', 'cluster'], drop: false, sight: 6, armor: 3, needs: 'shop',
+    cost: { food: 100, wood: 250 }, hp: 1100, size: 3, time: 50, supply: 0, trains: ['bomber', 'carrier'], techs: ['hangar', 'cluster'], drop: false, sight: 6, armor: 3, needs: 'shop',
   },
   camp: {
     name: 'Pirate Outpost', key: '',
@@ -195,17 +195,17 @@ export const BUILD_LIST: BKind[] = ['house', 'store', 'den', 'tower', 'shop', 'd
 
 export interface TechDef { name: string; icon: string; text: string; cost: Cost; time: number; key: string; max: number; needs?: BKind }
 export const TECHS: Record<TechId, TechDef> = {
-  claws: { name: 'Plasma Weapons', icon: '⚡', key: 'A', max: 3, text: 'Every beam ship (Lancers, Interceptors, fighters, Siege Cruisers, your flagship) hits 2 harder per level.', cost: { food: 100, wood: 100 }, time: 30 },
-  acorns: { name: 'Missile Tech', icon: '🚀', key: 'S', max: 3, text: 'Strikers, Bombers and Defense Turrets hit 2 harder and reach 15 further per level.', cost: { food: 100, wood: 120 }, time: 30 },
-  hides: { name: 'Hull Plating', icon: '🛡️', key: 'D', max: 3, text: 'All your warships take 1 less damage from every hit, per level.', cost: { food: 150, wood: 100 }, time: 35 },
-  thrusters: { name: 'Ion Thrusters', icon: '💨', key: 'F', max: 2, text: 'All your warships fly 8% faster per level.', cost: { food: 100, wood: 80 }, time: 25 },
-  baskets: { name: 'Cargo Pods', icon: '📦', key: 'G', max: 2, text: 'Drones carry 4 more per trip and mine a bit faster, per level.', cost: { food: 80, wood: 80 }, time: 25 },
-  fort: { name: 'Station Shields', icon: '🏰', key: 'Z', max: 2, text: 'All your stations take 2 less damage from every hit, and turrets hit 3 harder, per level.', cost: { food: 120, wood: 150 }, time: 35 },
-  nanites: { name: 'Repair Nanites', icon: '🧬', key: 'C', max: 1, text: 'All your ships slowly repair themselves.', cost: { food: 150, wood: 150 }, time: 40 },
-  lance: { name: 'Phase Lances', icon: '🔱', key: 'A', max: 1, text: 'Lancers get 40 more hull and reach further.', cost: { food: 100, wood: 100 }, time: 30 },
-  afterburn: { name: 'Afterburners', icon: '🔥', key: 'S', max: 1, text: 'Interceptors fly 25% faster.', cost: { food: 80, wood: 100 }, time: 25 },
-  hangar: { name: 'Hangar Expansion', icon: '🛩️', key: 'A', max: 1, text: 'Carriers hold 6 fighters instead of 4, and build them faster.', cost: { food: 150, wood: 150 }, time: 35 },
-  cluster: { name: 'Cluster Bombs', icon: '💥', key: 'S', max: 1, text: 'Bomber blasts are 40% wider.', cost: { food: 120, wood: 120 }, time: 30 },
+  claws: { name: 'Plasma Weapons', icon: '⚡', key: 'A', max: 3, text: 'Every beam ship (Lancers, Interceptors, fighters, Siege Cruisers, your flagship) hits 2 harder per level.', cost: { food: 80, wood: 120 }, time: 30 },
+  acorns: { name: 'Missile Tech', icon: '🚀', key: 'S', max: 3, text: 'Strikers, Bombers and Defense Turrets hit 2 harder and reach 15 further per level.', cost: { food: 80, wood: 140 }, time: 30 },
+  hides: { name: 'Hull Plating', icon: '🛡️', key: 'D', max: 3, text: 'All your warships take 1 less damage from every hit, per level.', cost: { food: 100, wood: 150 }, time: 35 },
+  thrusters: { name: 'Ion Thrusters', icon: '💨', key: 'F', max: 2, text: 'All your warships fly 8% faster per level.', cost: { food: 60, wood: 120 }, time: 25 },
+  baskets: { name: 'Cargo Pods', icon: '📦', key: 'G', max: 2, text: 'Drones carry 4 more per trip and mine a bit faster, per level.', cost: { food: 60, wood: 100 }, time: 25 },
+  fort: { name: 'Station Shields', icon: '🏰', key: 'Z', max: 2, text: 'All your stations take 2 less damage from every hit, and turrets hit 3 harder, per level.', cost: { food: 80, wood: 180 }, time: 35 },
+  nanites: { name: 'Repair Nanites', icon: '🧬', key: 'C', max: 1, text: 'All your ships slowly repair themselves.', cost: { food: 100, wood: 200 }, time: 40 },
+  lance: { name: 'Phase Lances', icon: '🔱', key: 'A', max: 1, text: 'Lancers get 40 more hull and reach further.', cost: { food: 60, wood: 140 }, time: 30 },
+  afterburn: { name: 'Afterburners', icon: '🔥', key: 'S', max: 1, text: 'Interceptors fly 25% faster.', cost: { food: 60, wood: 120 }, time: 25 },
+  hangar: { name: 'Hangar Expansion', icon: '🛩️', key: 'A', max: 1, text: 'Carriers hold 6 fighters instead of 4, and build them faster.', cost: { food: 100, wood: 200 }, time: 35 },
+  cluster: { name: 'Cluster Bombs', icon: '💥', key: 'S', max: 1, text: 'Bomber blasts are 40% wider.', cost: { food: 80, wood: 160 }, time: 30 },
 };
 /** Each level of a research costs more than the last. */
 export const techCost = (id: TechId, lv: number): Cost => {
@@ -220,17 +220,17 @@ export const ROMAN = ['', 'I', 'II', 'III'];
 export interface BUp { name: string; text: string; cost: Cost; time: number; needs?: BKind }
 export const UPGRADES: Partial<Record<BKind, BUp[]>> = {
   hall: [
-    { name: 'Command Citadel', text: 'Tougher, armed with a laser battery, and room for 4 more crew.', cost: { food: 200, wood: 250 }, time: 45 },
-    { name: 'Star Fortress', text: 'Much tougher, a heavy laser battery that reaches far, and room for 4 more crew. Needs a Research Lab.', cost: { food: 300, wood: 400 }, time: 60, needs: 'shop' },
+    { name: 'Command Citadel', text: 'Tougher, armed with a laser battery, and room for 4 more crew.', cost: { food: 150, wood: 300 }, time: 45 },
+    { name: 'Star Fortress', text: 'Much tougher, a heavy laser battery that reaches far, and room for 4 more crew. Needs a Research Lab.', cost: { food: 220, wood: 480 }, time: 60, needs: 'shop' },
   ],
   house: [{ name: 'Habitat Ring', text: 'Room for 11 crew instead of 6.', cost: { food: 0, wood: 90 }, time: 20 }],
-  store: [{ name: 'Advanced Refinery', text: 'Everything dropped off here is worth 15% more.', cost: { food: 50, wood: 100 }, time: 25 }],
-  den: [{ name: 'Orbital Shipyard', text: 'Builds ships 35% faster and is tougher.', cost: { food: 150, wood: 150 }, time: 40 }],
+  store: [{ name: 'Advanced Refinery', text: 'Everything dropped off here is worth 15% more.', cost: { food: 30, wood: 120 }, time: 25 }],
+  den: [{ name: 'Orbital Shipyard', text: 'Builds ships 35% faster and is tougher.', cost: { food: 100, wood: 200 }, time: 40 }],
   tower: [
-    { name: 'Heavy Turret', text: 'Hits 6 harder, reaches further and is tougher.', cost: { food: 80, wood: 120 }, time: 30 },
-    { name: 'Ion Battery', text: 'Hits 6 harder again, reaches further still and fires faster. Needs a Research Lab.', cost: { food: 120, wood: 200 }, time: 40, needs: 'shop' },
+    { name: 'Heavy Turret', text: 'Hits 6 harder, reaches further and is tougher.', cost: { food: 60, wood: 140 }, time: 30 },
+    { name: 'Ion Battery', text: 'Hits 6 harder again, reaches further still and fires faster. Needs a Research Lab.', cost: { food: 90, wood: 230 }, time: 40, needs: 'shop' },
   ],
-  dock: [{ name: 'Fleet Dock', text: 'Builds Bombers and Carriers 35% faster and is tougher.', cost: { food: 200, wood: 200 }, time: 45 }],
+  dock: [{ name: 'Fleet Dock', text: 'Builds Bombers and Carriers 35% faster and is tougher.', cost: { food: 120, wood: 280 }, time: 45 }],
 };
 export const stationName = (k: BKind, level: number) => (level > 1 ? UPGRADES[k]?.[level - 2]?.name : null) ?? BUILDINGS[k].name;
 

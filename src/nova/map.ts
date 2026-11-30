@@ -3,7 +3,7 @@ import { mulberry32 } from './data';
 
 export const GRASS = 0, WATER = 1, ROCK = 2, TREE = 3, BUSH = 4;
 export const TREE_WOOD = 80;
-export const BUSH_FOOD = 500;
+export const BUSH_FOOD = 600;
 
 export type MapStyle = 'meadow' | 'rivers' | 'pass' | 'islands';
 
@@ -134,11 +134,11 @@ export function genMap(o: MapOpts): GameMap {
         if (d >= 7.5 && d < 11.5 && da < 1.5 && rng() < 0.85) set(x, y, TREE);
       }
     }
-    // Two berry patches close by.
-    for (let k = 0; k < 2; k++) {
-      const a = away + Math.PI + (k === 0 ? -0.9 : 0.9) + (rng() - 0.5) * 0.3;
-      const bx = Math.round(cx + Math.cos(a) * 5.2), by = Math.round(cy + Math.sin(a) * 5.2);
-      for (const [ox, oy] of [[0, 0], [1, 0], [0, 1], [1, 1], [-1, 0]]) set(bx + ox, by + oy, BUSH);
+    // Three crystal fields close by: two to the sides and one behind.
+    for (const turn of [-1, 1, 0]) {
+      const a = (turn === 0 ? away : away + Math.PI + turn * 0.95) + (rng() - 0.5) * 0.3;
+      const bx = Math.round(cx + Math.cos(a) * 5.4), by = Math.round(cy + Math.sin(a) * 5.4);
+      for (const [ox, oy] of [[0, 0], [1, 0], [0, 1], [1, 1], [-1, 0], [0, -1]]) set(bx + ox, by + oy, BUSH);
     }
   }
 
@@ -155,6 +155,22 @@ export function genMap(o: MapOpts): GameMap {
     for (let y = s.y - 3; y <= s.y + 3; y++) for (let x = s.x - 3; x <= s.x + 3; x++) if (Math.hypot(x - s.x, y - s.y) < 3.5) set(x, y, GRASS);
     // A rich berry patch next to every wild spot.
     for (const [ox, oy] of [[3, -1], [3, 0], [4, 0], [3, 1], [4, 1]]) set(s.x + ox, s.y + oy, BUSH);
+  }
+
+  // Unguarded crystal fields out in open space, worth claiming with a Refinery.
+  const fields: Pt[] = [];
+  const wantFields = Math.max(2, Math.round((w * h) / 900));
+  for (let tries = 0; tries < 800 && fields.length < wantFields; tries++) {
+    const x = 4 + Math.floor(rng() * (w - 8)), y = 4 + Math.floor(rng() * (h - 8));
+    if (starts.some((s0) => Math.hypot(s0.x + 1 - x, s0.y + 1 - y) < 13)) continue;
+    if (spots.some((p) => Math.hypot(p.x - x, p.y - y) < 8)) continue;
+    if (fields.some((p) => Math.hypot(p.x - x, p.y - y) < 10)) continue;
+    fields.push({ x, y });
+  }
+  for (const f of fields) {
+    for (let y = f.y - 3; y <= f.y + 3; y++) for (let x = f.x - 3; x <= f.x + 3; x++) if (Math.hypot(x - f.x, y - f.y) < 3.2) set(x, y, GRASS);
+    for (const [ox, oy] of [[0, 0], [1, 0], [0, 1], [1, 1], [-1, 0], [0, -1], [-1, 1]]) set(f.x + ox, f.y + oy, BUSH);
+    set(f.x - 2, f.y - 2, GRASS);
   }
 
   // Map edges are rock-free but nothing should be cut off: carve a way from the first start to every other start and spot.
@@ -190,7 +206,7 @@ export function genMap(o: MapOpts): GameMap {
   };
   const hub = starts[0] ? { x: starts[0].x + 1, y: starts[0].y + 4 } : { x: Math.floor(w / 2), y: Math.floor(h / 2) };
   set(hub.x, hub.y, GRASS);
-  const targets = [...starts.slice(1).map((s) => ({ x: s.x + 1, y: s.y + 4 })), ...spots];
+  const targets = [...starts.slice(1).map((s) => ({ x: s.x + 1, y: s.y + 4 })), ...spots, ...fields.map((f) => ({ x: f.x - 2, y: f.y - 2 }))];
   for (let pass = 0; pass < 3; pass++) {
     const r = reach(hub);
     for (const p of targets) if (!r[p.y * w + p.x]) carve(hub, p);

@@ -65,7 +65,7 @@ function think(s: State, br: Brain) {
   for (const w of workers) {
     if (w.order.t !== 'idle') continue;
     const lean = p.res.wood > p.res.food + 300 ? 'food' : p.res.food > p.res.wood + 300 ? 'wood' : null;
-    const res = lean ?? (onFood <= onWood * (s.time < 240 ? 1.4 : 1) ? 'food' : 'wood');
+    const res = lean ?? (onFood <= onWood * (s.time < 240 ? 1.2 : 1) ? 'food' : 'wood');
     const from = { x: tileOf(home.x), y: tileOf(home.y) };
     const n = nearestRes(s, from.x, from.y, res, 30) ?? nearestRes(s, from.x, from.y, res === 'food' ? 'wood' : 'food', 30);
     if (n) {
