@@ -4,7 +4,7 @@ import { DIFFS, Diff } from './ai';
 import { CAPS, MapSize, SIZES, STYLES, SkirmishOpts, advance, newSkirmish } from './game';
 import { MapStyle } from './map';
 import { MISSIONS, Mission, missionOf, newMission, objText } from './missions';
-import { Renderer, View, icon } from './render';
+import { Quality, Renderer, View, icon } from './render';
 import {
   Bld, Ent, RALLY_CD, State, Unit, bMaxHp, buildWhy, cmdAbility, cmdBuild, cmdCancel, cmdCancelBuild, cmdHold, cmdMove, cmdRally,
   cmdResearch, cmdReturn, cmdSmart, cmdStop, cmdTrain, entAt, maxHp, placeOk, rad, supply, teamAlive, techWhy, trainWhy,
@@ -17,6 +17,18 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const canvas = $<HTMLCanvasElement>('view');
 const mini = $<HTMLCanvasElement>('mini');
 const R = new Renderer(canvas, mini);
+
+// ---------- graphics quality ----------
+const GFX_KEY = 'novafrontier.gfx';
+function setGfx(q: Quality, save: boolean) {
+  R.quality = q;
+  if (save) localStorage.setItem(GFX_KEY, q);
+  $('p-gfx').textContent = `✨ Graphics: ${q === 'high' ? 'High' : 'Low'}`;
+}
+setGfx((localStorage.getItem(GFX_KEY) as Quality | null) ?? 'high', false);
+$('p-gfx').addEventListener('click', () => setGfx(R.quality === 'high' ? 'low' : 'high', true));
+/** Frame timing for the first few seconds of a game, to drop to Low on a slow device. */
+const perf = { t: 0, n: 0, done: false };
 
 // ---------- saved progress ----------
 interface Camp { won: string[]; heroXp: number }
@@ -116,6 +128,7 @@ function startGame(st: State, how: NonNullable<typeof started>) {
   // No base yet: start with the whole party picked.
   if (!st.blds.some((b) => b.team === PLAYER)) for (const u of st.units) if (u.team === PLAYER) view.sel.add(u.id);
   infoKey = cmdKey = groupKey = '';
+  perf.t = 0; perf.n = 0; perf.done = !!localStorage.getItem(GFX_KEY) || R.quality === 'low';
   msgsEl.innerHTML = '';
   objEl.classList.toggle('min', window.innerWidth < 600 || window.innerHeight < 520);
   if (how.kind === 'mission') say(`${how.m.icon} ${how.m.title}: ${how.m.goal}`, 'gold', 6);
@@ -613,6 +626,15 @@ function frame(now: number) {
       handleEvents();
     }
     if (s.over && !endShown) showEnd();
+    // A device that can't keep up with the effects gets Low graphics (unless the player picked a setting).
+    if (!perf.done && !paused && document.visibilityState === 'visible') {
+      perf.t += dt;
+      perf.n++;
+      if (perf.t > 6) {
+        perf.done = true;
+        if (perf.n / perf.t < 34) { setGfx('low', false); say('Graphics set to Low to keep things smooth (change it in the pause menu)', '', 4); }
+      }
+    }
     // Looking around: arrow keys and the screen edge.
     const pan = (900 * dt) / view.cam.z;
     let dx = 0, dy = 0;
@@ -1054,6 +1076,6 @@ if (location.search.includes('debug')) {
   (window as unknown as Record<string, unknown>).nova = {
     get s() { return s; }, view, advance, centerOn, pick,
     reveal() { if (s) s.revealAll = !s.revealAll; },
-    rad, cmdsFor, sim,
+    rad, cmdsFor, sim, R,
   };
 }
