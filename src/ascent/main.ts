@@ -3,11 +3,15 @@ import {
   BKind, BUILDINGS, BUILD_ORDER, Cost, GEAR, GOALS, Gear, PAD_UPGRADE, PARTS, PART_ORDER, PartId, RES, RES_LIST, RES_MASS, Res, SITES, SPECS,
   SiteType, TECHS, TechId, WEATHER, ZONES, costText, fmt,
 } from './data';
-import { Ascent, DV, DesignPart, EARTH, LFUELS, FUEL_NAME, MARS_DV, PLANETS, Planet, abortAscent, altitude, giveControl, orbitOf, runToEnd, speed, stageNow, stepAscent, takeControl } from './physics';
+import { Ascent, DV, DesignPart, EARTH, LFUELS, FUEL_NAME, MARS_DV, MOON_DIST, PLANETS, Planet, WINDOW_HALF_H, abortAscent, altitude, giveControl, orbitOf, runToEnd, speed, stageNow, stepAscent, takeControl } from './physics';
 import { EXAMPLES } from './designs';
-import { Hit, Renderer, View, drawRocket, rocketSize } from './render';
+import { FlyMark, Hit, Renderer, View, drawRocket, rocketSize } from './render';
+import {
+  AU, BodyId, Craft, Ctl, FS, Hold, Node, Prediction, SB, advance, airDensity, airVel, altOf, burnTime, canKepler, coastTo, craftDv, craftMass, craftThrust,
+  headingOf, kepOf, keplerCoast, nodeAt, nodeDv, nodeLeft, phaseHint, planCapture, planCircularise, planCorrection, planTransfer, predict, speedOf, surfaceSpeeds, timeToAnomaly,
+} from './space';
 import * as G from './sim';
-import { State } from './sim';
+import { State, touchOk } from './sim';
 import { engine, isMuted, setMuted, sfx, unlock } from './sound';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -121,6 +125,7 @@ function frame(now: number) {
   view.now = now / 1000;
   if (s) {
     if (flight) flightFrame(dt);
+    else if (fly) flyFrame(dt);
     else if (landing) landingFrame();
     else {
       if (!modalOpen && SPEEDS[speedIdx] > 0) G.tick(s, dt * G.HOURS_PER_SEC * SPEEDS[speedIdx]);
@@ -813,6 +818,412 @@ function endFlightView() {
   refreshUi(true);
 }
 
+// ---------- flying in space, by hand ----------
+const WARPS = [1, 10, 100, 1000, 10_000, 100_000, 1_000_000, 10_000_000];
+interface Fly {
+  vId: number; craft: Craft; ctl: Ctl; warp: number; target: BodyId | null; pred: Prediction | null; predAt: number;
+  zoom: number; viewRef: BodyId | null; ctlKey: string; auto: boolean; burning: boolean; warpTo: number | null; moonSite: G.LandType;
+  logs: { text: string; kind?: string }[]; logN: number; nodePos: { ref: BodyId; x: number; y: number } | null; lastSave: number;
+}
+let fly: Fly | null = null;
+const flyV = () => (fly ? s!.vessels.find((x) => x.id === fly!.vId) : undefined);
+function flyLog(text: string, kind?: string) { fly?.logs.push({ text, kind }); }
+const bodyName = (b: BodyId) => SB[b].name.replace(/^./, (m) => m.toUpperCase());
+function distText(m: number) { return m >= 1e10 ? `${(m / AU).toFixed(2)} AU` : m >= 1e7 ? `${fmt(Math.round(m / 1e6) * 1000)} km` : m >= 10_000 ? `${fmt(Math.round(m / 1000))} km` : `${(m / 1000).toFixed(1)} km`; }
+function durText(h: number) { if (h < 1 / 60) return `${Math.max(0, Math.round(h * 3600))}s`; if (h < 1) return `${Math.floor(h * 60)}m ${Math.round((h * 3600) % 60)}s`; if (h < 48) return `${Math.floor(h)}h ${Math.floor((h % 1) * 60)}m`; return `${Math.floor(h / 24)} days`; }
+/** Places worth aiming for from here. */
+function flyTargets(): BodyId[] {
+  const out: BodyId[] = ['earth', 'moon', ...G.reachable(s!)];
+  return out.filter((b, i) => out.indexOf(b) === i);
+}
+function defaultTarget(f: FS, v: G.Vessel): BodyId | null {
+  if (f.ref === 'earth') return v.dest ?? 'moon';
+  if (f.ref === 'sun') return v.dest ?? 'mars';
+  return 'earth';
+}
+function startFly(vId: number) {
+  const err = G.flyStart(s!, vId);
+  if (err) { toast(err); sfx('bad'); return; }
+  const v = s!.vessels.find((x) => x.id === vId)!;
+  $('overlay').hidden = true;
+  closeSheet();
+  const moonCol = s!.sites.find((x) => x.body === 'moon');
+  fly = {
+    vId, craft: G.craftOf(v), ctl: { throttle: 0, hold: 'pro', heading: 0, node: null }, warp: 1, target: defaultTarget(v.fs!, v), pred: null, predAt: 0,
+    zoom: 1, viewRef: null, ctlKey: '', auto: false, burning: false, warpTo: null, moonSite: (moonCol?.type as G.LandType) ?? 'mare', logs: [], logN: -1, nodePos: null, lastSave: performance.now(),
+  };
+  steer = 0;
+  flyLog(`🕹️ You have the controls of ${v.name}.`);
+  $('hud').innerHTML = '<div class="tele" id="tele"></div><div class="hudlog" id="hudlog"></div><div class="hudctl" id="hudctl"></div><div class="pilot" id="pilot"></div>';
+  $('hud').classList.add('flying');
+  $('hud').hidden = false;
+  document.querySelector('.top')!.setAttribute('hidden', '');
+  $('dock').hidden = true;
+  $('resbar').hidden = true;
+  $('goal').hidden = true;
+  modalOpen = true;
+}
+function endFly(rep: G.Report | null, body?: BodyId) {
+  const F = fly!;
+  const v = s!.vessels.find((x) => x.id === F.vId);
+  fly = null;
+  engine(0);
+  if (s!.flying === F.vId) {
+    const r = G.flyEnd(s!, F.vId);
+    rep = rep ?? r;
+  }
+  if (rep) s!.reports = s!.reports.filter((x) => x !== rep);
+  $('hud').classList.remove('flying');
+  $('hud').hidden = true;
+  document.querySelector('.top')!.removeAttribute('hidden');
+  $('dock').hidden = false;
+  $('resbar').hidden = false;
+  modalOpen = false;
+  const col = body && body !== 'earth' ? s!.sites.find((x) => x.body === body) : undefined;
+  if (rep && rep.good && col && !s!.vessels.includes(v!)) { s!.cur = col.id; view.mode = 'site'; centreOnCamp(); }
+  else if (rep && rep.good && body === 'earth' && !s!.vessels.includes(v!)) view.mode = 'site';
+  else enterSpace();
+  if (rep) showReport(rep);
+  else if (v && v.loc === 'free') toast(`${v.name} coasts on. Open 🌍 Space to fly it again.`);
+  refreshUi(true);
+  G.save(s!);
+}
+/** When the planned burn should start: half its length before the node. */
+function burnStart(F: Fly): number {
+  const n = F.ctl.node!;
+  return n.t - burnTime(F.craft, nodeDv(n)) / 2 / 3600;
+}
+function finishNode(F: Fly, f: FS, text: string) {
+  const was = F.ctl.node;
+  F.ctl.throttle = 0; F.ctl.node = null; F.ctl.burned = undefined; F.auto = false; F.burning = false; F.nodePos = null; F.predAt = 0;
+  if (F.ctl.hold === 'node') F.ctl.hold = 'pro';
+  flyLog(text, 'good');
+  sfx('good');
+  // A long burn never lands exactly on the plan: line up a small fix while it is cheap.
+  if (was?.label.startsWith('Transfer') && F.target) {
+    const r = planCorrection(f, F.target, G.shielded(flyV()!));
+    if (typeof r !== 'string' && nodeDv(r.node) > 0.5) setNode(F, f, r.node, ' A small fix to the aim, while it is cheap.');
+  }
+}
+function flyAutopilot(F: Fly, f: FS) {
+  const n = F.ctl.node;
+  if (!n) return;
+  const left = nodeLeft(F.ctl)!;
+  const rem = Math.hypot(left[0], left[1]);
+  const dot = left[0] * n.dvx + left[1] * n.dvy;
+  if (F.ctl.throttle > 0 && (F.auto || F.ctl.hold === 'node') && (dot <= 0 || rem < 0.3)) { finishNode(F, f, `✅ Burn done: ${n.label}.`); return; }
+  if (!F.auto) return;
+  F.ctl.hold = 'node';
+  if (!F.burning) {
+    const start = burnStart(F);
+    if (f.t < start) {
+      F.ctl.throttle = 0;
+      if ((start - f.t) * 3600 > 20) { F.warpTo = start - 10 / 3600; F.warp = WARPS[WARPS.length - 1]; }
+      return;
+    }
+    F.burning = true;
+    F.warp = 1;
+  }
+  if (craftThrust(F.craft) <= 0 && F.craft.stage < F.craft.stages.length - 1) {
+    F.craft.stage++; G.syncCraft(flyV()!, F.craft); sfx('stage'); flyLog('✂️ Staged.', 'stage'); F.ctlKey = '';
+  }
+  const acc = craftThrust(F.craft) / craftMass(F.craft);
+  F.ctl.throttle = acc > 0 ? Math.max(0.02, Math.min(1, rem / (acc * 1.5))) : 0;
+  // A long burn goes by faster; the last seconds at normal speed.
+  F.warp = acc > 0 && rem / acc > 40 ? 10 : 1;
+}
+function effWarp(F: Fly, f: FS): number {
+  let w = F.warp;
+  if (F.ctl.throttle > 0) w = Math.min(w, 100);
+  if (airDensity(f) > 0 || altOf(f) < 30_000) w = Math.min(w, 10);
+  return w;
+}
+function flyFrame(dt: number) {
+  const F = fly!;
+  const v = flyV();
+  if (!v || !v.fs) { endFly(null); return; }
+  const f = v.fs;
+  const paused = !$('overlay').hidden;
+  if (!paused) {
+    if (steer) {
+      if (F.ctl.hold !== 'free') { F.ctl.heading = headingOf(f, F.ctl); F.ctl.hold = 'free'; }
+      F.ctl.heading -= steer * 1.4 * dt;
+    }
+    flyAutopilot(F, f);
+    let sdt = dt * effWarp(F, f);
+    if (F.warpTo !== null) {
+      const left = (F.warpTo - f.t) * 3600;
+      if (left <= sdt) { sdt = Math.max(0, left); F.warpTo = null; F.warp = 1; }
+    }
+    if (F.ctl.node && !F.auto && F.warp > 1 && F.ctl.throttle === 0) {
+      const left = (burnStart(F) - f.t) * 3600 - 20;
+      if (left > 0 && left < sdt) { sdt = left; F.warp = 1; F.warpTo = null; flyLog('⏰ Nearly time for the planned burn: warp stopped.'); }
+    }
+    for (let guard = 0; guard < 6 && sdt > 1e-6; guard++) {
+      const was = F.craft.chuteOpen;
+      G.autoChute(F.craft, f);
+      if (!was && F.craft.chuteOpen) flyLog('🪂 The parachutes opened.', 'good');
+      const { used, ev } = advance(f, F.craft, F.ctl, sdt, 2500);
+      sdt -= used;
+      G.syncCraft(v, F.craft);
+      if (!ev) break;
+      F.predAt = 0;
+      if (ev.kind === 'stage') { sfx('stage'); flyLog('✂️ That stage was empty: dropped it.', 'stage'); }
+      else if (ev.kind === 'empty') { F.ctl.throttle = 0; F.auto = false; F.burning = false; flyLog('⛽ Out of fuel.', 'fail'); sfx('bad'); break; }
+      else if (ev.kind === 'soi') { v.been = [...new Set([...(v.been ?? []), ev.body])]; F.warp = 1; F.warpTo = null; F.viewRef = null; flyLog(`${SB[ev.body].icon} Now in ${SB[ev.body].name}'s pull.`, 'good'); break; }
+      else if (ev.kind === 'air') { F.warp = Math.min(F.warp, 10); flyLog(`🔥 Into the air of ${SB[f.ref].name}.`); }
+      else if (ev.kind === 'chuteRip') { flyLog('💥 The parachutes tore away: they opened too fast.', 'fail'); sfx('bad'); }
+      else if (ev.kind === 'touch') { const b = f.ref; if (!touchOk(ev.vert, ev.horiz) || b === 'earth') sfx(b === 'earth' ? 'good' : 'boom'); endFly(G.flyTouch(s!, v.id, ev.vert, ev.horiz, F.moonSite), b); return; }
+      else if (ev.kind === 'burnup') { sfx('boom'); const b = f.ref; endFly(G.flyBurnUp(s!, v.id), b); return; }
+    }
+    if (f.t > s!.t) G.tick(s!, f.t - s!.t);
+    if (!s!.vessels.includes(v)) { endFly(null); return; }
+    engine(F.ctl.throttle > 0 && craftThrust(F.craft) > 0 ? 0.25 + 0.5 * F.ctl.throttle : 0);
+  }
+  const now = performance.now();
+  if (now - F.predAt > (F.ctl.throttle > 0 ? 150 : 700)) {
+    F.predAt = now;
+    F.pred = predict(f, F.craft, F.target, 2500);
+  }
+  if (now - F.lastSave > 20_000) { F.lastSave = now; G.save(s!); }
+  const view = F.viewRef ?? f.ref;
+  const top = Math.max(...['tele', 'hudctl', 'hudlog'].map((id) => $(id).getBoundingClientRect().bottom));
+  const bottom = $('pilot').getBoundingClientRect().top;
+  R.drawFly({ top, bottom, fs: f, view, zoom: F.zoom, pred: F.pred, heading: headingOf(f, F.ctl), thrust: F.ctl.throttle > 0 && craftThrust(F.craft) > 0 ? F.ctl.throttle : 0, target: F.target,
+    nodePos: F.nodePos, marks: flyMarks(F, f), chute: F.craft.chuteOpen, speedAir: Math.hypot(...airVel(f)), now: performance.now() / 1000, node: F.ctl.node });
+  flyHud(F, f);
+}
+/** Markers on the path: its low and high points around this body, where it hits, and the closest pass by the target. */
+function flyMarks(F: Fly, f: FS): FlyMark[] {
+  const p = F.pred;
+  if (!p) return [];
+  const out: FlyMark[] = [];
+  const segEnd = p.soi.length ? p.soi[0].i : p.pts.length;
+  let lo = -1, hi = -1;
+  for (let i = 1; i < segEnd; i++) {
+    const d = Math.hypot(p.pts[i].x, p.pts[i].y);
+    if (lo < 0 || d < Math.hypot(p.pts[lo].x, p.pts[lo].y)) lo = i;
+    if (hi < 0 || d > Math.hypot(p.pts[hi].x, p.pts[hi].y)) hi = i;
+  }
+  const R0 = SB[f.ref].radius;
+  const k = kepOf(f);
+  if (lo > 0 && p.end !== 'impact' || (lo > 0 && p.soi.length)) out.push({ ref: f.ref, x: p.pts[lo].x, y: p.pts[lo].y, t: p.pts[lo].t, text: `Low ${distText(Math.hypot(p.pts[lo].x, p.pts[lo].y) - R0)}`, color: '#7ec8ff' });
+  if (hi > 0 && k.bound && p.end === 'loop') out.push({ ref: f.ref, x: p.pts[hi].x, y: p.pts[hi].y, t: p.pts[hi].t, text: `High ${distText(Math.hypot(p.pts[hi].x, p.pts[hi].y) - R0)}`, color: '#7ec8ff' });
+  const segT = (i: number) => { let j = i; while (j > 0 && p.pts[j - 1].ref === p.pts[i].ref) j--; return p.pts[j].t; };
+  if (p.end === 'impact') { const q = p.pts[p.pts.length - 1]; out.push({ ref: q.ref, x: q.x, y: q.y, t: q.t, anchorT: segT(p.pts.length - 1), text: `💥 Hits ${SB[q.ref].name}`, color: '#ff7b72' }); }
+  for (const e of p.soi) {
+    if (e.body === 'sun') continue;
+    // The low point inside each sphere it enters.
+    let j = -1;
+    for (let i = e.i; i < p.pts.length && p.pts[i].ref === e.body; i++) if (j < 0 || Math.hypot(p.pts[i].x, p.pts[i].y) < Math.hypot(p.pts[j].x, p.pts[j].y)) j = i;
+    if (j >= 0 && !(p.end === 'impact' && j === p.pts.length - 1)) out.push({ ref: e.body, x: p.pts[j].x, y: p.pts[j].y, t: p.pts[j].t, anchorT: segT(j), text: `${SB[e.body].icon} Low ${distText(Math.hypot(p.pts[j].x, p.pts[j].y) - SB[e.body].radius)}`, color: '#ffb347' });
+  }
+  if (F.target && p.closest && !p.soi.some((e) => e.body === F.target) && F.target !== f.ref) {
+    const q = p.pts[p.closest.i];
+    out.push({ ref: q.ref, x: q.x, y: q.y, t: q.t, anchorT: segT(p.closest.i), text: `Closest to ${SB[F.target].name}: ${distText(p.closest.d)}`, color: '#d2a8ff' });
+  }
+  return out;
+}
+function flyHint(F: Fly, f: FS): string {
+  const k = kepOf(f), alt = altOf(f), b = SB[f.ref];
+  const p = F.pred;
+  const sp = surfaceSpeeds(f);
+  const g = b.mu / Math.hypot(f.x, f.y) ** 2;
+  if (alt < 40_000 && b.rho0 === 0 && f.ref !== 'sun' && (sp.vert < -1 || alt < 2000)) {
+    const acc = craftThrust(F.craft) / craftMass(F.craft) - g;
+    const stop = acc > 0 ? (sp.vert * sp.vert + sp.horiz * sp.horiz) / (2 * acc) : Infinity;
+    return `${!F.craft.legs ? '⚠️ No landing legs! ' : ''}Hold 🛬 Land and brake: full throttle at about ${distText(stop * 1.15 + 300)} up. Touch down slower than ${G.TOUCH_SAFE.vert} m/s down and ${G.TOUCH_SAFE.horiz} sideways.`;
+  }
+  if (airDensity(f) > 0) return F.craft.chutes ? `In the air. The parachutes open by themselves below 12 km once slower than 280 m/s.${f.ref === 'mars' ? ' Then hold 🛬 Land and brake on engines.' : ''}` : f.ref === 'earth' ? '⚠️ No parachute: there is no way to land safely on Earth.' : 'No parachute: brake hard on the engines with 🛬 Land.';
+  if (F.ctl.node) return '';
+  if (f.ref === 'sun') return p?.soi.length ? `Cruising round the Sun. Reaches ${SB[p.soi[0].body].name} in ${durText(p.soi[0].t - f.t)}: press ⏭ to warp there.` : p?.closest && F.target ? `Cruising round the Sun. Closest to ${SB[F.target].name}: ${distText(p.closest.d)}. 🧭 Plan → Fine-tune the aim.` : 'Cruising round the Sun.';
+  const lowMark = flyMarks(F, f).find((m) => m.ref === f.ref && m.text.startsWith('Low') && m.t > f.t + 1 / 60);
+  if ((!k.bound || k.ap > b.lowMax) && lowMark && p?.end !== 'impact') return `Passing ${b.name}: lowest ${lowMark.text.slice(4)} up in ${durText(lowMark.t - f.t)}. To stay, brake there (retrograde): 🧭 Plan → Brake into orbit.`;
+  if (p?.soi.length && p.soi[0].body !== 'sun') {
+    const to = p.soi[0].body;
+    if (p.end === 'impact' && p.endBody === to) return `⚠️ On course to hit ${SB[to].name} in ${durText(p.soi[0].t - f.t)}. 🧭 Plan → Fine-tune the aim (or land there!).`;
+    return `On the way to ${SB[to].name}: there in ${durText(p.soi[0].t - f.t)}. Press ⏭ to warp, then brake at the low point.`;
+  }
+  if (!k.bound) return p?.soi.length ? `Leaving ${b.name}'s pull in ${durText(p.soi[0].t - f.t)}.` : `Passing ${b.name}. To stay, brake (retrograde) at the low point: 🧭 Plan → Brake into orbit.`;
+  if (p?.end === 'impact' || (k.bound && k.pe < (b.rho0 > 0 ? b.atmoTop : 20_000))) {
+    if (b.rho0 > 0) return `Coming down into ${b.name}'s air. ${F.craft.shield ? 'The heat shield takes the heat' : '⚠️ No heat shield: it may burn up'}; the parachutes open by themselves.`;
+    const lm = flyMarks(F, f).find((m) => m.ref === f.ref && m.text.startsWith('Low'));
+    return `Coming down${lm ? `: lowest ${lm.text.slice(4)} in ${durText(lm.t - f.t)}` : ''}. Before the low point, hold 🛬 Land and fire to kill the sideways speed, then let it down gently. Press ⏭ to warp.`;
+  }
+  const ph = F.target ? phaseHint(f, F.target) : null;
+  if (ph && k.ap < b.lowMax) return `${bodyName(F.target!)} is ${Math.round(ph.now)}° ahead. Burn prograde about ${(Math.sqrt(b.mu * (2 / Math.hypot(f.x, f.y) - 2 / (Math.hypot(f.x, f.y) + MOON_DIST))) - speedOf(f)).toFixed(0)} m/s when it is ${Math.round(ph.best)}° ahead, or let 🧭 Plan work it out.`;
+  if (F.target && SB[F.target].parent === 'sun' && f.ref === 'earth') {
+    const w = G.planetWindow(F.target as Planet, s!.t);
+    return w.open ? `The window to ${SB[F.target].name} is open (${Math.ceil(w.hours / 24)} days left): 🧭 Plan the transfer.` : `The next window to ${SB[F.target].name} opens in ${Math.ceil(w.hours / 24)} days. 🧭 Plan can warp you there.`;
+  }
+  return `In orbit around ${b.name}. 🧭 Plan a trip, or burn retrograde to come down.`;
+}
+function flyHud(F: Fly, f: FS) {
+  const k = kepOf(f), alt = altOf(f);
+  const low = alt < 40_000;
+  const sp = surfaceSpeeds(f);
+  const m = craftMass(F.craft), thr = craftThrust(F.craft);
+  const marks = flyMarks(F, f);
+  const lo = marks.find((x) => x.text.startsWith('Low')), hi = marks.find((x) => x.text.startsWith('High'));
+  $('tele').innerHTML = `<span>Near</span><span>${SB[f.ref].icon} ${bodyName(f.ref)}</span><span>Height</span><span>${distText(alt)}</span>
+    ${low ? `<span>Falling / sideways</span><span>${Math.round(-sp.vert)} / ${Math.round(Math.abs(sp.horiz))} m/s</span>` : `<span>Speed</span><span>${Math.round(speedOf(f)).toLocaleString()} m/s</span>`}
+    <span>Low point</span><span class="${k.pe > Math.max(SB[f.ref].atmoTop, 0) ? 'good' : 'bad'}">${lo ? lo.text.slice(4) : k.pe < 0 ? 'underground' : distText(k.pe)}</span><span>High point</span><span>${hi ? hi.text.slice(5) : k.bound ? distText(k.ap) : 'escaping'}</span>
+    <span>Δv left</span><span>${(craftDv(F.craft) / 1000).toFixed(2)} km/s</span><span>TWR ${SB[f.ref].icon}</span><span>${thr > 0 && f.ref !== 'sun' ? (thr / (m * (SB[f.ref].mu / SB[f.ref].radius ** 2))).toFixed(2) : '-'}</span>
+    <span>Throttle</span><span>${F.ctl.throttle > 0 ? Math.round(F.ctl.throttle * 100) + '%' : 'off'}</span><span>Time</span><span>${G.clock(s!.t)}</span>`;
+  if (F.logs.length !== F.logN) { F.logN = F.logs.length; $('hudlog').innerHTML = F.logs.slice(-4).map((l) => `<div class="${l.kind ?? ''}">${esc(l.text)}</div>`).join(''); }
+  const hasAir = SB[f.ref].rho0 > 0 && alt < SB[f.ref].atmoTop;
+  const key = [F.warp, F.ctl.hold, !!F.ctl.node, F.auto, F.craft.stage < F.craft.stages.length - 1, hasAir && F.craft.chutes > 0 && !F.craft.chuteOpen, F.target, f.ref, F.viewRef].join();
+  if (key !== F.ctlKey) {
+    F.ctlKey = key;
+    const wi = WARPS.indexOf(F.warp);
+    $('hudctl').innerHTML = `<button data-act="fw" data-v="-1" ${wi <= 0 ? 'disabled' : ''} title="Slower (,)">⏪</button><button class="on" data-act="fw" data-v="0" title="Time warp">${F.warp >= 1000 ? fmt(F.warp) : F.warp}×</button><button data-act="fw" data-v="1" ${wi >= WARPS.length - 1 ? 'disabled' : ''} title="Faster (.)">⏩</button>
+      <button data-act="fn" title="Warp to the next thing that happens (N)">⏭ Next</button><button data-act="fz" data-v="1.6" title="Zoom in">＋</button><button data-act="fz" data-v="0.625" title="Zoom out">－</button><button data-act="fview" title="Look from another world">🔭 ${bodyName(F.viewRef ?? f.ref)}</button>
+      <button data-act="fp" title="Plan a burn (P)">🧭 Plan</button><button data-act="fl" title="Back to the Space map">🗺️ Map</button>`;
+    const h = (id: Hold, icon: string, label: string, tip: string) => `<button class="${F.ctl.hold === id ? 'take' : ''}" data-act="fh" data-v="${id}" title="${tip}">${icon} ${label}</button>`;
+    $('pilot').innerHTML = `<div class="prow"><button class="hold" data-hold="-1" title="Turn left (A)">⟲</button>${h('pro', '⬆️', 'Pro', 'Point along the way you are going: speeds you up, raises the far side of the orbit')}${h('retro', '⬇️', 'Retro', 'Point backwards: slows you down, lowers the far side')}${h('out', '↗️', 'Out', 'Point away from the world below')}${h('in', '↙️', 'In', 'Point at the world below')}${h('surf', '🛬', 'Land', 'Point against your motion over the ground: for braking to land')}${F.ctl.node ? h('node', '🎯', 'Burn', 'Point along the planned burn') : ''}<button class="hold" data-hold="1" title="Turn right (D)">⟳</button></div>
+      <div class="prow"><button data-act="ft" data-v="0" title="Cut the engines (X)">⏹ Cut</button><button data-act="ft" data-v="-0.1" title="Throttle down (S)">−</button><span id="pthr" class="pthr"></span><button data-act="ft" data-v="0.1" title="Throttle up (W)">+</button><button data-act="ft" data-v="1" title="Full throttle (Z)">⏫ Full</button>
+        <button data-act="fs" ${F.craft.stage < F.craft.stages.length - 1 ? '' : 'disabled'} title="Drop this stage (Space)">✂️ Stage</button>${hasAir && F.craft.chutes > 0 && !F.craft.chuteOpen ? '<button data-act="fc">🪂 Chutes</button>' : ''}
+        ${f.ref === 'moon' ? `<button data-act="fsite" title="Where on the Moon a landing counts">📍 ${F.moonSite === 'pole' ? 'Shackleton (pole)' : 'Mare'}</button>` : ''}<button data-act="ftg" title="What to aim for">🎯 ${F.target ? bodyName(F.target) : 'No target'}</button></div>
+      <div class="fhint"><span id="fhint"></span>${F.ctl.node ? `<span class="fbtns"><button class="btn small ${F.auto ? 'ghost' : ''}" data-act="fa">${F.auto ? '✋ Stop the autopilot' : '🤖 Fly the burn'}</button><button class="btn small ghost" data-act="fp-clear">✖ Clear</button></span>` : ''}</div>`;
+  }
+  $('pthr').textContent = `${Math.round(F.ctl.throttle * 100)}%`;
+  let hint = flyHint(F, f);
+  const n = F.ctl.node;
+  if (n) {
+    const left = nodeLeft(F.ctl)!;
+    const rem = Math.hypot(left[0], left[1]);
+    const start = burnStart(F);
+    hint = `<b>🎯 ${esc(n.label)}</b>: ${fmt(Math.round(rem))} m/s ${F.burning || f.t >= start ? '<b class="good">burning</b>' : `in ${durText(start - f.t)}`} (about ${durText(burnTime(F.craft, rem) / 3600)} long). ${F.auto ? '🤖 The autopilot is flying it.' : 'Hold 🎯 Burn and fire when the time comes, or let the autopilot do it.'}`;
+    if (rem > craftDv(F.craft) + 1) hint += `<br><small class="bad">Not enough Δv for this burn: ${(craftDv(F.craft) / 1000).toFixed(2)} km/s left.</small>`;
+  } else hint = esc(hint);
+  if ($('fhint').dataset.h !== hint) { $('fhint').dataset.h = hint; $('fhint').innerHTML = hint; }
+}
+/** Warp to whatever happens next: the planned burn, a new sphere of influence, the low or high point, the ground. */
+function flyNext(F: Fly, f: FS) {
+  const c: number[] = [];
+  if (F.ctl.node) c.push(burnStart(F) - 15 / 3600);
+  const p = F.pred;
+  if (p) {
+    for (const e of p.soi) c.push(e.t);
+    for (const m of flyMarks(F, f)) if (m.ref === f.ref) c.push(m.t - (m.text.startsWith('💥') ? 0.1 : 60 / 3600));
+  }
+  const next = c.filter((t) => t > f.t + 30 / 3600).sort((a, b) => a - b)[0];
+  if (next === undefined) { toast('Nothing coming up: warp with ⏩.'); return; }
+  F.warpTo = next;
+  F.warp = WARPS[WARPS.length - 1];
+}
+function planDialog() {
+  const F = fly!, v = flyV()!, f = v.fs!;
+  const k = kepOf(f);
+  const rows: string[] = [];
+  const btn = (act: string, label: string, extra = '', note = '') => rows.push(`<div class="box"><button class="btn small" data-act="${act}" ${extra}>${label}</button>${note ? `<br><small class="dim">${note}</small>` : ''}</div>`);
+  if (k.bound && f.ref !== 'sun') {
+    for (const t of flyTargets()) {
+      if (t === f.ref) continue;
+      const T = SB[t], R0 = SB[f.ref];
+      const ok = T.parent === f.ref || R0.parent === t || (R0.parent && R0.parent === T.parent);
+      if (!ok) continue;
+      let note = t === 'earth' && v.crew.length && !G.shielded(v) ? '⚠️ No heat shield: it will aim for a low Earth orbit, not the air.' : '';
+      if (T.parent === 'sun' && R0.parent === 'sun') {
+        const home = t === 'earth';
+        const P = (home ? f.ref : t) as Planet;
+        const w = G.planetWindow(P, s!.t, home);
+        note += w.open ? ` The window is open: ${Math.ceil(w.hours / 24)} days left.` : ` The window opens in ${Math.ceil(w.hours / 24)} days.`;
+        if (!w.open) rows.push(`<div class="box"><button class="btn small ghost" data-act="fp-warpwin" data-k="${P}" data-v="${home ? 1 : 0}">⏩ Warp to the window ${home ? 'home' : `to ${PLANETS[P].name}`}</button>${k.apR > SB[f.ref].soi * 0.06 ? '<br><small class="bad">Only from a low, round orbit.</small>' : ''}</div>`);
+      }
+      btn('fp-transfer', `${T.icon} Transfer to ${T.name}`, `data-k="${t}"`, note.trim());
+    }
+    btn('fp-circ', '⭕ Round off the orbit at its high point', 'data-k="ap"');
+    btn('fp-circ', '⭕ Round off the orbit at its low point', 'data-k="pe"');
+    btn('fp-down', `⬇️ Come down to ${f.ref === 'earth' ? 'the sea' : 'the surface'}`, '', SB[f.ref].rho0 > 0 ? 'Lowers the low point into the air.' : 'Lowers the low point to just above the ground: then brake with 🛬 Land.');
+  }
+  if (f.ref !== 'sun' && (!k.bound || k.ap > SB[f.ref].lowMax)) btn('fp-capture', `🛑 Brake into a low orbit around ${SB[f.ref].name}`, '', 'Burns retrograde at the low point of this pass.');
+  if (F.target && F.target !== f.ref && (!k.bound || f.ref === 'sun' || (F.pred?.soi.length ?? 0) > 0)) btn('fp-correct', `🎯 Fine-tune the aim at ${SB[F.target].name}`, '', 'A small burn now to pass at the right height.');
+  if (F.ctl.node) btn('fp-clear', '✖ Clear the planned burn');
+  showCard(`<h2>🧭 Plan a burn</h2><p class="dim">The plan is a marker on your path. Fly it yourself (hold 🎯 Burn and fire), or let the autopilot.</p>${rows.join('') || '<p>Nothing to plan from here.</p>'}<div class="actions"><button class="btn ghost" data-act="card-close">Close</button></div>`);
+}
+function setNode(F: Fly, f: FS, n: Node | string, extra = '') {
+  if (typeof n === 'string') { toast(n); sfx('bad'); return; }
+  F.ctl.node = n; F.ctl.burned = undefined; F.auto = false; F.burning = false; F.predAt = 0;
+  const g = coastTo(f, n.t);
+  F.nodePos = { ref: g.ref, x: g.x, y: g.y };
+  flyLog(`🧭 Planned: ${n.label}, ${fmt(Math.round(nodeDv(n)))} m/s in ${durText(n.t - f.t)}.${extra}`);
+  closeCard();
+  sfx('build');
+}
+function flyAct(act: string, v: string, el: HTMLElement): boolean {
+  const F = fly;
+  if (!F) return false;
+  const ves = flyV();
+  if (!ves?.fs) return false;
+  const f = ves.fs;
+  switch (act) {
+    case 'fh': if (v === 'node' && !F.ctl.node) return true; F.ctl.hold = v as Hold; F.ctlKey = ''; return true;
+    case 'ft': { const d = Number(v); F.auto = false; F.ctl.throttle = v === '0' || v === '1' ? d : Math.max(0, Math.min(1, Math.round((F.ctl.throttle + d) * 10) / 10)); return true; }
+    case 'fs': if (F.craft.stage < F.craft.stages.length - 1) { F.craft.stage++; G.syncCraft(ves, F.craft); sfx('stage'); flyLog('✂️ Staged.', 'stage'); F.ctlKey = ''; F.predAt = 0; } return true;
+    case 'fc': F.craft.chuteOpen = true; G.syncCraft(ves, F.craft); flyLog('🪂 Parachutes out.'); return true;
+    case 'fw': { const i = WARPS.indexOf(F.warp) + Number(v); F.warp = WARPS[Math.max(0, Math.min(WARPS.length - 1, i))]; F.warpTo = null; return true; }
+    case 'fn': flyNext(F, f); return true;
+    case 'fz': F.zoom = Math.max(0.05, Math.min(400, F.zoom * Number(v))); return true;
+    case 'fview': {
+      const opts: BodyId[] = [f.ref];
+      if (SB[f.ref].parent) opts.push(SB[f.ref].parent!);
+      if (F.target && !opts.includes(F.target)) opts.push(F.target);
+      const cur = opts.indexOf(F.viewRef ?? f.ref);
+      const nx = opts[(cur + 1) % opts.length];
+      F.viewRef = nx === f.ref ? null : nx; F.zoom = 1; F.ctlKey = ''; return true;
+    }
+    case 'ftg': { const ts = flyTargets().filter((b) => b !== f.ref); const i = F.target ? ts.indexOf(F.target) : -1; F.target = ts[(i + 1) % ts.length] ?? null; F.predAt = 0; return true; }
+    case 'fsite': F.moonSite = F.moonSite === 'pole' ? 'mare' : 'pole'; F.ctlKey = ''; return true;
+    case 'fa': if (F.ctl.node) { F.auto = !F.auto; if (!F.auto) { F.ctl.throttle = 0; F.burning = false; } } return true;
+    case 'fp': planDialog(); return true;
+    case 'fl': endFly(null); return true;
+    case 'fp-clear': F.ctl.node = null; F.auto = false; F.burning = false; F.nodePos = null; F.ctl.throttle = 0; if (F.ctl.hold === 'node') F.ctl.hold = 'pro'; closeCard(); return true;
+    case 'fp-circ': setNode(F, f, planCircularise(f, el.dataset.k as 'ap' | 'pe')); return true;
+    case 'fp-capture': setNode(F, f, planCapture(f)); return true;
+    case 'fp-down': {
+      const b = SB[f.ref];
+      const k = kepOf(f);
+      const goal = b.rho0 > 0 ? (f.ref === 'earth' ? 45_000 : 25_000) : Math.min(8000, b.radius * 0.01);
+      const tH = k.e > 0.01 ? f.t + timeToAnomaly(f, Math.PI) : f.t + 120 / 3600;
+      const g = coastTo(f, tH);
+      const r1 = Math.hypot(g.x, g.y), rp = b.radius + goal;
+      const vNew = Math.sqrt((b.mu * 2 * rp) / (r1 * (r1 + rp)));
+      setNode(F, f, nodeAt(f, tH, vNew - speedOf(g), 0, `Come down to ${b.name}`));
+      return true;
+    }
+    case 'fp-transfer': {
+      const t = el.dataset.k as BodyId;
+      F.target = t;
+      const r = planTransfer(f, t, G.shielded(ves));
+      if (typeof r === 'string') { toast(r); sfx('bad'); return true; }
+      setNode(F, f, r.node, r.missKm > 5000 ? ` It misses by ${distText(r.missKm * 1000)}: try nearer the window.` : '');
+      return true;
+    }
+    case 'fp-correct': {
+      if (!F.target) return true;
+      const r = planCorrection(f, F.target, G.shielded(ves));
+      if (typeof r === 'string') { toast(r); sfx('bad'); return true; }
+      setNode(F, f, r.node);
+      return true;
+    }
+    case 'fp-warpwin': {
+      if (!canKepler(f)) { toast('Only from a low, round orbit'); return true; }
+      const P = el.dataset.k as Planet, home = v === '1';
+      const w = G.planetWindow(P, s!.t, home);
+      if (w.open) { toast('The window is already open'); return true; }
+      const jump = w.hours + WINDOW_HALF_H;
+      keplerCoast(f, jump * 3600);
+      G.tick(s!, f.t - s!.t);
+      F.predAt = 0;
+      closeCard();
+      flyLog(`⏩ Warped ${Math.round(jump / 24)} days to the middle of the window.`);
+      return true;
+    }
+  }
+  return false;
+}
+
 // ---------- space ----------
 function enterSpace() {
   view.mode = 'space';
@@ -838,12 +1249,16 @@ function spaceSheet(): [string, string] {
     const sel = v.id === view.spaceSel;
     const left = Math.max(0, Math.ceil(v.t1 - s!.t));
     const eta = left > 72 ? `${Math.ceil(left / 24)} days` : `${left}h`;
-    const where = v.loc !== 'transfer' ? G.ORBIT_NAME[v.loc] : `➡️ To ${{ in: 'Earth orbit', out: 'the Moon', tomars: PLANETS[v.dest ?? 'mars'].name, frommars: 'Earth' }[v.dir ?? 'out']}: arriving in ${eta}`;
-    const stnHere = v.loc !== 'transfer' ? G.stationAt(s!, v.loc) : undefined;
+    const where = v.loc === 'free' && v.fs ? `🛸 Free flight near ${SB[v.fs.ref].name}, ${distText(altOf(v.fs))} up` : v.loc !== 'transfer' && v.loc !== 'free' ? G.ORBIT_NAME[v.loc] : `➡️ To ${{ in: 'Earth orbit', out: 'the Moon', tomars: PLANETS[v.dest ?? 'mars'].name, frommars: 'Earth' }[v.dir ?? 'out']}: arriving in ${eta}`;
+    const stnHere = !G.moving(v) ? G.stationAt(s!, v.loc) : undefined;
     const live = G.liveParts(v);
     out.push(`<div class="box" style="${sel ? 'border-color:var(--accent)' : ''}" data-act="v-sel" data-v="${v.id}"><b>🚀 ${esc(v.name)}</b><br><span class="dim">${where} · Δv ${(dv / 1000).toFixed(2)} km/s${v.crew.length ? ` · crew: ${v.crew.map((id) => esc(G.survivor(s!, id).name)).join(', ')}` : ''}</span><br><small class="dim">${live.map((x) => PARTS[x.p].icon).join(' ')}${Object.keys(v.cargo).length ? ` · cargo ${costText(v.cargo)}` : ''}</small>`);
     if (sel) {
       const acts: string[] = [];
+      if (v.loc !== 'transfer') {
+        const fw = G.flyWhy(v);
+        acts.push(`<button class="btn small" data-act="fly" data-v="${v.id}" ${fw ? 'disabled' : ''}>🕹️ ${v.loc === 'free' ? 'Fly it' : 'Fly it yourself'}</button>${fw ? `<br><small class="dim">${esc(fw)}</small>` : ''}`);
+      }
       if (v.loc === 'leo') {
         const tw = G.transferWhy(s!, v);
         acts.push(`<button class="btn small" data-act="v-transfer" data-v="${v.id}" ${tw.why ? 'disabled' : ''}>🌕 Go to the Moon (${(DV.tli / 1000).toFixed(2)} km/s)</button>${tw.why ? `<br><small class="bad">${esc(tw.why)}</small>` : tw.warn ? `<br><small class="warn">${esc(tw.warn)}</small>` : ''}`);
@@ -886,11 +1301,11 @@ function spaceSheet(): [string, string] {
         for (const id of v.crew) acts.push(`<button class="btn small ghost" data-act="v-crew" data-v="${v.id}" data-p="${id}" data-to="1">👤 ${esc(G.survivor(s!, id).name)}: move aboard the station</button>`);
         for (const id of stnHere.crew) acts.push(`<button class="btn small ghost" data-act="v-crew" data-v="${v.id}" data-p="${id}" data-to="0">👤 ${esc(G.survivor(s!, id).name)}: board this ship</button>`);
       }
-      if (G.vesselHas(v, 'capsule') && v.loc !== 'transfer') {
+      if (G.vesselHas(v, 'capsule') && !G.moving(v)) {
         const why = G.returnWhy(s!, v);
         acts.push(`<button class="btn small ghost" data-act="v-return" data-v="${v.id}" ${why ? 'disabled' : ''}>🪂 Return to Earth</button>${why ? `<br><small class="bad">${esc(why)}</small>` : ''}`);
       }
-      if (!v.crew.length && v.loc !== 'transfer') acts.push(`<button class="btn small ghost" data-act="v-deorbit" data-v="${v.id}">🔥 ${{ leo: 'Deorbit', llo: 'Crash it into the Moon', lmo: 'Crash it on Mars', lco: 'Crash it on Ceres', ljo: 'Dive into Jupiter' }[v.loc as 'leo']}</button>`);
+      if (!v.crew.length && !G.moving(v)) acts.push(`<button class="btn small ghost" data-act="v-deorbit" data-v="${v.id}">🔥 ${{ leo: 'Deorbit', llo: 'Crash it into the Moon', lmo: 'Crash it on Mars', lco: 'Crash it on Ceres', ljo: 'Dive into Jupiter' }[v.loc as 'leo']}</button>`);
       out.push(`<div style="margin-top:8px;display:flex;flex-direction:column;gap:6px;align-items:flex-start">${acts.join('')}</div>`);
     }
     out.push('</div>');
@@ -978,13 +1393,14 @@ function showCard(html: string, cls = '') {
 }
 function closeCard() {
   $('overlay').hidden = true;
-  modalOpen = !$('designer').hidden || !!flight || !!landing;
+  modalOpen = !$('designer').hidden || !!flight || !!landing || !!fly;
   ld = null;
 }
 function showReport(r: G.Report) {
   sfx(r.good ? 'good' : 'bad');
   const log = r.log?.length ? `<details><summary class="dim">Flight log</summary><div class="flightlog">${r.log.map((l) => `<div class="${l.kind ?? ''}">T+${Math.floor(l.t)}s ${esc(l.text)}</div>`).join('')}</div></details>` : '';
-  showCard(`<h2><span class="big">${r.icon}</span>${esc(r.title)}</h2><ul>${r.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>${log}<div class="actions"><button class="btn" data-act="card-close">OK</button></div>`, r.good ? 'good' : 'bad');
+  const canFly = r.fly !== undefined && s?.vessels.some((x) => x.id === r.fly);
+  showCard(`<h2><span class="big">${r.icon}</span>${esc(r.title)}</h2><ul>${r.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>${log}<div class="actions">${canFly ? `<button class="btn" data-act="fly" data-v="${r.fly}">🕹️ Fly it</button><button class="btn ghost" data-act="card-close">Later</button>` : '<button class="btn" data-act="card-close">OK</button>'}</div>`, r.good ? 'good' : 'bad');
 }
 
 // ---------- clicks ----------
@@ -994,6 +1410,8 @@ document.addEventListener('click', (e) => {
   const act = el.dataset.act!;
   const v = el.dataset.v ?? '';
   if (act.startsWith('d-')) { designerAct(act, el); return; }
+  if (fly && flyAct(act, v, el)) return;
+  if (act === 'fly') { closeCard(); startFly(Number(v)); return; }
   if (el.tagName === 'INPUT' && act !== 'exp-team' && act !== 'exp-gear' && act !== 'l-crew') return;
   let err = '';
   switch (act) {
@@ -1147,6 +1565,7 @@ function updateGhost(px: number, py: number) {
 }
 canvas.addEventListener('wheel', (e) => {
   if (view.mode !== 'site') return;
+  if (fly) { fly.zoom = Math.max(0.05, Math.min(400, fly.zoom * Math.exp(-e.deltaY * 0.0015))); e.preventDefault(); return; }
   view.camX += (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY);
   clampCam();
   e.preventDefault();
@@ -1159,6 +1578,27 @@ window.addEventListener('keydown', (e) => {
     else if (!$('designer').hidden) closeDesigner();
     else if (sheet) closeSheet();
     else if (view.mode === 'space') leaveSpace();
+  }
+  if (fly) {
+    const F = fly, k = e.key.toLowerCase();
+    if (!$('overlay').hidden) return;
+    const act = (a: string, v = '') => { flyAct(a, v, document.body); };
+    if (k === 'arrowleft' || k === 'a') steer = -1;
+    if (k === 'arrowright' || k === 'd') steer = 1;
+    if (k === 'arrowup' || k === 'w') act('ft', '0.1');
+    if (k === 'arrowdown' || k === 's') act('ft', '-0.1');
+    if (k === 'x') act('ft', '0');
+    if (k === 'z') act('ft', '1');
+    if (k === ' ') { act('fs'); e.preventDefault(); }
+    if (k === ',') act('fw', '-1');
+    if (k === '.') act('fw', '1');
+    if (k === 'n') act('fn');
+    if (k === 'p') act('fp');
+    if (k === '=' || k === '+') act('fz', '1.6');
+    if (k === '-') act('fz', '0.625');
+    if (k.startsWith('arrow')) e.preventDefault();
+    void F;
+    return;
   }
   if (flight && flight.a.mode !== 'done') {
     const a = flight.a, k = e.key.toLowerCase();

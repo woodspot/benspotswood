@@ -14,6 +14,7 @@ Milestones M1–M5 and much of M6 are built and playable at `/ascent/`:
 
 - **Era 5, interplanetary:** Mars launch windows every ~780 days (open for 40 days, with separate windows out and home), 259-day Hohmann transfers, aerocapture with a heat shield, Mars landing (heat shield + parachute + legs + 0.65 km/s), Arcadia Base with dust storms, weak sun and 24.6 h days, methalox fuel (Osprey engines, methane tanks, a Sabatier Plant), launching from Mars (4.1 km/s), stations in Mars orbit, the trip home, a ☀️ solar-system map, and five goals ending in "Two worlds". Examples: Ares, Pathfinder, Red Hawk.
 - **Era 6, deep space:** the Lantern nuclear thermal engine (Isp 900 s, pure liquid hydrogen, not allowed to fire in Earth's air) and hydrogen tanks. Ceres, reached in its own windows: 4.4 km/s out and 3.7 km/s to stop, with no air to aerobrake in. There you can land and launch for 0.38 km/s each way, found Occator Camp (9-hour days, weak sun, no weather) and run Ore Mills that turn rock straight into metal, then fly home. A Jupiter orbiter (6.3 + 1.6 km/s, about 1000 days out) needs an RTG; in orbit with a Science Package it keeps earning research. The ☀️ map now scales out to the belt and Jupiter. Three goals end in "The outer planets". Examples: Prospector, Lodestar, Pebble.
+- **Flying in space by hand:** any guided ship can be flown (🕹️ Fly it, after a launch or from the Space map). Real gravity from the Sun, Earth, Moon and planets, time warp, hold modes (prograde, retrograde, out, in, land), staging, parachutes, heat, touchdown, and a predicted path with low/high points and closest approach. A planner lays out burns (transfers to the Moon, Earth and planets, aim fixes, braking into orbit, rounding off, coming down) to fly by hand or by autopilot. Letting go in a low orbit hands the ship back to the rest of the game; elsewhere it keeps coasting in real time. The one-tap transfers still work as before.
 - **Sandbox:** every tech, endless resources, instant rockets, pads on Earth, the Moon, Mars and Ceres, optional skipping of windows and transits, and its own save slot.
 
 **Not yet built:** interstellar travel and multiplayer.
@@ -84,10 +85,10 @@ You stack parts vertically on a grid in the Assembly Hall. Each part has mass, c
   - Lunar landing ≈ 1.7 km/s (return trips need more)
 - Designs are saved and reusable. Building one consumes resources and takes time.
 
-## Flight (guided, not piloted)
+## Flight (guided, or flown by hand)
 - **Ascent:** a real-ish 2D simulation (gravity, drag, thrust, mass loss). You set a **gravity-turn profile** (start pitching at X km, target orbit altitude). Staging can be automatic or manual, and there's a throttle. Telemetry shows altitude, speed, Q and fuel left.
 - **Events:** max-Q stress, engine-out (from reliability rolls), stage separation, and fairing jettison.
-- **In space:** a top-down Earth–Moon map. Orbits are on rails (patched conics). Transfers are simplified: pick "Transfer to Moon" and the game calculates the window and burn and spends the Δv.
+- **In space:** a top-down Earth–Moon map. Transfers can be one tap (the game spends the Δv), or flown by hand in `space.ts`: n-body gravity on rails for the worlds, real burns, and a planner.
 - **Landing:** a guided descent where you choose the site and the burn starts automatically. If Δv or TWR fall short, it doesn't go well.
 
 ## Failure (costly but recoverable)

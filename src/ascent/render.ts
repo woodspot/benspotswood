@@ -1,6 +1,7 @@
 // Ascent: drawing. The base in side view, rockets from their parts, the flight, the Earth–Moon map and landings.
 import { BKind, BUILDINGS, PARTS, PartId, SITES, SiteType, Spec } from './data';
-import { Ascent, DesignPart, EARTH, MOON_PERIOD_H, PLANETS, Planet, altitude, orbitOf } from './physics';
+import { Ascent, DesignPart, EARTH, MOON_DIST, MOON_PERIOD_H, PLANETS, Planet, altitude, orbitOf } from './physics';
+import { AU, BODIES, BodyId, FS, Node, Prediction, SB, airDensity, altOf, children, relPos } from './space';
 import { Site, State, Survivor, airless, blds, daylight, healthy, people, workers, Vessel, liveParts, partStages, earthAngle, planetAngle, planetAt, planetWindow, reachable } from './sim';
 
 export type Mode = 'site' | 'flight' | 'space' | 'landing';
@@ -9,6 +10,12 @@ export interface View {
   now: number; spaceSel: number | null; hidePeople?: boolean; padRight?: number;
   /** Space map: the Sun and the planets instead of Earth and the Moon. */
   solar?: boolean;
+}
+export interface FlyMark { ref: BodyId; x: number; y: number; t: number; anchorT?: number; text: string; color: string }
+export interface FlyDraw {
+  fs: FS; view: BodyId; zoom: number; pred: Prediction | null; heading: number; thrust: number; target: BodyId | null;
+  nodePos: { ref: BodyId; x: number; y: number } | null; marks?: FlyMark[]; chute: boolean; speedAir: number; now: number; node?: Node | null;
+  /** The free space between the panels (px from the top). */ top?: number; bottom?: number;
 }
 export interface Hit { kind: 'vessel' | 'sat' | 'moon' | 'earth' | 'colony' | 'station'; id: number; x: number; y: number; r: number }
 
@@ -1197,8 +1204,20 @@ export class Renderer {
     // Vessels
     for (const ves of s.vessels) {
       if (planetAt(ves.loc) || ves.dir === 'tomars' || ves.dir === 'frommars') continue;
+      if (ves.loc === 'free' && (!ves.fs || (ves.fs.ref !== 'earth' && ves.fs.ref !== 'moon'))) continue;
       let x = 0, y = 0;
-      if (ves.loc === 'leo') {
+      if (ves.loc === 'free') {
+        const f = ves.fs!;
+        if (f.ref === 'moon') {
+          const d = Math.hypot(f.x, f.y), a = Math.atan2(f.y, f.x);
+          const r = rMoon + (rLlo * 2.4 - rMoon) * Math.min(1, Math.sqrt(Math.max(0, d - SB.moon.radius) / SB.moon.soi));
+          x = mx + Math.cos(a) * r; y = my - Math.sin(a) * r;
+        } else {
+          const d = Math.hypot(f.x, f.y), a = Math.atan2(f.y, f.x);
+          const r = d < SB.earth.radius * 1.6 ? rE + (rLeo - rE) * Math.min(1, (d - SB.earth.radius) / 600_000) : Math.max(rLeo, (d / MOON_DIST) * RM);
+          x = ex + Math.cos(a) * r; y = ey - Math.sin(a) * r;
+        }
+      } else if (ves.loc === 'leo') {
         const a = ves.phase + v.now * 0.25;
         x = ex + Math.cos(a) * rLeo; y = ey - Math.sin(a) * rLeo;
       } else if (ves.loc === 'llo') {
@@ -1232,6 +1251,191 @@ export class Renderer {
       hits.push({ kind: 'vessel', id: ves.id, x, y, r: 16 });
     }
     return hits;
+  }
+
+  // ===== flying in space =====
+  /**
+   * The ship, the world it is near, and where it is going. The view is centred on viewRef (or on the ship when it is
+   * low over the ground), and fitted to the path ahead; zoom multiplies that.
+   */
+  drawFly(o: FlyDraw): { scale: number } {
+    const c = this.c;
+    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    c.fillStyle = '#02030a'; c.fillRect(0, 0, this.w, this.h);
+    this.starfield(0.7);
+    const f = o.fs, view = o.view;
+    // Where the ship is, relative to the view body.
+    const sp = relPos(f.ref, view, f.t);
+    const shipX = f.x + sp.x, shipY = f.y + sp.y;
+    const alt = altOf(f);
+    const low = f.ref === view && alt < Math.min(60_000, SB[view].radius * 0.08);
+    // The path ahead, in this view. Inside a moon's sphere it is drawn around where that moon will be at the time.
+    const pts = o.pred?.pts ?? [];
+    const path: { x: number; y: number; ref: BodyId; seg: boolean; ghost?: { x: number; y: number } }[] = [];
+    {
+      let segRef: BodyId | null = null, anchor = { x: 0, y: 0 };
+      for (const q of pts) {
+        let seg = false, ghost: { x: number; y: number } | undefined;
+        if (q.ref !== segRef) {
+          seg = true; segRef = q.ref;
+          if (q.ref === view) anchor = { x: 0, y: 0 };
+          else if (SB[q.ref].parent === view) { const a = relPos(q.ref, view, q.t); anchor = { x: a.x, y: a.y }; ghost = anchor; }
+        }
+        if (q.ref === view || SB[q.ref].parent === view) path.push({ x: q.x + anchor.x, y: q.y + anchor.y, ref: q.ref, seg, ghost });
+        else { const a = relPos(q.ref, view, q.t); path.push({ x: q.x + a.x, y: q.y + a.y, ref: q.ref, seg, ghost }); }
+      }
+    }
+    // Fit everything worth seeing into the space between the panels.
+    const top = o.top ?? 80, bot = o.bottom ?? this.h - 150;
+    const availW = this.w - 24, availH = Math.max(120, bot - top - 16);
+    let camX: number, camY: number, scale: number;
+    if (low) {
+      camX = shipX; camY = shipY;
+      scale = (Math.min(availW, availH) * 0.45) / Math.max(4000, alt * 2.2 + 3000);
+    } else {
+      const R0 = SB[view].radius * 1.15;
+      let x0 = -R0, x1 = R0, y0 = -R0, y1 = R0;
+      const add = (x: number, y: number) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); };
+      add(shipX, shipY);
+      const lim = view === 'sun' ? Infinity : SB[view].soi * 1.05;
+      let far = 0;
+      for (const q of path) { const d = Math.hypot(q.x, q.y); if (d < lim) { add(q.x, q.y); far = Math.max(far, d); } }
+      // Show the target too, once the path reaches out towards it.
+      if (o.target && o.target !== view && (SB[o.target].parent === view || view === 'sun')) { const t = relPos(o.target, view, f.t); const d = Math.hypot(t.x, t.y); if (d < lim && far > d * 0.25) add(t.x, t.y); }
+      camX = (x0 + x1) / 2; camY = (y0 + y1) / 2;
+      scale = Math.min(availW / ((x1 - x0) * 1.12), availH / ((y1 - y0) * 1.12));
+    }
+    scale *= o.zoom;
+    if (o.zoom > 1.01 && !low) {
+      // Zooming in closes in on the ship.
+      const k = 1 - 1 / o.zoom;
+      camX += (shipX - camX) * k; camY += (shipY - camY) * k;
+    }
+    const cxs = this.w / 2, cys = top + 8 + availH / 2;
+    const X = (x: number) => cxs + (x - camX) * scale, Y = (y: number) => cys - (y - camY) * scale;
+    const inView = (x: number, y: number, r: number) => X(x) + r > -50 && X(x) - r < this.w + 50 && Y(y) + r > -50 && Y(y) - r < this.h + 50;
+    // Orbits of the planets, in the Sun's view.
+    if (view === 'sun') {
+      c.strokeStyle = 'rgba(255,255,255,.1)';
+      for (const b of children('sun')) { const p = relPos(b, 'sun', f.t); c.beginPath(); c.arc(X(0), Y(0), Math.hypot(p.x, p.y) * scale, 0, TAU); c.stroke(); }
+    } else if (view === 'earth') {
+      c.strokeStyle = 'rgba(255,255,255,.08)'; c.setLineDash([4, 6]);
+      c.beginPath(); c.arc(X(0), Y(0), MOON_DIST * scale, 0, TAU); c.stroke(); c.setLineDash([]);
+    }
+    // Bodies.
+    for (const b of BODIES) {
+      const p = relPos(b, view, f.t);
+      const R = SB[b].radius * scale;
+      const vis = Math.max(b === 'sun' ? 7 : 3.5, R);
+      if (!inView(p.x, p.y, vis + SB[b].soi * scale)) continue;
+      const x = X(p.x), y = Y(p.y);
+      if (b !== view && b !== 'sun' && SB[b].parent === view && SB[b].soi * scale > 14) {
+        c.strokeStyle = 'rgba(255,255,255,.12)'; c.setLineDash([3, 5]);
+        c.beginPath(); c.arc(x, y, SB[b].soi * scale, 0, TAU); c.stroke(); c.setLineDash([]);
+      }
+      if (SB[b].rho0 > 0 && R > 6) {
+        c.fillStyle = b === 'mars' ? 'rgba(230,140,90,.12)' : 'rgba(120,180,255,.14)';
+        c.beginPath(); c.arc(x, y, (SB[b].radius + SB[b].atmoTop) * scale, 0, TAU); c.fill();
+      }
+      this.globe(b, x, y, vis);
+      if (b !== view || R < 40) {
+        c.fillStyle = 'rgba(255,255,255,.7)'; c.font = '11px system-ui'; c.textAlign = 'center';
+        c.fillText(SB[b].name.replace(/^the /, '').replace(/^./, (m) => m.toUpperCase()), x, y + vis + 13);
+      }
+      if (b === o.target && b !== view) { c.strokeStyle = 'rgba(255,179,71,.8)'; c.beginPath(); c.arc(x, y, vis + 5, 0, TAU); c.stroke(); }
+    }
+    const pathCol = (r: BodyId) => (r === view ? 'rgba(120,200,255,.9)' : r === 'sun' ? 'rgba(255,210,120,.8)' : 'rgba(255,179,71,.95)');
+    c.lineWidth = 2;
+    c.beginPath();
+    for (let i = 0; i < path.length; i++) {
+      const q = path[i];
+      if (q.seg) {
+        if (i > 0) { c.stroke(); c.beginPath(); }
+        if (q.ghost && i > 0) this.ghost(q.ref, X(q.ghost.x), Y(q.ghost.y), Math.max(3, SB[q.ref].radius * scale));
+        c.strokeStyle = pathCol(q.ref);
+        c.moveTo(X(q.x), Y(q.y));
+      } else c.lineTo(X(q.x), Y(q.y));
+    }
+    c.stroke();
+    c.lineWidth = 1;
+    // Labels: the low and high points of the path around the view body.
+    const marks = o.marks ?? [];
+    c.font = '11px system-ui'; c.textAlign = 'left';
+    for (const m of marks) {
+      if (m.ref !== view && SB[m.ref].parent !== view) continue;
+      const a = m.ref === view ? { x: 0, y: 0 } : relPos(m.ref, view, m.anchorT ?? m.t);
+      const x = X(m.x + a.x), y = Y(m.y + a.y);
+      c.fillStyle = m.color; c.beginPath(); c.arc(x, y, 3.5, 0, TAU); c.fill();
+      c.fillStyle = 'rgba(0,0,0,.55)';
+      const tw = c.measureText(m.text).width;
+      c.fillRect(x + 6, y - 9, tw + 6, 15);
+      c.fillStyle = m.color; c.fillText(m.text, x + 9, y + 2);
+    }
+    // The planned burn.
+    if (o.nodePos && (o.nodePos.ref === view)) {
+      const x = X(o.nodePos.x), y = Y(o.nodePos.y);
+      c.strokeStyle = '#7ee787'; c.lineWidth = 2;
+      c.beginPath(); c.arc(x, y, 7, 0, TAU); c.stroke();
+      c.beginPath(); c.moveTo(x - 10, y); c.lineTo(x + 10, y); c.moveTo(x, y - 10); c.lineTo(x, y + 10); c.stroke();
+      c.lineWidth = 1;
+    }
+    // The ship.
+    const sx = X(shipX), sy = Y(shipY);
+    const hd = o.heading;
+    c.save(); c.translate(sx, sy); c.rotate(-hd);
+    if (o.thrust > 0) {
+      const L = 10 + 16 * o.thrust * (0.8 + 0.2 * Math.sin(o.now * 40));
+      const fg = c.createLinearGradient(-6, 0, -6 - L, 0);
+      fg.addColorStop(0, '#fff3c4'); fg.addColorStop(0.4, '#ffb347'); fg.addColorStop(1, 'rgba(255,90,40,0)');
+      c.fillStyle = fg; c.beginPath(); c.moveTo(-5, -3.5); c.lineTo(-6 - L, 0); c.lineTo(-5, 3.5); c.fill();
+    }
+    if (o.chute) { c.strokeStyle = 'rgba(255,255,255,.6)'; c.beginPath(); c.moveTo(4, 0); c.lineTo(16, -9); c.moveTo(4, 0); c.lineTo(16, 9); c.stroke(); c.fillStyle = '#ff8a65'; c.beginPath(); c.arc(18, 0, 10, -Math.PI / 2, Math.PI / 2); c.fill(); }
+    c.fillStyle = '#e8edf5'; c.strokeStyle = '#0b0f1c';
+    c.beginPath(); c.moveTo(10, 0); c.lineTo(-6, -6); c.lineTo(-3, 0); c.lineTo(-6, 6); c.closePath(); c.fill(); c.stroke();
+    c.restore();
+    if (airDensity(f) > 0 && o.speedAir > 1500 && o.thrust === 0) {
+      c.strokeStyle = `rgba(255,${120 + Math.random() * 60},60,.6)`; c.lineWidth = 3;
+      c.beginPath(); c.arc(sx, sy, 12, 0, TAU); c.stroke(); c.lineWidth = 1;
+    }
+    // A scale bar.
+    const bar = this.niceLen(110 / scale);
+    c.strokeStyle = 'rgba(255,255,255,.5)'; c.fillStyle = 'rgba(255,255,255,.6)'; c.font = '10px system-ui'; c.textAlign = 'left';
+    const by = bot - 6, bx = 12;
+    c.beginPath(); c.moveTo(bx, by); c.lineTo(bx + bar * scale, by); c.moveTo(bx, by - 4); c.lineTo(bx, by + 4); c.moveTo(bx + bar * scale, by - 4); c.lineTo(bx + bar * scale, by + 4); c.stroke();
+    c.fillText(bar >= 1e9 ? `${(bar / AU).toFixed(2)} AU` : bar >= 1000 ? `${Math.round(bar / 1000).toLocaleString()} km` : `${Math.round(bar)} m`, bx, by - 7);
+    return { scale };
+  }
+  niceLen(m: number): number {
+    const p = Math.pow(10, Math.floor(Math.log10(m)));
+    for (const k of [1, 2, 5, 10]) if (k * p >= m) return k * p;
+    return 10 * p;
+  }
+  globe(b: BodyId, x: number, y: number, r: number) {
+    const c = this.c;
+    if (b === 'sun') {
+      const g = c.createRadialGradient(x, y, 0, x, y, r * 2.2);
+      g.addColorStop(0, '#fffbe0'); g.addColorStop(0.45, '#ffd36a'); g.addColorStop(1, 'rgba(255,160,40,0)');
+      c.fillStyle = g; c.beginPath(); c.arc(x, y, r * 2.2, 0, TAU); c.fill();
+      return;
+    }
+    const col: Record<string, [string, string]> = { earth: ['#9fd3ff', '#0d2a5a'], moon: ['#f2f2ee', '#6a6a68'], mars: ['#f0a070', '#6a1e06'], ceres: ['#c9c4b8', '#4a463e'], jupiter: ['#f3dcb8', '#8a5a30'] };
+    const [a, z] = col[b];
+    if (r > 3000) { c.fillStyle = SB[b].color; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); return; }
+    const g = c.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.05, x, y, r);
+    g.addColorStop(0, a); g.addColorStop(1, z);
+    c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
+    if (b === 'jupiter' && r > 8) {
+      c.save(); c.beginPath(); c.arc(x, y, r, 0, TAU); c.clip();
+      c.fillStyle = 'rgba(160,100,60,.35)';
+      for (const k of [-0.5, -0.15, 0.25, 0.55]) c.fillRect(x - r, y + k * r, r * 2, r * 0.12);
+      c.restore();
+    }
+  }
+  ghost(b: BodyId, x: number, y: number, r: number) {
+    const c = this.c;
+    c.strokeStyle = 'rgba(255,179,71,.55)'; c.setLineDash([2, 3]);
+    c.beginPath(); c.arc(x, y, Math.max(4, r), 0, TAU); c.stroke(); c.setLineDash([]);
+    void b;
   }
 
   // ===== the solar system =====
@@ -1304,7 +1508,18 @@ export class Renderer {
     // Ships
     for (const ves of s.vessels) {
       let x: number, y: number;
-      if (ves.loc === 'transfer' && (ves.dir === 'tomars' || ves.dir === 'frommars')) {
+      if (ves.loc === 'free' && ves.fs) {
+        const f = ves.fs;
+        if (f.ref === 'sun') {
+          const a = Math.atan2(f.y, f.x), r = rOf(Math.hypot(f.x, f.y) / AU);
+          x = cx + Math.cos(a) * r; y = cy - Math.sin(a) * r;
+        } else {
+          const at = f.ref === 'moon' ? 'earth' : f.ref;
+          const p = at === 'earth' ? pE : pp[at as Planet] ?? pE;
+          const a = Math.atan2(f.y, f.x);
+          x = p.x + Math.cos(a) * 16; y = p.y - Math.sin(a) * 16;
+        }
+      } else if (ves.loc === 'transfer' && (ves.dir === 'tomars' || ves.dir === 'frommars')) {
         const dest = ves.dest ?? 'mars';
         const rP = rOf(PLANETS[dest].au);
         const f = Math.min(1, Math.max(0, (s.t - ves.t0) / (ves.t1 - ves.t0)));
@@ -1326,7 +1541,7 @@ export class Renderer {
       const sel = v.spaceSel === ves.id;
       c.fillStyle = sel ? '#ffb347' : '#ffffff';
       c.beginPath(); c.moveTo(x, y - 6); c.lineTo(x + 4, y + 4); c.lineTo(x - 4, y + 4); c.fill();
-      if (sel || ves.loc === 'transfer') {
+      if (sel || ves.loc === 'transfer' || ves.loc === 'free') {
         c.fillStyle = sel ? '#ffb347' : 'rgba(255,255,255,.75)';
         c.font = '11px system-ui';
         c.fillText(ves.name, x, y - 10);

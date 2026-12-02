@@ -51,6 +51,7 @@ One-time setup:
 
 - `data.ts` – resources, buildings, research, rocket parts, ruin zones, weather and sites, as data
 - `physics.ts` – rocket physics: stages, the rocket equation, a 2D ascent simulation with drag and gravity turns, orbits, and the delta-v map. Pure, SI units
+- `space.ts` – hand-flown spaceflight: the Sun, Earth, Moon and planets on the same paths as the Space map, a ship pulled by all of them (RK4, with exact two-body jumps for quiet orbits), spheres of influence, burns that use the ship's real stages, drag, heat and parachutes, touchdown, the path ahead, and a burn planner (transfers, aim fixes, braking into orbit, rounding off). Pure
 - `sim.ts` – the game rules: sites, survivors, production and power, expeditions, research, rockets and launches, ships in space, landings, colonies, launches from the Moon, Mars and Ceres, stations and fuel depots, planet windows and transfers (Mars, Ceres, Jupiter), the sandbox, goals, saving. Pure and seeded
 - `render.ts` – canvas drawing: the base in side view, rockets built from their parts, the flight, the Earth–Moon map, landings
 - `designs.ts` – the example rockets shown in the Assembly Hall
@@ -59,5 +60,6 @@ One-time setup:
 - `era4.test.ts` – stations, depots, Moon launches, the reusable Moon tanker and aerobraking
 - `mars.test.ts` – launch windows, the Mars trip there and back, and the sandbox
 - `era6.test.ts` – the nuclear engine, Ceres and Jupiter windows, a Ceres colony and the trip home, the Jupiter orbiter, and the deep-space examples flying at every orbit height
+- `space.test.ts`, `fly.test.ts` – orbits hold, planned burns really reach the Moon, Earth and Mars, a hand-flown Moon landing, an Earth splashdown, and ships left coasting
 - `playthrough.test.ts` – a scripted player that starts from Day 1 and must reach space, to catch economic soft-locks
 

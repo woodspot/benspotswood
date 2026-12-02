@@ -149,6 +149,24 @@ input, select { font:inherit; color:var(--text); background:#0e1424; border:1px 
 .pilot button.abort { border-color:var(--bad); color:var(--bad); }
 .pmid { background:rgba(4,8,18,.82); border:1px solid var(--line); border-radius:12px; padding:6px 10px; width:190px; text-align:center; display:flex; flex-direction:column; }
 .pmid b { font-size:1.3rem; } .pmid small { color:var(--dim); font-size:.74rem; }
+.fhint { background:rgba(4,8,18,.85); border:1px solid var(--line); border-radius:12px; padding:7px 12px; font-size:.84rem; max-width:min(620px, calc(100vw - 16px)); text-align:center; line-height:1.35; }
+.fhint:has(#fhint:empty):not(:has(button)) { display:none; }
+.fhint > span { display:block; }
+.fhint .fbtns { display:flex; gap:6px; justify-content:center; margin-top:6px; flex-wrap:wrap; }
+.pilot .fhint button { padding:6px 10px; font-size:.85rem; }
+.hud.flying .tele { grid-template-columns:auto auto auto auto; }
+.hud.flying .hudlog { max-height:64px; }
+@media (max-width: 700px) {
+  .hud.flying .tele { font-size:.74rem; gap:1px 8px; padding:6px 8px; flex-basis:100%; }
+  .hud.flying .hudlog { max-height:36px; font-size:.74rem; order:3; }
+  .hud.flying .hudctl { margin-left:0; gap:4px; }
+  .hud.flying .hudctl button { padding:5px 8px; font-size:.82rem; }
+  .hud.flying ~ * .pilot, .hud.flying .pilot { gap:4px; }
+  .hud.flying .pilot button { padding:7px 9px; font-size:.84rem; }
+  .hud.flying .pilot button.hold { width:46px; height:46px; font-size:1.3rem; }
+  .hud.flying .prow { gap:4px; }
+  .hud.flying .fhint { font-size:.76rem; padding:5px 8px; }
+}
 .pthr { min-width:46px; text-align:center; font-weight:600; font-variant-numeric:tabular-nums; }
 
 /* ---------- designer ---------- */
