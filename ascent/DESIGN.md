@@ -12,7 +12,10 @@ Milestones M1–M5 and much of M6 are built and playable at `/ascent/`:
 
 - **Era 4, cislunar:** launching from Moon colonies (straight to lunar orbit, 1.87 km/s, pads rated by weight so they hold 6× the mass), a Lunar Fab for electronics, space stations in Earth or lunar orbit (Station Core, Hab Ring, Depot Tank), refuelling and offloading at depots, crew moving between ships and stations (and doing research there), heat shields for aerobraking into Earth orbit, reusable Moon tankers that land back on the pad, and four new goals ending in "A cislunar economy". Examples: Outpost, Gateway, Ferry, Tanker.
 
-**Not yet built:** Mars, interstellar travel, and multiplayer.
+- **Era 5, interplanetary:** Mars launch windows every ~780 days (open for 40 days, with separate windows out and home), 259-day Hohmann transfers, aerocapture with a heat shield, Mars landing (heat shield + parachute + legs + 0.65 km/s), Arcadia Base with dust storms, weak sun and 24.6 h days, methalox fuel (Osprey engines, methane tanks, a Sabatier Plant), launching from Mars (4.1 km/s), stations in Mars orbit, the trip home, a ☀️ solar-system map, and five goals ending in "Two worlds". Examples: Ares, Pathfinder, Red Hawk.
+- **Sandbox:** every tech, endless resources, instant rockets, pads on Earth, the Moon and Mars, optional skipping of windows and transits, and its own save slot.
+
+**Not yet built:** interstellar travel and multiplayer.
 
 > Civilisation has fallen. In the ruins you rebuild just enough industry to do the one thing that matters: leave.
 
@@ -104,7 +107,8 @@ Real-time with pause and speed controls: 1×, 5×, 50×, plus a warp of up to ~1
 2. **Orbital:** guidance, kerosene engines, satellites (weather forecasting, comms range)
 3. **Lunar:** hydrolox engines, crew capsules, landers, habitats
 4. **Cislunar:** lunar launch, aerobraking, space stations, fuel depots
-5. *Later:* Mars, nuclear propulsion, interstellar
+5. **Interplanetary:** Mars transfers, methalox, Mars industry
+6. *Later:* nuclear propulsion, the outer planets, interstellar
 
 ## First playable target: Earth → Moon colony
 1. Build an Earth base from scavenging up to a launch pad

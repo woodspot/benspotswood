@@ -3,18 +3,33 @@ import { PARTS, PartId } from './data';
 
 export const G0 = 9.80665;
 
-export interface Body { id: 'earth' | 'moon'; radius: number; mu: number; rho0: number; H: number; atmoTop: number; rotV: number; g: number }
+export interface Body { id: 'earth' | 'moon' | 'mars'; radius: number; mu: number; rho0: number; H: number; atmoTop: number; rotV: number; g: number }
 export const EARTH: Body = { id: 'earth', radius: 6_371_000, mu: 3.986004e14, rho0: 1.225, H: 7_200, atmoTop: 70_000, rotV: 465.1, g: 9.81 };
 export const MOON: Body = { id: 'moon', radius: 1_737_400, mu: 4.9048e12, rho0: 0, H: 1, atmoTop: 0, rotV: 4.6, g: 1.62 };
+export const MARS: Body = { id: 'mars', radius: 3_389_500, mu: 4.2828e13, rho0: 0.02, H: 11_100, atmoTop: 50_000, rotV: 241, g: 3.71 };
 export const MOON_DIST = 384_400_000;
 export const MOON_PERIOD_H = 655.7;
 
 /** The delta-v map beyond low orbit, m/s. */
 export const DV = { tli: 3150, loi: 850, landing: 1730, ascentMoon: 1870, tei: 850, deorbit: 120, suborbital: 1600, leo: 9400 };
 export const TRANSFER_H = 72;
+/** Mars, beyond low orbit (m/s). tmi: Earth orbit to Mars; capture: braking into Mars orbit without a heat shield;
+ *  aero: what aerocapture or aerobraking still costs; land: powered landing after the heat shield and chutes;
+ *  ascent: Mars surface to orbit (thin air, but 3.7 m/s² gravity); tei: Mars orbit back towards Earth. */
+export const MARS_DV = { tmi: 3600, capture: 2100, aero: 150, land: 650, ascent: 4100, tei: 2100, earthCapture: 3600 };
+export const YEAR_H = 8766;
+export const MARS_YEAR_H = 16487;
+/** A Hohmann transfer between Earth and Mars: about 259 days. */
+export const MARS_TRANSFER_H = 6216;
+/** How long each launch window stays open, either side of the best day. */
+export const WINDOW_HALF_H = 480;
 
 // ---------- a rocket, as physics sees it ----------
-export type LFuel = 'kero' | 'hydrolox';
+export type LFuel = 'kero' | 'hydrolox' | 'methalox';
+export const LFUELS: LFuel[] = ['kero', 'hydrolox', 'methalox'];
+export const FUEL_NAME: Record<LFuel, string> = { kero: 'kerosene', hydrolox: 'hydrolox', methalox: 'methalox' };
+const noProp = (): Record<LFuel, number> => ({ kero: 0, hydrolox: 0, methalox: 0 });
+const sumProp = (p: Record<LFuel, number>) => p.kero + p.hydrolox + (p.methalox ?? 0);
 export interface PEngine { key: string; thrust: number; ispSL: number; ispVac: number; fuel: LFuel; n: number; rel: number }
 export interface PSrb { key: string; thrust: number; ispSL: number; ispVac: number; prop: number; dry: number; n: number }
 export interface PStage { dry: number; prop: Record<LFuel, number>; engines: PEngine[]; srbs: PSrb[] }
@@ -24,14 +39,14 @@ export interface DesignPart { p: PartId; n: number }
 /** Split a design (listed top to bottom) into stages, bottom stage first. extraTop: cargo mass (kg) in the top stage. */
 export function toStages(parts: DesignPart[], extraTop = 0): PStage[] {
   const stages: PStage[] = [];
-  let cur: PStage = { dry: 0, prop: { kero: 0, hydrolox: 0 }, engines: [], srbs: [] };
+  let cur: PStage = { dry: 0, prop: noProp(), engines: [], srbs: [] };
   for (let i = parts.length - 1; i >= 0; i--) {
     const { p, n } = parts[i];
     const d = PARTS[p];
     if (d.kind === 'decoupler' && i !== parts.length - 1) {
       cur.dry += d.mass * 1000 * n;
       stages.push(cur);
-      cur = { dry: 0, prop: { kero: 0, hydrolox: 0 }, engines: [], srbs: [] };
+      cur = { dry: 0, prop: noProp(), engines: [], srbs: [] };
       continue;
     }
     if (d.kind === 'srb') {
@@ -62,25 +77,26 @@ export function massFrom(stages: PStage[], sts: StageState[], from: number): num
   let m = 0;
   for (let i = from; i < stages.length; i++) {
     const s = stages[i], st = sts[i];
-    m += s.dry + st.prop.kero + st.prop.hydrolox;
+    m += s.dry + sumProp(st.prop);
     s.srbs.forEach((b, j) => { if (st.srbOn[j]) m += b.dry * b.n + st.srbProp[j]; });
   }
   return m;
 }
 
-interface Rates { F: number; Fvac: number; mk: number; mh: number; ms: number[] }
+interface Rates { F: number; Fvac: number; mf: Record<LFuel, number>; ms: number[] }
 /** Thrust and propellant flow of one stage. p: air pressure as a fraction of sea level. */
 function rates(s: PStage, st: StageState, p: number, throttle: number): Rates {
-  let F = 0, Fvac = 0, mk = 0, mh = 0;
+  let F = 0, Fvac = 0;
+  const mf = noProp();
   s.engines.forEach((e, i) => {
     const n = st.up[i];
-    if (n <= 0 || st.prop[e.fuel] <= 0) return;
+    if (n <= 0 || !(st.prop[e.fuel] > 0)) return;
     const fv = e.thrust * n * throttle;
     const isp = e.ispVac + (e.ispSL - e.ispVac) * p;
     F += fv * isp / e.ispVac;
     Fvac += fv;
     const md = fv / (e.ispVac * G0);
-    if (e.fuel === 'kero') mk += md; else mh += md;
+    mf[e.fuel] += md;
   });
   const ms = s.srbs.map((b, j) => {
     if (!st.srbOn[j] || st.srbProp[j] <= 0) return 0;
@@ -90,7 +106,7 @@ function rates(s: PStage, st: StageState, p: number, throttle: number): Rates {
     Fvac += fv;
     return fv / (b.ispVac * G0);
   });
-  return { F, Fvac, mk, mh, ms };
+  return { F, Fvac, mf, ms };
 }
 
 /** Thrust of stage idx right now (N). */
@@ -113,11 +129,10 @@ export function burnStage(stages: PStage[], sts: StageState[], idx: number, p: n
   let dv = 0, time = 0;
   for (let guard = 0; guard < 32; guard++) {
     const r = rates(s, st, p, 1);
-    const mdot = r.mk + r.mh + r.ms.reduce((a, b) => a + b, 0);
+    const mdot = sumProp(r.mf) + r.ms.reduce((a, b) => a + b, 0);
     if (r.F <= 0 || mdot <= 0) break;
     let tEv = Infinity;
-    if (r.mk > 0) tEv = Math.min(tEv, st.prop.kero / r.mk);
-    if (r.mh > 0) tEv = Math.min(tEv, st.prop.hydrolox / r.mh);
+    for (const f of LFUELS) if (r.mf[f] > 0) tEv = Math.min(tEv, st.prop[f] / r.mf[f]);
     r.ms.forEach((m, j) => { if (m > 0) tEv = Math.min(tEv, st.srbProp[j] / m); });
     const m0 = massFrom(stages, sts, idx);
     const ve = r.F / mdot;
@@ -132,13 +147,10 @@ export function burnStage(stages: PStage[], sts: StageState[], idx: number, p: n
       stopping = true;
     } else dv += full;
     time += t;
-    st.prop.kero = Math.max(0, st.prop.kero - r.mk * t);
-    st.prop.hydrolox = Math.max(0, st.prop.hydrolox - r.mh * t);
+    for (const f of LFUELS) if (r.mf[f] > 0) st.prop[f] = Math.max(0, st.prop[f] - r.mf[f] * t);
     r.ms.forEach((m, j) => { st.srbProp[j] = Math.max(0, st.srbProp[j] - m * t); });
     if (!stopping) {
-      if (r.mk > 0 && Math.abs(t - st.prop.kero / r.mk) < 1e-9) st.prop.kero = 0;
-      if (r.mk > 0 && st.prop.kero < 1e-6) st.prop.kero = 0;
-      if (r.mh > 0 && st.prop.hydrolox < 1e-6) st.prop.hydrolox = 0;
+      for (const f of LFUELS) if (r.mf[f] > 0 && st.prop[f] < 1e-6) st.prop[f] = 0;
       r.ms.forEach((m, j) => { if (m > 0 && st.srbProp[j] < 1e-6) st.srbProp[j] = 0; });
     }
     dropSpentSrbs(s, st);
@@ -164,9 +176,10 @@ export function analyze(stages: PStage[], g = 9.81, atmo = true): StageInfo[] {
     const atm = i === 0 && atmo ? burnStage(stages, atmCopy, i, 0.45) : null;
     const { dv, time } = burnStage(stages, sts, i, 0);
     const m1 = massFrom(stages, sts, i);
-    for (const f of ['kero', 'hydrolox'] as LFuel[]) {
-      if (s.prop[f] > 0 && !s.engines.some((e) => e.fuel === f)) warnings.push(f === 'kero' ? 'Kerosene but no kerosene engine' : 'Hydrolox but no hydrolox engine');
-      if (s.engines.some((e) => e.fuel === f) && s.prop[f] <= 0) warnings.push(f === 'kero' ? 'Kerosene engine with no kerosene tank' : 'Hydrolox engine with no hydrolox tank');
+    for (const f of LFUELS) {
+      const nm = FUEL_NAME[f];
+      if (s.prop[f] > 0 && !s.engines.some((e) => e.fuel === f)) warnings.push(`${nm[0].toUpperCase() + nm.slice(1)} but no ${nm} engine`);
+      if (s.engines.some((e) => e.fuel === f) && !(s.prop[f] > 0)) warnings.push(`${nm[0].toUpperCase() + nm.slice(1)} engine with no ${nm} tank`);
     }
     out.push({ dvVac: dv, dvAtm: atm ? atm.dv : dv, twr: thrust / (m0 * g), burn: time, m0, m1, thrust, warnings });
   }
@@ -238,7 +251,7 @@ export interface Ascent {
   dvUsed: number;
 }
 
-const stageProp = (s: StageState) => s.prop.kero + s.prop.hydrolox + s.srbProp.reduce((a, b) => a + b, 0);
+const stageProp = (s: StageState) => sumProp(s.prop) + s.srbProp.reduce((a, b) => a + b, 0);
 
 export function newAscent(cfg: AscentCfg): Ascent {
   const R = cfg.body.radius;
@@ -454,8 +467,7 @@ function stageThrustAny(a: Ascent): number {
 function thrustAndBurn(a: Ascent, p: number, dt: number): number {
   const s = a.cfg.stages[a.stage], st = a.sts[a.stage];
   const r = rates(s, st, p, a.throttle);
-  st.prop.kero = Math.max(0, st.prop.kero - r.mk * dt);
-  st.prop.hydrolox = Math.max(0, st.prop.hydrolox - r.mh * dt);
+  for (const f of LFUELS) if (r.mf[f] > 0) st.prop[f] = Math.max(0, st.prop[f] - r.mf[f] * dt);
   r.ms.forEach((m, j) => {
     st.srbProp[j] = Math.max(0, st.srbProp[j] - m * dt);
   });

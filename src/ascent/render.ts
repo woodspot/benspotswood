@@ -1,12 +1,14 @@
 // Ascent: drawing. The base in side view, rockets from their parts, the flight, the Earth–Moon map and landings.
 import { BKind, BUILDINGS, PARTS, PartId, SITES, SiteType, Spec } from './data';
-import { Ascent, DesignPart, EARTH, MOON_PERIOD_H, altitude, orbitOf } from './physics';
-import { Site, State, Survivor, blds, daylight, healthy, people, workers, Vessel, liveParts, partStages } from './sim';
+import { Ascent, DesignPart, EARTH, MARS_TRANSFER_H, MOON_PERIOD_H, altitude, orbitOf } from './physics';
+import { Site, State, Survivor, blds, daylight, healthy, people, workers, Vessel, liveParts, partStages, earthAngle, marsAngle, marsWindow } from './sim';
 
 export type Mode = 'site' | 'flight' | 'space' | 'landing';
 export interface View {
   mode: Mode; w: number; h: number; camX: number; sel: number | null; ghost: { kind: BKind; x: number; ok: boolean } | null;
   now: number; spaceSel: number | null; hidePeople?: boolean; padRight?: number;
+  /** Space map: the Sun, Earth and Mars instead of Earth and the Moon. */
+  solar?: boolean;
 }
 export interface Hit { kind: 'vessel' | 'sat' | 'moon' | 'earth' | 'colony' | 'station'; id: number; x: number; y: number; r: number }
 
@@ -23,7 +25,7 @@ function mix(c1: string, c2: string, t: number): string {
 function hash(n: number) { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
 
 // ---------- rockets ----------
-const TANK_DENS: Record<string, number> = { kero: 0.85, hydrolox: 0.32, solid: 0.6 };
+const TANK_DENS: Record<string, number> = { kero: 0.85, hydrolox: 0.32, methalox: 0.75, solid: 0.6 };
 export function partHeight(p: PartId): number {
   const d = PARTS[p];
   switch (d.kind) {
@@ -262,7 +264,7 @@ export function drawPlumes(c: CanvasRenderingContext2D, plumes: { x: number; y: 
   for (const pl of plumes) {
     const len = pl.w * (2.2 + 3 * vac) * (0.6 + 0.4 * power) * (0.9 + 0.2 * Math.sin(t * 40 + pl.x));
     const spread = pl.w * (0.5 + vac * 1.6);
-    const col = pl.fuel === 'hydrolox' ? ['rgba(190,220,255,0.9)', 'rgba(120,160,255,0.0)'] : pl.fuel === 'solid' ? ['rgba(255,250,220,1)', 'rgba(255,170,60,0)'] : ['rgba(255,240,200,1)', 'rgba(255,120,30,0)'];
+    const col = pl.fuel === 'hydrolox' ? ['rgba(190,220,255,0.9)', 'rgba(120,160,255,0.0)'] : pl.fuel === 'methalox' ? ['rgba(215,205,255,0.95)', 'rgba(110,80,255,0)'] : pl.fuel === 'solid' ? ['rgba(255,250,220,1)', 'rgba(255,170,60,0)'] : ['rgba(255,240,200,1)', 'rgba(255,120,30,0)'];
     const g = c.createLinearGradient(0, pl.y, 0, pl.y + len);
     g.addColorStop(0, col[0]); g.addColorStop(1, col[1]);
     c.fillStyle = g;
@@ -318,14 +320,16 @@ export class Renderer {
     const gy = this.groundY();
     const W = SITES[st.type].width;
     const light = daylight(st, s.t);
-    const moon = st.body === 'moon';
+    const moon = st.body !== 'earth';
+    const mars = st.body === 'mars';
     this.sky(s, st, light);
     // Distant skyline (parallax)
     if (!moon) this.skyline(st, v.camX * 0.25, gy, light, 0.55, 1);
     this.skyline(st, v.camX * 0.5, gy, light, 0.8, 2);
     // Ground
     const g = c.createLinearGradient(0, gy, 0, this.h);
-    if (moon) { g.addColorStop(0, mix('#8d8a86', '#3a3a3e', 1 - light * 0.8)); g.addColorStop(1, '#202024'); }
+    if (mars) { g.addColorStop(0, mix('#b8653a', '#3a1c12', 1 - Math.max(0.15, light) * 0.85)); g.addColorStop(1, '#1e0e08'); }
+    else if (moon) { g.addColorStop(0, mix('#8d8a86', '#3a3a3e', 1 - light * 0.8)); g.addColorStop(1, '#202024'); }
     else { g.addColorStop(0, mix('#6a5a3e', '#1e1a14', 1 - Math.max(0.15, light))); g.addColorStop(1, '#120e0a'); }
     c.fillStyle = g;
     c.fillRect(0, gy, this.w, this.h - gy);
@@ -398,6 +402,7 @@ export class Renderer {
   sky(s: State, st: Site, light: number) {
     const c = this.c;
     const gy = this.groundY();
+    const mars = st.body === 'mars';
     if (st.body === 'moon') {
       c.fillStyle = '#020309';
       c.fillRect(0, 0, this.w, this.h);
@@ -417,7 +422,8 @@ export class Renderer {
     }
     const sunAlt = Math.sin(TAU * (s.t / 24 - 0.25));
     let top: string, bot: string;
-    const day = ['#4a86d0', '#c9d9d6'], dusk = ['#2b2a58', '#f08a4b'], night = ['#04060f', '#141c34'];
+    // Mars: a butterscotch sky by day and blue sunsets.
+    const day = mars ? ['#b98a5e', '#e2c39b'] : ['#4a86d0', '#c9d9d6'], dusk = mars ? ['#2c3550', '#7a9cc4'] : ['#2b2a58', '#f08a4b'], night = ['#04060f', '#141c34'];
     if (sunAlt > 0.3) { top = day[0]; bot = day[1]; }
     else if (sunAlt > -0.05) { const t = (sunAlt + 0.05) / 0.35; top = mix(dusk[0], day[0], t); bot = mix(dusk[1], day[1], t); }
     else if (sunAlt > -0.3) { const t = (sunAlt + 0.3) / 0.25; top = mix(night[0], dusk[0], t); bot = mix(night[1], dusk[1], t); }
@@ -440,7 +446,7 @@ export class Renderer {
       gg.addColorStop(0, 'rgba(255,240,200,.9)'); gg.addColorStop(1, 'rgba(255,200,120,0)');
       c.fillStyle = gg; c.beginPath(); c.arc(sx, y, 60, 0, TAU); c.fill();
       c.fillStyle = '#fff6dc'; c.beginPath(); c.arc(sx, y, 14, 0, TAU); c.fill();
-    } else {
+    } else if (!mars) {
       const mx = this.w / 2 + Math.cos(ang + Math.PI / 2) * this.w * 0.42;
       const y = gy + sunAlt * gy * 0.85;
       c.fillStyle = '#e8ecf5'; c.beginPath(); c.arc(mx, y, 11, 0, TAU); c.fill();
@@ -472,22 +478,22 @@ export class Renderer {
       while (x < 6000) {
         const w = 30 + hash(key * 100 + i) * 70;
         const S = this.slot();
-        const h = st.body === 'moon' ? S * (0.2 + hash(key + i * 7) * 0.8) : S * ((layer === 1 ? 1.0 : 0.45) + hash(key + i * 7) * (layer === 1 ? 1.7 : 1.15));
+        const h = st.body !== 'earth' ? S * (0.2 + hash(key + i * 7) * 0.8) : S * ((layer === 1 ? 1.0 : 0.45) + hash(key + i * 7) * (layer === 1 ? 1.7 : 1.15));
         sk.push({ x, w, h, cut: hash(i * 13 + key) });
         x += w + hash(i * 3 + key) * 30;
         i++;
       }
       this.skylines.set(key, sk);
     }
-    const haze = st.body === 'moon' ? '#3a3a40' : st.weather === 'storm' ? '#8a6a48' : '#8e9aa6';
-    const base0 = st.body === 'moon' ? (layer === 1 ? '#3a3a40' : '#55555c') : layer === 1 ? '#4a4450' : '#3a322c';
+    const haze = st.body === 'moon' ? '#3a3a40' : st.body === 'mars' ? '#c08a62' : st.weather === 'storm' ? '#8a6a48' : '#8e9aa6';
+    const base0 = st.body === 'moon' ? (layer === 1 ? '#3a3a40' : '#55555c') : st.body === 'mars' ? (layer === 1 ? '#7a3e24' : '#94502e') : layer === 1 ? '#4a4450' : '#3a322c';
     const base = st.body === 'moon' ? base0 : rgbToHex(mix(base0, haze, (layer === 1 ? 0.5 : 0.22) * light));
     c.fillStyle = mix(base, '#05060c', clamp(1 - light, 0, 0.85) * depth);
     const wrap = 6400;
     for (const b of sk) {
       let x = ((b.x - off) % wrap + wrap) % wrap - 400;
       if (x > this.w + 100) continue;
-      if (st.body === 'moon') {
+      if (st.body !== 'earth') {
         c.beginPath(); c.ellipse(x + b.w / 2, gy, b.w, b.h, 0, Math.PI, TAU); c.fill();
         continue;
       }
@@ -861,9 +867,9 @@ export class Renderer {
       c.beginPath(); c.moveTo(x, y - 8 * sc); c.lineTo(x - legA, y); c.moveTo(x, y - 8 * sc); c.lineTo(x + legA, y); c.stroke();
       c.fillStyle = SHIRT[p.spec];
       c.fillRect(x - 3.5 * sc, y - 17 * sc - bob, 7 * sc, 10 * sc);
-      c.fillStyle = st.body === 'moon' ? '#e8eaee' : SKIN[p.id % SKIN.length];
+      c.fillStyle = st.body !== 'earth' ? '#e8eaee' : SKIN[p.id % SKIN.length];
       c.beginPath(); c.arc(x, y - 20.5 * sc - bob, 3.6 * sc, 0, TAU); c.fill();
-      if (st.body === 'moon') { c.fillStyle = 'rgba(80,140,220,.8)'; c.fillRect(x - 1, y - 22 * sc - bob, 3.5 * sc, 2.5 * sc); }
+      if (st.body !== 'earth') { c.fillStyle = 'rgba(80,140,220,.8)'; c.fillRect(x - 1, y - 22 * sc - bob, 3.5 * sc, 2.5 * sc); }
       if (injured) { c.fillStyle = '#ff5a5a'; c.font = `${Math.round(10 * sc)}px system-ui`; c.textAlign = 'center'; c.fillText('✚', x, y - 27 * sc); }
       c.lineWidth = 1;
     });
@@ -871,7 +877,7 @@ export class Renderer {
   }
 
   weather(st: Site, t: number, gy: number) {
-    if (st.body !== 'earth') return;
+    if (st.body === 'moon') return;
     const c = this.c;
     if (st.weather === 'acid' || st.weather === 'storm' || st.weather === 'windy') {
       const n = st.weather === 'windy' ? 30 : 140;
@@ -1052,6 +1058,7 @@ export class Renderer {
 
   // ===== Earth–Moon map =====
   drawSpace(s: State, v: View): Hit[] {
+    if (v.solar) return this.drawSolar(s, v);
     const c = this.c;
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     c.fillStyle = '#02030a'; c.fillRect(0, 0, this.w, this.h);
@@ -1107,6 +1114,7 @@ export class Renderer {
     }
     // Stations
     for (const stn of s.stations) {
+      if (stn.loc === 'lmo') continue;
       const a = stn.phase + v.now * (stn.loc === 'leo' ? 0.25 : 0.6);
       const cx = stn.loc === 'leo' ? ex : mx, cy = stn.loc === 'leo' ? ey : my;
       const rr = stn.loc === 'leo' ? rLeo : rLlo;
@@ -1120,6 +1128,7 @@ export class Renderer {
     }
     // Vessels
     for (const ves of s.vessels) {
+      if (ves.loc === 'lmo' || ves.dir === 'tomars' || ves.dir === 'frommars') continue;
       let x = 0, y = 0;
       if (ves.loc === 'leo') {
         const a = ves.phase + v.now * 0.25;
@@ -1157,14 +1166,120 @@ export class Renderer {
     return hits;
   }
 
+  // ===== the inner solar system =====
+  drawSolar(s: State, v: View): Hit[] {
+    const c = this.c;
+    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    c.fillStyle = '#02030a'; c.fillRect(0, 0, this.w, this.h);
+    this.starfield(0.6);
+    const hits: Hit[] = [];
+    const top = 90, bottom = 70;
+    const avH = this.h - top - bottom;
+    const avW = this.w - (v.padRight ?? 0);
+    const R2 = Math.min(avW * 0.44, avH * 0.47);
+    const R1 = R2 / 1.524;
+    const cx = avW / 2, cy = top + avH / 2;
+    const pos = (a: number, r: number) => ({ x: cx + Math.cos(a) * r, y: cy - Math.sin(a) * r });
+    // Sun and orbits
+    const sg = c.createRadialGradient(cx, cy, 2, cx, cy, 26);
+    sg.addColorStop(0, '#fffbe0'); sg.addColorStop(0.4, '#ffd36a'); sg.addColorStop(1, 'rgba(255,160,40,0)');
+    c.fillStyle = sg; c.beginPath(); c.arc(cx, cy, 26, 0, TAU); c.fill();
+    c.strokeStyle = 'rgba(140,200,255,.25)'; c.beginPath(); c.arc(cx, cy, R1, 0, TAU); c.stroke();
+    c.strokeStyle = 'rgba(255,150,110,.25)'; c.beginPath(); c.arc(cx, cy, R2, 0, TAU); c.stroke();
+    const aE = earthAngle(s.t), aM = marsAngle(s.t);
+    const pE = pos(aE, R1), pM = pos(aM, R2);
+    // Window: draw the ideal transfer from Earth to where Mars will be
+    const wOut = marsWindow(s.t), wBack = marsWindow(s.t, true);
+    if (wOut.open) this.hohmann(cx, cy, R1, R2, aE, 1, 'rgba(126,231,135,.35)');
+    if (wBack.open) this.hohmann(cx, cy, R1, R2, aM, 1, 'rgba(126,180,255,.35)', true);
+    c.fillStyle = '#2f6fc0'; c.beginPath(); c.arc(pE.x, pE.y, 8, 0, TAU); c.fill();
+    c.fillStyle = '#c1440e'; c.beginPath(); c.arc(pM.x, pM.y, 6, 0, TAU); c.fill();
+    c.fillStyle = 'rgba(255,255,255,.6)'; c.font = '11px system-ui'; c.textAlign = 'center';
+    c.fillText('Earth', pE.x, pE.y + 22);
+    c.fillText('Mars', pM.x, pM.y + 20);
+    c.fillText('Sun', cx, cy + 36);
+    hits.push({ kind: 'earth', id: 0, x: pE.x, y: pE.y, r: 14 });
+    if (s.sites.some((x) => x.body === 'mars')) { c.fillStyle = '#7ee787'; c.beginPath(); c.arc(pM.x + 4, pM.y - 4, 2.5, 0, TAU); c.fill(); }
+    // Stations
+    for (const stn of s.stations) {
+      const p = stn.loc === 'lmo' ? pM : pE;
+      const a = stn.phase + v.now * 0.5;
+      const x = p.x + Math.cos(a) * 16, y = p.y - Math.sin(a) * 16;
+      c.fillStyle = '#dfe5ee'; c.fillRect(x - 4, y - 1.5, 8, 3);
+      hits.push({ kind: 'station', id: stn.id, x, y, r: 10 });
+    }
+    // Ships
+    for (const ves of s.vessels) {
+      let x: number, y: number;
+      if (ves.loc === 'transfer' && (ves.dir === 'tomars' || ves.dir === 'frommars')) {
+        const f = Math.min(1, Math.max(0, (s.t - ves.t0) / (ves.t1 - ves.t0)));
+        const out = ves.dir === 'tomars';
+        const a0 = out ? earthAngle(ves.t0) : marsAngle(ves.t0);
+        this.hohmann(cx, cy, R1, R2, a0, 1, 'rgba(255,179,71,.4)', !out);
+        const p = this.hohmannPoint(cx, cy, R1, R2, a0, f, !out);
+        x = p.x; y = p.y;
+      } else if (ves.loc === 'lmo') {
+        const a = ves.phase + v.now * 0.7;
+        x = pM.x + Math.cos(a) * 12; y = pM.y - Math.sin(a) * 12;
+      } else {
+        const a = ves.phase + v.now * 0.5;
+        const r = ves.loc === 'llo' || ves.dir === 'out' || ves.dir === 'in' ? 20 : 13;
+        x = pE.x + Math.cos(a) * r; y = pE.y - Math.sin(a) * r;
+      }
+      const sel = v.spaceSel === ves.id;
+      c.fillStyle = sel ? '#ffb347' : '#ffffff';
+      c.beginPath(); c.moveTo(x, y - 6); c.lineTo(x + 4, y + 4); c.lineTo(x - 4, y + 4); c.fill();
+      if (sel || ves.loc === 'transfer') {
+        c.fillStyle = sel ? '#ffb347' : 'rgba(255,255,255,.75)';
+        c.font = '11px system-ui';
+        c.fillText(ves.name, x, y - 10);
+      }
+      hits.push({ kind: 'vessel', id: ves.id, x, y, r: 14 });
+    }
+    // Window status
+    const days = (h: number) => Math.max(1, Math.ceil(h / 24));
+    c.textAlign = 'left'; c.font = '12px system-ui';
+    c.fillStyle = wOut.open ? '#7ee787' : 'rgba(255,255,255,.6)';
+    c.fillText(wOut.open ? `🟢 Window to Mars open: ${days(wOut.hours)} days left` : `Window to Mars in ${days(wOut.hours)} days`, 14, this.h - bottom - 24);
+    c.fillStyle = wBack.open ? '#7ec8ff' : 'rgba(255,255,255,.6)';
+    c.fillText(wBack.open ? `🔵 Window home from Mars open: ${days(wBack.hours)} days left` : `Window home from Mars in ${days(wBack.hours)} days`, 14, this.h - bottom - 6);
+    void MARS_TRANSFER_H;
+    return hits;
+  }
+  /** Half an ellipse from radius r1 to r2 (or back), starting at angle a0. */
+  private hohmannPoint(cx: number, cy: number, r1: number, r2: number, a0: number, f: number, inbound = false) {
+    const a = (r1 + r2) / 2, e = (r2 - r1) / (r2 + r1);
+    // Ease the motion: fast near the Sun, slow far out (roughly Kepler).
+    const nu = Math.PI * (inbound ? 1 + f : f);
+    const ang = inbound ? a0 + Math.PI * f : a0 + nu;
+    const r = (a * (1 - e * e)) / (1 + e * Math.cos(nu));
+    return { x: cx + Math.cos(ang) * r, y: cy - Math.sin(ang) * r };
+  }
+  private hohmann(cx: number, cy: number, r1: number, r2: number, a0: number, upTo: number, col: string, inbound = false) {
+    const c = this.c;
+    c.strokeStyle = col; c.setLineDash([4, 5]);
+    c.beginPath();
+    for (let i = 0; i <= 40; i++) {
+      const p = this.hohmannPoint(cx, cy, r1, r2, a0, (i / 40) * upTo, inbound);
+      if (i) c.lineTo(p.x, p.y); else c.moveTo(p.x, p.y);
+    }
+    c.stroke(); c.setLineDash([]);
+  }
+
   // ===== landing =====
   drawLanding(parts: DesignPart[], type: SiteType, f: number, ok: boolean, now: number, up = false) {
     const c = this.c;
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    c.fillStyle = '#020309'; c.fillRect(0, 0, this.w, this.h);
-    this.starfield(1);
     const gy = this.h * 0.78;
-    c.fillStyle = type === 'pole' ? '#6d6c70' : '#8d8a86';
+    if (type === 'mars') {
+      const sg = c.createLinearGradient(0, 0, 0, gy);
+      sg.addColorStop(0, '#9c7350'); sg.addColorStop(1, '#e0bf95');
+      c.fillStyle = sg; c.fillRect(0, 0, this.w, this.h);
+    } else {
+      c.fillStyle = '#020309'; c.fillRect(0, 0, this.w, this.h);
+      this.starfield(1);
+    }
+    c.fillStyle = type === 'mars' ? '#b0603a' : type === 'pole' ? '#6d6c70' : '#8d8a86';
     c.beginPath(); c.moveTo(0, gy);
     for (let i = 0; i <= 20; i++) c.lineTo((this.w * i) / 20, gy + Math.sin(i * 1.7) * (type === 'pole' ? 14 : 4));
     c.lineTo(this.w, this.h); c.lineTo(0, this.h); c.fill();
@@ -1199,8 +1314,9 @@ export class Renderer {
       g.addColorStop(0, `rgba(255,240,200,${1 - e})`); g.addColorStop(0.4, `rgba(255,140,40,${0.8 * (1 - e)})`); g.addColorStop(1, 'rgba(80,40,20,0)');
       c.fillStyle = g; c.beginPath(); c.arc(cx, gy, 140 * e + 10, 0, TAU); c.fill();
     }
-    // Earth in the sky
-    c.fillStyle = '#2f6fc0'; c.beginPath(); c.arc(this.w * 0.8, this.h * 0.18, 26, 0, TAU); c.fill();
+    // Earth in the sky (from Mars, just a bright star)
+    if (type === 'mars') { c.fillStyle = '#eaf2ff'; c.beginPath(); c.arc(this.w * 0.8, this.h * 0.18, 2.5, 0, TAU); c.fill(); }
+    else { c.fillStyle = '#2f6fc0'; c.beginPath(); c.arc(this.w * 0.8, this.h * 0.18, 26, 0, TAU); c.fill(); }
   }
 }
 

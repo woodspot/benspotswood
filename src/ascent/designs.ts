@@ -16,7 +16,14 @@ export const FERRY: DesignPart[] = [{ p: 'probe', n: 1 }, { p: 'legs', n: 1 }, {
 /** From the Moon: a one-way tanker that aerobrakes into Earth orbit. */
 export const TANKER: DesignPart[] = [{ p: 'probe', n: 1 }, { p: 'heatshield', n: 1 }, { p: 'hl_l', n: 3 }, { p: 'wren', n: 4 }];
 
-export const EXAMPLES: { name: string; parts: DesignPart[]; moon?: boolean }[] = [
+/** A Mars probe lander: aerocaptures with its heat shield, then lands on parachutes and engines. */
+export const ARES: DesignPart[] = [{ p: 'probe', n: 1 }, { p: 'science', n: 1 }, { p: 'chute', n: 1 }, { p: 'heatshield', n: 1 }, { p: 'legs', n: 1 }, { p: 'hl_m', n: 1 }, { p: 'wren', n: 2 }, { p: 'decoupler', n: 1 }, { p: 'hl_l', n: 2 }, { p: 'heron', n: 3 }, { p: 'decoupler', n: 1 }, { p: 'kero_l', n: 12 }, { p: 'kestrel', n: 7 }];
+/** A crew of three and a habitat, to the surface of Mars. */
+export const PATHFINDER: DesignPart[] = [{ p: 'escape', n: 1 }, { p: 'capsule', n: 1 }, { p: 'habitat', n: 1 }, { p: 'fairing', n: 1 }, { p: 'chute', n: 1 }, { p: 'heatshield', n: 1 }, { p: 'legs', n: 1 }, { p: 'hl_m', n: 3 }, { p: 'wren', n: 3 }, { p: 'decoupler', n: 1 }, { p: 'hl_xl', n: 1 }, { p: 'heron', n: 3 }, { p: 'decoupler', n: 1 }, { p: 'hl_xl', n: 3 }, { p: 'condor', n: 3 }, { p: 'decoupler', n: 1 }, { p: 'kero_l', n: 24 }, { p: 'titan', n: 4 }];
+/** From Mars: a capsule on a methalox stage. Climbs to orbit, then flies home in a return window. */
+export const RED_HAWK: DesignPart[] = [{ p: 'capsule', n: 1 }, { p: 'ml_l', n: 2 }, { p: 'osprey_vac', n: 1 }];
+
+export const EXAMPLES: { name: string; parts: DesignPart[]; moon?: boolean; mars?: boolean }[] = [
   { name: 'Firefly (sounding rocket)', parts: FIREFLY },
   { name: 'Lark (weather satellite)', parts: LARK },
   { name: 'Ember (crew to orbit)', parts: EMBER },
@@ -27,4 +34,7 @@ export const EXAMPLES: { name: string; parts: DesignPart[]; moon?: boolean }[] =
   { name: 'Gateway (lunar station, launched from the Moon)', parts: GATEWAY, moon: true },
   { name: 'Ferry (Moon tanker to a lunar station, reusable)', parts: FERRY, moon: true },
   { name: 'Tanker (Moon fuel to Earth orbit)', parts: TANKER, moon: true },
+  { name: 'Ares (Mars probe lander)', parts: ARES },
+  { name: 'Pathfinder (Mars colony: crew of 3 and a habitat)', parts: PATHFINDER },
+  { name: 'Red Hawk (from Mars: crew back to Earth)', parts: RED_HAWK, mars: true },
 ];

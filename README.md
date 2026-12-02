@@ -7,7 +7,7 @@ A small games site. Each game lives in its own folder and is served at `games.be
 | `index.html`, `src/hub/` | Hub page listing the games |
 | `kids/index.html`, `src/kidshub/` | **Kids' Games**: the page toddlers pick a game from (Hoot's Trail, Balloon Pop, Match It!, Barnyard, ABC, Toy Phone). In each game ⬅ goes back (game → its start screen → Kids' Games); ⚙️ asks a grown-up sum, then shows settings (`src/kids/nav.ts`, `gate.ts`) |
 | `keepfall/index.html`, `src/keepfall/` | **Keepfall**, a turn-based castle card battle |
-| `ascent/index.html`, `src/ascent/` | **Ascent**: a side-view space sim. Rebuild a fallen Earth, design rockets with real rocket science (Δv, staging, TWR), and fly from sounding rockets to a Moon colony, then build space stations and fuel them from the Moon. Design doc: `ascent/DESIGN.md` |
+| `ascent/index.html`, `src/ascent/` | **Ascent**: a side-view space sim. Rebuild a fallen Earth, design rockets with real rocket science (Δv, staging, TWR), and fly from sounding rockets to a Moon colony, then build space stations, fuel them from the Moon, and go to Mars and back. Has a free sandbox mode. Design doc: `ascent/DESIGN.md` |
 | `trail/index.html`, `src/trail/` | **Hoot's Trail**: a learning trail for ages 2–5. Four worlds of ten stops (letters, first sounds, counting, colours, shapes, big/small, patterns, dot-to-dot); each stop earns a sticker. Every player (twins!) has their own trail |
 
 ## Working on it
@@ -51,11 +51,12 @@ One-time setup:
 
 - `data.ts` – resources, buildings, research, rocket parts, ruin zones, weather and sites, as data
 - `physics.ts` – rocket physics: stages, the rocket equation, a 2D ascent simulation with drag and gravity turns, orbits, and the delta-v map. Pure, SI units
-- `sim.ts` – the game rules: sites, survivors, production and power, expeditions, research, rockets and launches, ships in space, landings, colonies, Moon launches, stations and fuel depots, goals, saving. Pure and seeded
+- `sim.ts` – the game rules: sites, survivors, production and power, expeditions, research, rockets and launches, ships in space, landings, colonies, Moon and Mars launches, stations and fuel depots, Mars windows and transfers, the sandbox, goals, saving. Pure and seeded
 - `render.ts` – canvas drawing: the base in side view, rockets built from their parts, the flight, the Earth–Moon map, landings
 - `designs.ts` – the example rockets shown in the Assembly Hall
 - `main.ts` – menus, panels, the rocket designer, the launch dialog and the game loop; `sound.ts` – synthesized sounds
 - `physics.test.ts`, `sim.test.ts` – physics checks, and the whole arc from first smelter to a Moon colony
 - `era4.test.ts` – stations, depots, Moon launches, the reusable Moon tanker and aerobraking
+- `mars.test.ts` – launch windows, the Mars trip there and back, and the sandbox
 - `playthrough.test.ts` – a scripted player that starts from Day 1 and must reach space, to catch economic soft-locks
 

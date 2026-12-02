@@ -3,7 +3,7 @@ import {
   BKind, BUILDINGS, BUILD_ORDER, Cost, GEAR, GOALS, Gear, PAD_UPGRADE, PARTS, PART_ORDER, PartId, RES, RES_LIST, RES_MASS, Res, SITES, SPECS,
   SiteType, TECHS, TechId, WEATHER, ZONES, costText, fmt,
 } from './data';
-import { Ascent, DV, DesignPart, EARTH, MOON, altitude, orbitOf, runToEnd, speed, stepAscent } from './physics';
+import { Ascent, DV, DesignPart, EARTH, MARS_DV, altitude, orbitOf, runToEnd, speed, stepAscent } from './physics';
 import { EXAMPLES } from './designs';
 import { Hit, Renderer, View, drawRocket, rocketSize } from './render';
 import * as G from './sim';
@@ -16,7 +16,7 @@ const R = new Renderer(canvas);
 
 let s: State | null = null;
 const view: View = { mode: 'site', w: 800, h: 600, camX: 0, sel: null, ghost: null, now: 0, spaceSel: null };
-const SPEEDS = [0, 1, 3, 10, 30, 100];
+const SPEEDS = [0, 1, 3, 10, 30, 100, 300];
 let speedIdx = 1;
 let buildKind: BKind | null = null;
 type SheetKind = 'build' | 'research' | 'people' | 'rockets' | 'log' | 'menu' | 'bld' | 'exp' | 'space' | 'newsite';
@@ -35,8 +35,19 @@ function showMenu() {
   $('menu').hidden = false;
   $('game').hidden = true;
   $('m-continue').hidden = !G.hasSave();
+  $('m-sandbox').textContent = G.hasSave(localStorage, G.SANDBOX_KEY) ? '🧪 Sandbox (continue)' : '🧪 Sandbox: build and launch for fun';
   engine(0);
 }
+function startSandbox(fresh: boolean) {
+  const l = fresh ? null : G.load(localStorage, G.SANDBOX_KEY);
+  start(l ?? G.newSandbox());
+  if (!l) setTimeout(() => showCard(`<h2><span class="big">🧪</span> Sandbox</h2>
+    <p>Everything is researched, resources never run out, and rockets are built the moment you press Build.</p>
+    <ul><li>Launch pads are ready at Haven, Shackleton Rim on the Moon, and Arcadia Base on Mars.</li><li>Open 🚀 Rockets, then 🏭 Design a rocket. The examples are a good start.</li><li>On the 🌍 Space map you can jump straight to the next Mars window.</li></ul>
+    <p class="dim">The sandbox saves separately: your main game is safe.</p>
+    <div class="actions"><button class="btn" data-act="card-close">Let's fly</button></div>`), 50);
+}
+$('m-sandbox').addEventListener('click', () => { unlock(); startSandbox(false); });
 $('m-continue').addEventListener('click', () => { unlock(); const l = G.load(); if (l) start(l); });
 $('m-new').addEventListener('click', () => {
   unlock();
@@ -138,7 +149,7 @@ function refreshUi(full: boolean) {
   const pills: string[] = [];
   pills.push(`<span class="pill">🕒 ${G.clock(s.t)}</span>`);
   pills.push(`<span class="speed">${SPEEDS.map((v, i) => `<button class="${i === speedIdx ? 'on' : ''}" data-act="speed" data-v="${i}">${v === 0 ? '⏸' : v + '×'}</button>`).join('')}</span>`);
-  if (st.body === 'earth') {
+  if (st.body !== 'moon') {
     const w = WEATHER[st.weather];
     const fc = G.hasSat(s, 'weather') ? ` → ${WEATHER[st.wNext].icon} in ${Math.max(1, Math.round(st.wUntil - s.t))}h` : '';
     pills.push(`<span class="pill ${w.launchRisk >= 0.3 ? 'warn' : ''}" title="${esc(w.about)}">${w.icon} ${w.name}${fc}</span>`);
@@ -152,7 +163,8 @@ function refreshUi(full: boolean) {
   const pop = G.people(s, st.id).length;
   pills.push(`<span class="pill click ${pop > G.housing(st) ? 'warn' : ''}" data-act="sheet" data-v="people">👥 ${pop}/${G.housing(st)}${st.morale < 0.7 ? ' 😟' : ''}</span>`);
   const rs = s.researching ? TECHS.find((t) => t.id === s!.researching)! : null;
-  pills.push(`<span class="pill click ${!rs ? 'warn' : ''}" data-act="sheet" data-v="research">🔬 ${rs ? `${rs.icon} ${Math.floor(s.rp)}/${rs.cost}` : `Pick research (${Math.floor(s.rp)})`}</span>`);
+  if (s.flags.sandbox) pills.push('<span class="pill">🧪 Sandbox</span>');
+  else pills.push(`<span class="pill click ${!rs ? 'warn' : ''}" data-act="sheet" data-v="research">🔬 ${rs ? `${rs.icon} ${Math.floor(s.rp)}/${rs.cost}` : `Pick research (${Math.floor(s.rp)})`}</span>`);
   setHtml('pills', pills.join(''));
   // Resources
   const chips: string[] = [];
@@ -165,7 +177,7 @@ function refreshUi(full: boolean) {
   }
   setHtml('resbar', view.mode === 'site' ? chips.join('') : '');
   // Goal
-  const g = G.currentGoal(s);
+  const g = s.flags.sandbox ? null : G.currentGoal(s);
   const gEl = $('goal');
   gEl.hidden = !g || view.mode !== 'site';
   gEl.classList.toggle('min', goalMin);
@@ -292,7 +304,7 @@ function bldSheet(): [string, string] {
       out.push(`<button class="btn" data-act="designer">🏭 Open the designer</button> <button class="btn ghost" data-act="sheet" data-v="rockets">🚀 Rockets</button>`);
     }
     if (b.kind === 'pad') {
-      out.push(`<p>Holds rockets up to <b>${G.padMax(st)} t</b> (level ${b.level}${st.body === 'moon' ? ', in lunar gravity' : ''}).</p><button class="btn" data-act="sheet" data-v="rockets">🚀 Launch a rocket</button>`);
+      out.push(`<p>Holds rockets up to <b>${G.padMax(st)} t</b> (level ${b.level}${st.body !== 'earth' ? `, in ${st.body === 'moon' ? 'lunar' : 'Martian'} gravity` : ''}).</p><button class="btn" data-act="sheet" data-v="rockets">🚀 Launch a rocket</button>`);
     }
     if (b.kind === 'pad' || b.kind === 'beacon') {
       const why = G.upgradeWhy(s!, st, b);
@@ -309,8 +321,8 @@ const perDay = (c: Cost): Cost => Object.fromEntries(Object.entries(c).map(([r, 
 function researchSheet(): [string, string] {
   const out: string[] = [];
   out.push(`<p class="dim">Labs make research points. ${s!.researching ? '' : '<b class="warn">Pick something to research: points are banked until you do.</b>'} Banked: ${Math.floor(s!.rp)}</p>`);
-  for (const era of [1, 2, 3, 4] as const) {
-    out.push(`<h3>${['', 'Era 1: Scavenger', 'Era 2: Orbital', 'Era 3: Lunar', 'Era 4: Cislunar'][era]}</h3>`);
+  for (const era of [1, 2, 3, 4, 5] as const) {
+    out.push(`<h3>${['', 'Era 1: Scavenger', 'Era 2: Orbital', 'Era 3: Lunar', 'Era 4: Cislunar', 'Era 5: Interplanetary'][era]}</h3>`);
     for (const t of TECHS.filter((x) => x.era === era)) {
       const done = s!.known.includes(t.id);
       const why = G.techWhy(s!, t.id);
@@ -349,6 +361,12 @@ function logSheet(): [string, string] {
 }
 
 function menuSheet(): [string, string] {
+  if (s!.flags.sandbox) return ['🧪 Sandbox', `<div class="list">
+    <button class="btn ghost" data-act="mute">${isMuted() ? '🔇 Sound off' : '🔊 Sound on'}</button>
+    <button class="btn ghost" data-act="how">❓ How to play</button>
+    <button class="btn ghost" data-act="sandbox-new">🧪 Start a fresh sandbox</button>
+    <button class="btn ghost" data-act="quit">🏠 Save and quit to menu</button></div>
+    <p class="dim">Day ${G.dayOf(s!.t)} · ${s!.stats.launches} launches (${s!.stats.failures} failed) · ${s!.vessels.length} ships in space · ${s!.stations.length} stations</p>`];
   return ['☰ Menu', `<div class="list">
     <button class="btn ghost" data-act="save">💾 Save now</button>
     <button class="btn ghost" data-act="mute">${isMuted() ? '🔇 Sound off' : '🔊 Sound on'}</button>
@@ -444,13 +462,14 @@ function rocketsSheet(): [string, string] {
   const hall = G.blds(st, 'assembly')[0];
   const pad = G.blds(st, 'pad')[0];
   out.push(`<p class="dim">${hall ? '🏭 Assembly Hall ready.' : '<span class="bad">No Assembly Hall here.</span>'} ${pad ? `🚀 Pad holds ${G.padMax(st)} t.` : '<span class="bad">No Launch Pad here.</span>'}</p>`);
+  if (st.body === 'mars') out.push(`<p class="dim">${G.knows(s!, 'marsind') ? '🔴 Rockets launched here climb to Mars orbit: 4.1 km/s through thin air, in 0.38 g. They burn methalox from the Sabatier Plant. Wait out dust storms.' : '🔒 Research <b>🏗️ Mars Industry</b> to fly rockets from Mars.'}</p>`);
   if (st.body === 'moon') out.push(`<p class="dim">${G.knows(s!, 'lunarlaunch') ? '🌕 Rockets launched here go straight to lunar orbit: 1.87 km/s, no air, one sixth of the gravity. They burn Moon-made hydrolox.' : '🔒 Research <b>🌕 Lunar Launch</b> to fly rockets from the Moon.'}</p>`);
   out.push(`<button class="btn" data-act="designer" ${hall ? '' : 'disabled'}>🏭 Design a rocket</button>`);
   const rs = s!.rockets.filter((r) => r.site === st.id);
   out.push('<h3>Rockets here</h3>');
   if (!rs.length) out.push('<p class="dim">None yet. Design one, then press Build.</p>');
   for (const r of rs) {
-    const di = st.body === 'moon' ? G.designInfo(s!, r.parts, MOON.g, false) : G.designInfo(s!, r.parts);
+    const di = st.body !== 'earth' ? G.designInfo(s!, r.parts, G.BODY_G[st.body], false) : G.designInfo(s!, r.parts);
     out.push(`<div class="item"><span style="font-size:1.4rem">🚀</span><div class="grow"><b>${esc(r.name)}</b> <span class="dim">${di.mass.toFixed(1)} t · ${(di.dvAscent / 1000).toFixed(2)} km/s</span>
       ${r.done ? '<br><small class="good">Ready on the pad</small>' : `<div class="bar amber"><i style="width:${(r.prog / r.need) * 100}%"></i></div><small class="dim">${Math.floor(r.prog)}/${r.need} work-hours${hall && G.workers(s!, hall).length ? '' : ' · <span class="bad">add workers to the Assembly Hall</span>'}</small>`}</div>
       ${r.done ? `<button class="btn small" data-act="launch" data-v="${r.id}">Launch</button>` : ''}<button class="btn small ghost" data-act="scrap" data-v="${r.id}" title="Scrap">🗑️</button></div>`);
@@ -471,8 +490,10 @@ function openDesigner(parts?: DesignPart[], name?: string, id?: number) {
 function closeDesigner() { $('designer').hidden = true; modalOpen = false; }
 function renderDesigner() {
   const st = G.curSite(s!);
-  const onMoon = st.body === 'moon';
-  const di = onMoon ? G.designInfo(s!, draft.parts, MOON.g, false) : G.designInfo(s!, draft.parts);
+  const onMoon = st.body !== 'earth';
+  const onMars = st.body === 'mars';
+  const gName = onMars ? 'Mars' : 'Moon';
+  const di = onMoon ? G.designInfo(s!, draft.parts, G.BODY_G[st.body], false) : G.designInfo(s!, draft.parts);
   const cat = PART_ORDER.map((p) => {
     const d = PARTS[p];
     const locked = !G.knows(s!, d.tech);
@@ -482,8 +503,8 @@ function renderDesigner() {
     ['Noses, payloads and crew', ['sounding', 'probe', 'capsule', 'science', 'sat_weather', 'sat_comms', 'sat_survey', 'cargo', 'habitat']],
     ['Station modules', ['station_core', 'hab_ring', 'depot_tank']],
     ['Structure', ['fairing', 'chute', 'escape', 'legs', 'heatshield', 'decoupler']],
-    ['Tanks', ['kero_xs', 'kero_s', 'kero_m', 'kero_l', 'hl_m', 'hl_l', 'hl_xl']],
-    ['Engines and boosters', ['old_sparrow', 'sparrow', 'swift', 'old_kestrel', 'kestrel', 'titan', 'heron', 'wren', 'condor', 'srb_s', 'srb_l']],
+    ['Tanks', ['kero_xs', 'kero_s', 'kero_m', 'kero_l', 'hl_m', 'hl_l', 'hl_xl', 'ml_m', 'ml_l']],
+    ['Engines and boosters', ['old_sparrow', 'sparrow', 'swift', 'old_kestrel', 'kestrel', 'titan', 'heron', 'wren', 'condor', 'osprey', 'osprey_vac', 'srb_s', 'srb_l']],
   ];
   const catHtml = groups.map(([g, ids]) => `<h4>${g}</h4>${ids.map((p) => cat[PART_ORDER.indexOf(p)]).join('')}`).join('');
   // Stack list with stage headers
@@ -502,15 +523,17 @@ function renderDesigner() {
   if (!draft.parts.length) stackHtml = '<p class="dim">Empty. Add parts from the list: start with a nose or core at the top, then tanks, then an engine. New parts go below the selected one.</p>';
   // Stats
   const stats: string[] = [];
-  stats.push(`<div class="stagerow"><b>Whole rocket</b><span>Mass</span><span>${di.mass.toFixed(2)} t</span><span>Δv (vacuum)</span><span>${(di.dvVac / 1000).toFixed(2)} km/s</span>${onMoon ? '' : `<span>Δv (with air)</span><span>${(di.dvAscent / 1000).toFixed(2)} km/s</span>`}<span>Launch TWR${onMoon ? ' (Moon)' : ''}</span><span class="${di.info[0] && di.info[0].twr < (onMoon ? 1.1 : 1) ? 'bad' : 'good'}">${di.info[0] ? di.info[0].twr.toFixed(2) : '-'}</span></div>`);
-  di.info.forEach((x, i) => stats.push(`<div class="stagerow"><b>Stage ${i + 1}${i === 0 ? ' (first)' : ''}</b><span>Δv</span><span>${(x.dvVac / 1000).toFixed(2)} km/s</span><span>TWR${onMoon ? ' (Moon g)' : i === 0 ? ' (sea level)' : ' (vacuum, Earth g)'}</span><span class="${x.twr < (i === 0 ? 1 : 0.5) && x.thrust > 0 ? 'bad' : ''}">${x.thrust > 0 ? x.twr.toFixed(2) : 'no engine'}</span><span>Burn time</span><span>${Math.round(x.burn)} s</span><span>Mass</span><span>${(x.m0 / 1000).toFixed(1)} → ${(x.m1 / 1000).toFixed(1)} t</span></div>`));
+  stats.push(`<div class="stagerow"><b>Whole rocket</b><span>Mass</span><span>${di.mass.toFixed(2)} t</span><span>Δv (vacuum)</span><span>${(di.dvVac / 1000).toFixed(2)} km/s</span>${onMoon ? '' : `<span>Δv (with air)</span><span>${(di.dvAscent / 1000).toFixed(2)} km/s</span>`}<span>Launch TWR${onMoon ? ` (${gName})` : ''}</span><span class="${di.info[0] && di.info[0].twr < (onMars ? 1.3 : onMoon ? 1.1 : 1) ? 'bad' : 'good'}">${di.info[0] ? di.info[0].twr.toFixed(2) : '-'}</span></div>`);
+  di.info.forEach((x, i) => stats.push(`<div class="stagerow"><b>Stage ${i + 1}${i === 0 ? ' (first)' : ''}</b><span>Δv</span><span>${(x.dvVac / 1000).toFixed(2)} km/s</span><span>TWR${onMoon ? ` (${gName} g)` : i === 0 ? ' (sea level)' : ' (vacuum, Earth g)'}</span><span class="${x.twr < (i === 0 ? 1 : 0.5) && x.thrust > 0 ? 'bad' : ''}">${x.thrust > 0 ? x.twr.toFixed(2) : 'no engine'}</span><span>Burn time</span><span>${Math.round(x.burn)} s</span><span>Mass</span><span>${(x.m0 / 1000).toFixed(1)} → ${(x.m1 / 1000).toFixed(1)} t</span></div>`));
   // Mission planner
   const lat = SITES[st.type].lat;
   const rotGain = (EARTH.rotV * (Math.cos((lat * Math.PI) / 180) - Math.cos((40 * Math.PI) / 180)));
   const leo = 9150 - rotGain;
-  const plan: [string, number][] = onMoon
+  const plan: [string, number][] = onMars
+    ? [['🔴 Mars orbit', MARS_DV.ascent], ['🌍 Towards Earth (in a window)', MARS_DV.ascent + MARS_DV.tei], ['🌍 Earth orbit (capsule or heat shield)', MARS_DV.ascent + MARS_DV.tei + 100]]
+    : onMoon
     ? [['🌕 Lunar orbit', DV.ascentMoon], ['🌍 Earth orbit (heat shield)', DV.ascentMoon + DV.tei + 100], ['🦵 Lunar orbit and land again', DV.ascentMoon + DV.landing], ['🌍 Earth orbit (no shield)', DV.ascentMoon + DV.tei + DV.tli]]
-    : [['🌌 Space (100 km)', 2300], ['🛰️ Low orbit', leo], ['🌘 Moon flyby', leo + DV.tli], ['🌕 Lunar orbit', leo + DV.tli + DV.loi], ['🦵 Moon landing', leo + DV.tli + DV.loi + DV.landing]];
+    : [['🌌 Space (100 km)', 2300], ['🛰️ Low orbit', leo], ['🌘 Moon flyby', leo + DV.tli], ['🌕 Lunar orbit', leo + DV.tli + DV.loi], ['🦵 Moon landing', leo + DV.tli + DV.loi + DV.landing], ['🔴 Mars orbit (heat shield)', leo + MARS_DV.tmi + MARS_DV.aero], ['🔴 Mars landing (shield and chute)', leo + MARS_DV.tmi + MARS_DV.aero + MARS_DV.land]];
   const have = onMoon ? di.dvVac : di.dvAscent;
   stats.push(`<h4>Mission planner <span class="dim">(Δv needed from ${esc(st.name)})</span></h4>`);
   for (const [lbl, need] of plan) {
@@ -520,7 +543,7 @@ function renderDesigner() {
   if (!draft.parts.some((x) => PARTS[x.p].guided)) stats.push('<p class="dim">No probe core or capsule: it can only fly straight up.</p>');
   if (di.legs) {
     const top = di.info[di.info.length - 1];
-    if (top) stats.push(`<p class="dim">Top stage lunar TWR: <b>${((top.thrust / (top.m0 * 1.62)) || 0).toFixed(2)}</b> (needs 1.15+ to land)</p>`);
+    if (top) stats.push(`<p class="dim">Top stage TWR for landing: Moon <b>${((top.thrust / (top.m0 * 1.62)) || 0).toFixed(2)}</b> (needs 1.15+), Mars <b>${((top.thrust / (top.m0 * 3.71)) || 0).toFixed(2)}</b> (needs 1.2+)</p>`);
   }
   stats.push(`<h4>Cost</h4><p>${costText(di.cost) || '-'}<br><span class="dim">${di.hours} work-hours to assemble</span><br><span class="dim">Fuel per launch: ${costText(di.prop) || 'none'}</span></p>`);
   const pad = G.blds(st, 'pad')[0];
@@ -528,7 +551,7 @@ function renderDesigner() {
   if (di.problems.length) stats.push(`<ul class="problems">${di.problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>`);
   if (di.locked.length) stats.push(`<p class="bad">Not researched: ${di.locked.map((p) => PARTS[p].name).join(', ')}</p>`);
   const orderWhy = G.orderWhy(s!, st.id, draft.parts);
-  const examples = EXAMPLES.filter((e) => !!e.moon === onMoon && e.parts.every((x) => G.knows(s!, PARTS[x.p].tech)));
+  const examples = EXAMPLES.filter((e) => !!e.moon === (st.body === 'moon') && !!e.mars === onMars && e.parts.every((x) => G.knows(s!, PARTS[x.p].tech)));
   $('designer').innerHTML = `<header><h2>🏭 Assembly Hall</h2><input id="d-name" value="${esc(draft.name)}" maxlength="40">
     <select id="d-load"><option value="">Load design…</option>${s!.designs.map((d) => `<option value="d${d.id}">${esc(d.name)}</option>`).join('')}${examples.length ? `<optgroup label="Examples">${examples.map((e, i) => `<option value="e${i}">${esc(e.name)}</option>`).join('')}</optgroup>` : ''}</select>
     <button class="btn small ghost" data-act="d-new">New</button><button class="btn small ghost" data-act="d-save">💾 Save</button>
@@ -624,16 +647,17 @@ function renderLaunch() {
   if (!ld) return;
   const r = s!.rockets.find((x) => x.id === ld!.rocketId)!;
   const st = G.site(s!, r.site);
-  const moon = st.body === 'moon';
-  const di = moon ? G.designInfo(s!, r.parts, MOON.g, false, ld.cargo) : G.designInfo(s!, r.parts);
+  const moon = st.body !== 'earth';
+  const mars = st.body === 'mars';
+  const di = moon ? G.designInfo(s!, r.parts, G.BODY_G[st.body], false, ld.cargo) : G.designInfo(s!, r.parts);
   const opts: G.LaunchOpts = { target: ld.target, crew: [...ld.crew], cargo: ld.cargo, turn: ld.turn, altKm: ld.altKm };
   const chk = G.launchCheck(s!, r.id, opts);
   const w = WEATHER[st.weather];
   const crewList = G.people(s!, st.id).filter((p) => G.healthy(s!, p) && (p.job.t === 'idle' || p.job.t === 'work'));
   const load = G.cargoT(ld.cargo);
   const html = `<h2><span class="big">🚀</span> Launch ${esc(r.name)}</h2>
-    <p class="dim">${di.mass.toFixed(1)} t · Δv ${((moon ? di.dvVac : di.dvAscent) / 1000).toFixed(2)} km/s · TWR ${di.info[0]?.twr.toFixed(2)}${moon ? ' (Moon)' : ''} · from ${esc(st.name)}${moon ? '' : ` (${SITES[st.type].lat}° latitude)`}</p>
-    ${moon ? `<div class="box">🌕 <b>To lunar orbit.</b> No air and no weather: the climb takes ${(DV.ascentMoon / 1000).toFixed(2)} km/s. From orbit, dock at a station, head for Earth, or land again.</div>` : `<div class="box">${w.icon} <b>${w.name}</b>: ${esc(w.about)}${G.hasSat(s!, 'weather') ? `<br><span class="dim">Forecast: ${WEATHER[st.wNext].icon} ${WEATHER[st.wNext].name} in ${Math.max(1, Math.round(st.wUntil - s!.t))}h</span>` : ''}</div>`}
+    <p class="dim">${di.mass.toFixed(1)} t · Δv ${((moon ? di.dvVac : di.dvAscent) / 1000).toFixed(2)} km/s · TWR ${di.info[0]?.twr.toFixed(2)}${moon ? ` (${mars ? 'Mars' : 'Moon'})` : ''} · from ${esc(st.name)}${moon ? '' : ` (${SITES[st.type].lat}° latitude)`}</p>
+    ${mars ? `<div class="box">🔴 <b>To Mars orbit.</b> The climb takes ${(MARS_DV.ascent / 1000).toFixed(2)} km/s. ${w.icon} ${w.name}${w.launchRisk ? `: ${Math.round(w.launchRisk * 100)}% chance the storm wrecks the launch` : ''}.</div>` : moon ? `<div class="box">🌕 <b>To lunar orbit.</b> No air and no weather: the climb takes ${(DV.ascentMoon / 1000).toFixed(2)} km/s. From orbit, dock at a station, head for Earth, or land again.</div>` : `<div class="box">${w.icon} <b>${w.name}</b>: ${esc(w.about)}${G.hasSat(s!, 'weather') ? `<br><span class="dim">Forecast: ${WEATHER[st.wNext].icon} ${WEATHER[st.wNext].name} in ${Math.max(1, Math.round(st.wUntil - s!.t))}h</span>` : ''}</div>`}
     ${moon ? '' : `<div class="field"><label>Mission</label><div class="opts">
       <button class="${ld.target === 'sub' ? 'on' : ''}" data-act="l-target" data-v="sub">🌌 Straight up (suborbital)</button>
       <button class="${ld.target === 'orbit' ? 'on' : ''}" data-act="l-target" data-v="orbit" ${di.guided ? '' : 'disabled'}>🛰️ Orbit</button></div></div>
@@ -644,7 +668,7 @@ function renderLaunch() {
     <p class="dim">Fuel: ${(Object.entries(chk.prop) as [Res, number][]).map(([rr, n]) => `<span class="${st.res[rr] >= n ? '' : 'bad'}">${RES[rr].icon}${fmt(n)}</span>`).join(' ') || 'none'}</p>
     ${chk.errors.length ? `<ul class="errs">${chk.errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}
     ${chk.warnings.length ? `<ul class="warns">${chk.warnings.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}
-    <div class="actions"><button class="btn ghost" data-act="l-cancel">Cancel</button><button class="btn" data-act="l-go" ${chk.errors.length ? 'disabled' : ''}>${!moon && w.launchRisk > 0 ? '⚠️ Launch anyway' : '🚀 Launch'}</button></div>`;
+    <div class="actions"><button class="btn ghost" data-act="l-cancel">Cancel</button><button class="btn" data-act="l-go" ${chk.errors.length ? 'disabled' : ''}>${st.body !== 'moon' && w.launchRisk > 0 ? '⚠️ Launch anyway' : '🚀 Launch'}</button></div>`;
   showCard(html);
   $('card').querySelectorAll<HTMLInputElement>('[data-lcargo]').forEach((inp) => inp.addEventListener('change', () => { ld!.cargo[inp.dataset.lcargo as Res] = Math.max(0, Number(inp.value) || 0); renderLaunch(); }));
 }
@@ -653,8 +677,8 @@ function doLaunch() {
   const r = s!.rockets.find((x) => x.id === ld!.rocketId)!;
   const st = G.site(s!, r.site);
   const parts = r.parts.map((x) => ({ ...x }));
-  if (st.body === 'moon') {
-    const rep = G.moonLaunch(s!, r.id, { target: 'orbit', crew: [...ld.crew], cargo: ld.cargo, turn: ld.turn, altKm: 100 });
+  if (st.body !== 'earth') {
+    const rep = G.surfaceLaunch(s!, r.id, { target: 'orbit', crew: [...ld.crew], cargo: ld.cargo, turn: ld.turn, altKm: 100 });
     if (typeof rep === 'string') { toast(rep); return; }
     ld = null;
     closeCard();
@@ -664,6 +688,8 @@ function doLaunch() {
     modalOpen = true;
     document.querySelector('.top')!.setAttribute('hidden', '');
     $('dock').hidden = true;
+    $('resbar').hidden = true;
+    $('goal').hidden = true;
     engine(0.6);
     sfx('stage');
     return;
@@ -744,12 +770,21 @@ function enterSpace() {
 function leaveSpace() { view.mode = 'site'; if (sheet === 'space') closeSheet(); refreshUi(true); }
 function spaceSheet(): [string, string] {
   const out: string[] = [];
+  out.push(`<div class="opts" style="margin-bottom:8px"><button class="${view.solar ? '' : 'on'}" data-act="view-solar" data-v="0">🌍 Earth and Moon</button><button class="${view.solar ? 'on' : ''}" data-act="view-solar" data-v="1">☀️ Solar system</button></div>`);
+  if (G.knows(s!, 'interplanetary')) {
+    const wo = G.marsWindow(s!.t), wb = G.marsWindow(s!.t, true);
+    const d = (h: number) => Math.max(1, Math.ceil(h / 24));
+    out.push(`<p class="dim">🔴 Window to Mars: ${wo.open ? `<b class="good">open</b>, ${d(wo.hours)} days left` : `opens in ${d(wo.hours)} days`}. Window home: ${wb.open ? `<b class="good">open</b>, ${d(wb.hours)} days left` : `in ${d(wb.hours)} days`}.</p>`);
+    if (s!.flags.sandbox) out.push(`<p>${wo.open ? '' : '<button class="btn small ghost" data-act="skip-window" data-v="0">⏩ Jump to the Mars window</button> '}${wb.open ? '' : '<button class="btn small ghost" data-act="skip-window" data-v="1">⏩ Jump to the window home</button>'}</p>`);
+  }
   out.push(`<p class="dim">Ships in orbit stay there until you act. Time warp (top bar) speeds up long trips.</p>`);
   if (!s!.vessels.length) out.push('<p>No ships in space. Launch something with a probe core or capsule to orbit.</p>');
   for (const v of s!.vessels) {
     const dv = G.vesselDv(v);
     const sel = v.id === view.spaceSel;
-    const where = v.loc === 'leo' ? '🌍 Low Earth orbit' : v.loc === 'llo' ? '🌕 Lunar orbit' : `➡️ To ${v.dir === 'in' ? 'Earth orbit' : 'the Moon'}: arriving in ${Math.max(0, Math.ceil(v.t1 - s!.t))}h`;
+    const left = Math.max(0, Math.ceil(v.t1 - s!.t));
+    const eta = left > 72 ? `${Math.ceil(left / 24)} days` : `${left}h`;
+    const where = v.loc === 'leo' ? '🌍 Low Earth orbit' : v.loc === 'llo' ? '🌕 Lunar orbit' : v.loc === 'lmo' ? '🔴 Mars orbit' : `➡️ To ${{ in: 'Earth orbit', out: 'the Moon', tomars: 'Mars', frommars: 'Earth' }[v.dir ?? 'out']}: arriving in ${eta}`;
     const stnHere = v.loc !== 'transfer' ? G.stationAt(s!, v.loc) : undefined;
     const live = G.liveParts(v);
     out.push(`<div class="box" style="${sel ? 'border-color:var(--accent)' : ''}" data-act="v-sel" data-v="${v.id}"><b>🚀 ${esc(v.name)}</b><br><span class="dim">${where} · Δv ${(dv / 1000).toFixed(2)} km/s${v.crew.length ? ` · crew: ${v.crew.map((id) => esc(G.survivor(s!, id).name)).join(', ')}` : ''}</span><br><small class="dim">${live.map((x) => PARTS[x.p].icon).join(' ')}${Object.keys(v.cargo).length ? ` · cargo ${costText(v.cargo)}` : ''}</small>`);
@@ -758,6 +793,16 @@ function spaceSheet(): [string, string] {
       if (v.loc === 'leo') {
         const tw = G.transferWhy(s!, v);
         acts.push(`<button class="btn small" data-act="v-transfer" data-v="${v.id}" ${tw.why ? 'disabled' : ''}>🌕 Go to the Moon (${(DV.tli / 1000).toFixed(2)} km/s)</button>${tw.why ? `<br><small class="bad">${esc(tw.why)}</small>` : tw.warn ? `<br><small class="warn">${esc(tw.warn)}</small>` : ''}`);
+        if (G.knows(s!, 'interplanetary')) {
+          const mw = G.toMarsWhy(s!, v);
+          acts.push(`<button class="btn small" data-act="v-mars" data-v="${v.id}" ${mw.why ? 'disabled' : ''}>🔴 Go to Mars (${(MARS_DV.tmi / 1000).toFixed(2)} km/s, ${Math.round(6216 / 24)} days)</button>${mw.why ? `<br><small class="bad">${esc(mw.why)}</small>` : mw.warn ? `<br><small class="warn">${esc(mw.warn)}</small>` : ''}`);
+        }
+      }
+      if (v.loc === 'transfer' && s!.flags.sandbox) acts.push(`<button class="btn small ghost" data-act="v-skip" data-v="${v.id}">⏩ Arrive now (sandbox)</button>`);
+      if (v.loc === 'lmo') {
+        acts.push(`<button class="btn small" data-act="v-land" data-v="${v.id}">🦵 Land on Mars…</button>`);
+        const why = G.fromMarsWhy(s!, v);
+        acts.push(`<button class="btn small ghost" data-act="v-frommars" data-v="${v.id}" ${why ? 'disabled' : ''}>🌍 Head home to Earth (${((MARS_DV.tei + G.earthCaptureDv(v)) / 1000).toFixed(2)} km/s)</button>${why ? `<br><small class="bad">${esc(why)}</small>` : ''}`);
       }
       if (v.loc === 'llo') {
         acts.push(`<button class="btn small" data-act="v-land" data-v="${v.id}">🦵 Land…</button>`);
@@ -772,7 +817,7 @@ function spaceSheet(): [string, string] {
         const rw = G.refuelWhy(s!, v);
         const sp = G.tankSpace(v);
         acts.push(`<div class="dim" style="margin-top:4px">Docked at <b>${esc(stnHere.name)}</b></div>`);
-        acts.push(`<button class="btn small" data-act="v-refuel" data-v="${v.id}" ${rw ? 'disabled' : ''}>⛽ Refuel (room for ${(sp.kero + sp.hydrolox).toFixed(1)} t)</button>${rw ? `<small class="dim">${esc(rw)}</small>` : ''}`);
+        acts.push(`<button class="btn small" data-act="v-refuel" data-v="${v.id}" ${rw ? 'disabled' : ''}>⛽ Refuel (room for ${(sp.kero + sp.hydrolox + sp.methalox).toFixed(1)} t)</button>${rw ? `<small class="dim">${esc(rw)}</small>` : ''}`);
         const keep = v.loc === 'llo' && G.vesselHas(v, 'legs') ? DV.landing + 150 : 0;
         const spare = G.offloadable(s!, v, keep);
         const ow = G.offloadWhy(s!, v, keep);
@@ -786,7 +831,7 @@ function spaceSheet(): [string, string] {
         const why = G.returnWhy(s!, v);
         acts.push(`<button class="btn small ghost" data-act="v-return" data-v="${v.id}" ${why ? 'disabled' : ''}>🪂 Return to Earth</button>${why ? `<br><small class="bad">${esc(why)}</small>` : ''}`);
       }
-      if (!v.crew.length && v.loc !== 'transfer') acts.push(`<button class="btn small ghost" data-act="v-deorbit" data-v="${v.id}">🔥 ${v.loc === 'leo' ? 'Deorbit' : 'Crash it into the Moon'}</button>`);
+      if (!v.crew.length && v.loc !== 'transfer') acts.push(`<button class="btn small ghost" data-act="v-deorbit" data-v="${v.id}">🔥 ${v.loc === 'leo' ? 'Deorbit' : v.loc === 'lmo' ? 'Crash it on Mars' : 'Crash it into the Moon'}</button>`);
       out.push(`<div style="margin-top:8px;display:flex;flex-direction:column;gap:6px;align-items:flex-start">${acts.join('')}</div>`);
     }
     out.push('</div>');
@@ -797,33 +842,33 @@ function spaceSheet(): [string, string] {
       const depot = G.stationDepot(stn);
       const fuel = G.stationFuel(stn);
       const mods = (Object.entries(stn.mods) as [PartId, number][]).map(([p, n]) => `${PARTS[p].icon}${n > 1 ? '×' + n : ''}`).join(' ');
-      out.push(`<div class="box"><b>🛰️ ${esc(stn.name)}</b> <span class="dim">${stn.loc === 'leo' ? '🌍 Low Earth orbit' : '🌕 Lunar orbit'}</span><br>
+      out.push(`<div class="box"><b>🛰️ ${esc(stn.name)}</b> <span class="dim">${{ leo: '🌍 Low Earth orbit', llo: '🌕 Lunar orbit', lmo: '🔴 Mars orbit' }[stn.loc]}</span><br>
         <small class="dim">${mods} · crew ${stn.crew.length}/${G.stationRoom(stn)}${stn.crew.length ? `: ${stn.crew.map((id) => esc(G.survivor(s!, id).name)).join(', ')}` : ''} · 🥕 ${fmt(stn.food)}</small>
-        <div class="dim" style="margin-top:4px">⛽ Depot ${fuel.toFixed(1)} / ${depot} t${fuel > 0.05 ? ` <small>(${stn.fuel.hydrolox.toFixed(1)} hydrolox, ${stn.fuel.kero.toFixed(1)} kerosene)</small>` : ''}</div>
+        <div class="dim" style="margin-top:4px">⛽ Depot ${fuel.toFixed(1)} / ${depot} t${fuel > 0.05 ? ` <small>(${(['hydrolox', 'methalox', 'kero'] as const).filter((f) => (stn.fuel[f] ?? 0) > 0.05).map((f) => `${stn.fuel[f].toFixed(1)} ${f === 'kero' ? 'kerosene' : f}`).join(', ')})</small>` : ''}</div>
         <div class="bar"><i style="width:${depot ? Math.min(100, (fuel / depot) * 100) : 0}%"></i></div>
         ${stn.crew.length ? `<small class="dim">The crew do research in orbit${stn.food <= 0 ? ', <span class="bad">but they are out of food</span>' : ''}.</small>` : '<small class="dim">Ships in the same orbit can dock: select one above to refuel, offload or move crew.</small>'}</div>`);
     }
   }
   if (s!.sats.length) out.push(`<h3>Satellites</h3>${s!.sats.map((x) => `<div class="dim">${x.kind === 'weather' ? '🌦️' : x.kind === 'comms' ? '📶' : '🔭'} ${x.name}</div>`).join('')}`);
-  const cols = s!.sites.filter((x) => x.body === 'moon');
-  if (cols.length) out.push(`<h3>Moon colonies</h3>${cols.map((c) => `<button class="btn small ghost" data-act="site" data-v="${c.id}">${SITES[c.type].icon} ${esc(c.name)} (${G.people(s!, c.id).length})</button>`).join(' ')}`);
+  const cols = s!.sites.filter((x) => x.body !== 'earth');
+  if (cols.length) out.push(`<h3>Colonies</h3>${cols.map((c) => `<button class="btn small ghost" data-act="site" data-v="${c.id}">${SITES[c.type].icon} ${esc(c.name)} (${G.people(s!, c.id).length})</button>`).join(' ')}`);
   return ['🌍 Space', out.join('')];
 }
 function landDialog(vId: number) {
   const v = s!.vessels.find((x) => x.id === vId);
   if (!v) return;
   modalOpen = true;
-  const rows = (['mare', 'pole'] as const).map((t) => {
+  const rows = G.landSites(v).map((t) => {
     const d = SITES[t];
     const { errors, hard } = G.landCheck(s!, v, t);
     const colony = s!.sites.find((x) => x.type === t);
-    return `<div class="box"><b>${d.icon} ${d.name}</b>${colony ? ' <span class="good">(colony)</span>' : ''}<br><span class="dim">${esc(d.about)} ${esc(d.perks)}</span><br><span class="dim">Needs ${(G.LAND_DV[t] / 1000).toFixed(2)} km/s and lunar TWR ${G.LAND_TWR[t]}. Has ${(G.vesselDv(v) / 1000).toFixed(2)} km/s, TWR ${G.landingTwr(v).toFixed(2)}.</span>
+    return `<div class="box"><b>${d.icon} ${d.name}</b>${colony ? ' <span class="good">(colony)</span>' : ''}<br><span class="dim">${esc(d.about)} ${esc(d.perks)}</span><br><span class="dim">${t === 'mars' ? 'Heat shield, parachute and legs, then ' : ''}${(G.LAND_DV[t] / 1000).toFixed(2)} km/s and ${t === 'mars' ? 'Mars' : 'lunar'} TWR ${G.LAND_TWR[t]}. Has ${(G.vesselDv(v) / 1000).toFixed(2)} km/s, TWR ${G.landingTwr(v, t === 'mars' ? 3.71 : 1.62).toFixed(2)}.</span>
       ${errors.length ? `<ul class="errs">${errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>` : '<p class="good">Ready to land.</p>'}${hard.length ? `<p class="bad">${esc(hard[0])}</p>` : ''}
       <button class="btn small ${errors.length ? 'bad' : ''}" data-act="v-land-go" data-v="${v.id}" data-t="${t}" ${hard.length ? 'disabled' : ''}>${errors.length ? 'Try anyway' : 'Land here'}</button></div>`;
   });
   showCard(`<h2><span class="big">🦵</span> Land ${esc(v.name)}</h2>${rows.join('')}<div class="actions"><button class="btn ghost" data-act="card-close">Cancel</button></div>`);
 }
-function doLand(vId: number, t: 'mare' | 'pole') {
+function doLand(vId: number, t: G.LandType) {
   const v = s!.vessels.find((x) => x.id === vId);
   if (!v) return;
   const st = G.vesselStages(v);
@@ -840,6 +885,8 @@ function doLand(vId: number, t: 'mare' | 'pole') {
   modalOpen = true;
   document.querySelector('.top')!.setAttribute('hidden', '');
   $('dock').hidden = true;
+  $('resbar').hidden = true;
+  $('goal').hidden = true;
   engine(0.5);
 }
 function landingFrame() {
@@ -852,8 +899,9 @@ function landingFrame() {
     landing = null;
     document.querySelector('.top')!.removeAttribute('hidden');
     $('dock').hidden = false;
+    $('resbar').hidden = false;
     modalOpen = false;
-    const col = s!.sites.find((x) => x.type === L.type && x.body === 'moon');
+    const col = s!.sites.find((x) => x.type === L.type && x.body !== 'earth');
     if (L.up) { if (L.ok) enterSpace(); else view.mode = 'site'; }
     else if (L.ok && col) { s!.cur = col.id; view.mode = 'site'; centreOnCamp(); }
     else view.mode = 'space';
@@ -947,7 +995,13 @@ document.addEventListener('click', (e) => {
     case 'v-offload': err = G.offloadFuel(s!, Number(v), Number(el.dataset.k)); if (!err) sfx('build'); break;
     case 'v-food': err = G.unloadFood(s!, Number(v)); break;
     case 'v-crew': err = G.moveCrew(s!, Number(v), Number(el.dataset.p), el.dataset.to === '1'); break;
-    case 'v-land-go': doLand(Number(v), el.dataset.t as 'mare' | 'pole'); return;
+    case 'v-land-go': doLand(Number(v), el.dataset.t as G.LandType); return;
+    case 'v-mars': err = G.toMars(s!, Number(v)); if (!err) sfx('good'); break;
+    case 'v-frommars': err = G.fromMars(s!, Number(v)); if (!err) sfx('good'); break;
+    case 'v-skip': err = G.skipTransit(s!, Number(v)); break;
+    case 'skip-window': err = G.skipToWindow(s!, v === '1'); break;
+    case 'view-solar': view.solar = v === '1'; break;
+    case 'sandbox-new': if (confirm('Start a fresh sandbox? This one will be replaced.')) { closeSheet(); startSandbox(true); } return;
     case 'card-close': closeCard(); return;
     case 'save': G.save(s!); toast('💾 Saved.'); break;
     case 'mute': setMuted(!isMuted()); break;
