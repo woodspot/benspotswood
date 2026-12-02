@@ -10,7 +10,9 @@ Milestones M1–M5 and much of M6 are built and playable at `/ascent/`:
 - **Moon:** habitats, lunar industry, the two-week lunar night, micrometeorites, comms links, and the "8 colonists" goal that finishes the era.
 - **More launch sites:** convoys found Cape Meridian, Dry Lake and Frostgate, and trucks carry supplies between them.
 
-**Not yet built:** launching from the Moon, space stations and hangars, Mars, interstellar travel, and multiplayer.
+- **Era 4, cislunar:** launching from Moon colonies (straight to lunar orbit, 1.87 km/s, pads rated by weight so they hold 6× the mass), a Lunar Fab for electronics, space stations in Earth or lunar orbit (Station Core, Hab Ring, Depot Tank), refuelling and offloading at depots, crew moving between ships and stations (and doing research there), heat shields for aerobraking into Earth orbit, reusable Moon tankers that land back on the pad, and four new goals ending in "A cislunar economy". Examples: Outpost, Gateway, Ferry, Tanker.
+
+**Not yet built:** Mars, interstellar travel, and multiplayer.
 
 > Civilisation has fallen. In the ruins you rebuild just enough industry to do the one thing that matters: leave.
 
@@ -101,7 +103,8 @@ Real-time with pause and speed controls: 1×, 5×, 50×, plus a warp of up to ~1
 1. **Scavenger:** salvage, smelting, sounding rockets (suborbital science)
 2. **Orbital:** guidance, kerosene engines, satellites (weather forecasting, comms range)
 3. **Lunar:** hydrolox engines, crew capsules, landers, habitats
-4. *Later:* stations and hangars, Mars, nuclear propulsion, interstellar
+4. **Cislunar:** lunar launch, aerobraking, space stations, fuel depots
+5. *Later:* Mars, nuclear propulsion, interstellar
 
 ## First playable target: Earth → Moon colony
 1. Build an Earth base from scavenging up to a launch pad

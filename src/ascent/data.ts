@@ -54,9 +54,10 @@ export const NAMES = [
 export type TechId =
   | 'workshop' | 'oil' | 'wind' | 'bunkhouse' | 'rocketry' | 'oldmaps'
   | 'guidance' | 'kerolox' | 'solar' | 'fuelgen' | 'solids' | 'satellites' | 'pad2' | 'crew' | 'convoys'
-  | 'electrolysis' | 'hydrolox' | 'heavy' | 'landers' | 'habitats' | 'lunarind' | 'reactor';
+  | 'electrolysis' | 'hydrolox' | 'heavy' | 'landers' | 'habitats' | 'lunarind' | 'reactor'
+  | 'lunarlaunch' | 'aerobrake' | 'stations' | 'depots';
 
-export interface TechDef { id: TechId; name: string; icon: string; era: 1 | 2 | 3; cost: number; req: TechId[]; about: string }
+export interface TechDef { id: TechId; name: string; icon: string; era: 1 | 2 | 3 | 4; cost: number; req: TechId[]; about: string }
 export const TECHS: TechDef[] = [
   { id: 'workshop', name: 'Electronics Workshop', icon: '💾', era: 1, cost: 25, req: [], about: 'Make electronics from scrap. Landfill Mines for steady scrap. Rad suits for dangerous ruins.' },
   { id: 'oil', name: 'Oil & Refining', icon: '🛢️', era: 1, cost: 30, req: [], about: 'Oil Derrick and Refinery for kerosene. Trucks for expeditions.' },
@@ -80,6 +81,10 @@ export const TECHS: TechDef[] = [
   { id: 'habitats', name: 'Habitats', icon: '🏠', era: 3, cost: 160, req: ['crew'], about: 'Habitat modules and cargo pods: everything a colony needs.' },
   { id: 'lunarind', name: 'Lunar Industry', icon: '⛏️', era: 3, cost: 140, req: ['habitats'], about: 'Regolith miners, lunar smelters, ice drills, hydroponics and hab domes.' },
   { id: 'reactor', name: 'Fission Reactor', icon: '☢️', era: 3, cost: 220, req: ['lunarind'], about: 'Big, steady power that does not care about the lunar night.' },
+  { id: 'lunarlaunch', name: 'Lunar Launch', icon: '🌕', era: 4, cost: 180, req: ['lunarind', 'landers'], about: 'Launch rockets from a Moon colony: low gravity and no air, so only 1.87 km/s to lunar orbit. Lunar Fab makes electronics from regolith.' },
+  { id: 'aerobrake', name: 'Aerobraking', icon: '🔥', era: 4, cost: 140, req: ['lunarlaunch'], about: 'Heat Shields: ships coming back from the Moon skim the air to slow into Earth orbit, almost for free.' },
+  { id: 'stations', name: 'Space Stations', icon: '🛰️', era: 4, cost: 220, req: ['habitats', 'heavy'], about: 'Station Cores and Hab Rings: build a station in Earth or lunar orbit, with room for crew and docking for ships.' },
+  { id: 'depots', name: 'Fuel Depots', icon: '⛽', era: 4, cost: 160, req: ['stations'], about: 'Depot Tanks for stations: store more fuel in orbit, and refuel any ship that docks.' },
 ];
 export const TECH: Record<TechId, TechDef> = Object.fromEntries(TECHS.map((t) => [t.id, t])) as Record<TechId, TechDef>;
 
@@ -88,7 +93,7 @@ export type BKind =
   | 'shelter' | 'bunkhouse' | 'greenhouse' | 'well' | 'salvage' | 'smelter' | 'handgen' | 'lab' | 'beacon'
   | 'landfill' | 'workshop' | 'derrick' | 'refinery' | 'wind' | 'assembly' | 'pad' | 'airsep' | 'tracking'
   | 'solar' | 'battery' | 'fuelgen' | 'chem' | 'electrolysis'
-  | 'habitat' | 'habdome' | 'miner' | 'lsmelter' | 'icedrill' | 'hydroponics' | 'reactor';
+  | 'habitat' | 'habdome' | 'miner' | 'lsmelter' | 'icedrill' | 'hydroponics' | 'reactor' | 'fab';
 
 export type Where = 'earth' | 'moon' | 'both';
 export interface BDef {
@@ -136,10 +141,11 @@ export const BUILDINGS: Record<BKind, BDef> = {
   icedrill: { kind: 'icedrill', name: 'Ice Drill', icon: '🧊', about: 'Mines water ice. Only at the poles.', size: 1, cost: { metal: 25, electronics: 5 }, build: 10, where: 'moon', tech: 'lunarind', workers: 2, draw: 4, makes: { water: 0.7 } },
   hydroponics: { kind: 'hydroponics', name: 'Hydroponics', icon: '🥬', about: 'Grows food from water and light.', size: 2, cost: { metal: 30, electronics: 5 }, build: 10, where: 'moon', tech: 'lunarind', workers: 2, draw: 3, uses: { water: 0.05 }, makes: { food: 0.3 } },
   reactor: { kind: 'reactor', name: 'Fission Reactor', icon: '☢️', about: '40 ⚡, day and night.', size: 2, cost: { metal: 120, electronics: 40 }, build: 30, where: 'both', tech: 'reactor', power: 40 },
+  fab: { kind: 'fab', name: 'Lunar Fab', icon: '💾', about: 'Grows silicon from regolith into electronics. Slow and power hungry.', size: 2, cost: { metal: 60, electronics: 10 }, build: 20, where: 'moon', tech: 'lunarlaunch', workers: 2, draw: 8, uses: { regolith: 1.5 }, makes: { electronics: 0.12 } },
 };
 export const BUILD_ORDER: BKind[] = [
   'shelter', 'bunkhouse', 'habdome', 'greenhouse', 'hydroponics', 'well', 'icedrill', 'handgen', 'wind', 'solar', 'battery', 'fuelgen', 'reactor',
-  'salvage', 'beacon', 'landfill', 'smelter', 'workshop', 'lab', 'miner', 'lsmelter', 'derrick', 'refinery', 'chem', 'airsep', 'electrolysis',
+  'salvage', 'beacon', 'landfill', 'smelter', 'workshop', 'fab', 'lab', 'miner', 'lsmelter', 'derrick', 'refinery', 'chem', 'airsep', 'electrolysis',
   'assembly', 'pad', 'tracking',
 ];
 /** Launch pad limits by level (tonnes). */
@@ -194,12 +200,13 @@ export const SITES: Record<SiteType, SiteDef> = {
 };
 
 // ---------- rocket parts ----------
-export type PartKind = 'core' | 'capsule' | 'sat' | 'science' | 'tank' | 'engine' | 'srb' | 'decoupler' | 'fairing' | 'chute' | 'escape' | 'legs' | 'cargo' | 'habitat';
+export type PartKind = 'core' | 'capsule' | 'sat' | 'science' | 'tank' | 'engine' | 'srb' | 'decoupler' | 'fairing' | 'chute' | 'escape' | 'legs' | 'cargo' | 'habitat' | 'station' | 'stationmod' | 'heatshield';
 export type PartId =
   | 'sounding' | 'probe' | 'capsule' | 'science' | 'sat_weather' | 'sat_comms' | 'sat_survey' | 'cargo' | 'habitat'
   | 'kero_xs' | 'kero_s' | 'kero_m' | 'kero_l' | 'hl_m' | 'hl_l' | 'hl_xl'
   | 'old_sparrow' | 'sparrow' | 'swift' | 'kestrel' | 'old_kestrel' | 'titan' | 'heron' | 'condor' | 'wren'
-  | 'srb_s' | 'srb_l' | 'decoupler' | 'fairing' | 'chute' | 'escape' | 'legs';
+  | 'srb_s' | 'srb_l' | 'decoupler' | 'fairing' | 'chute' | 'escape' | 'legs'
+  | 'station_core' | 'hab_ring' | 'depot_tank' | 'heatshield';
 export interface PartDef {
   id: PartId; name: string; icon: string; kind: PartKind; about: string;
   /** Dry mass, tonnes. */ mass: number;
@@ -207,6 +214,7 @@ export interface PartDef {
   fuel?: 'kero' | 'hydrolox' | 'solid';
   /** Vacuum thrust, kN. */ thrust?: number; ispSL?: number; ispVac?: number; rel?: number;
   seats?: number; guided?: boolean; aero?: boolean; cap?: number; diam: number; color: string;
+  /** Station modules: crew room and depot fuel capacity (t). */ room?: number; depot?: number;
   cost: Cost; tech?: TechId; multi?: boolean; salvaged?: boolean;
 }
 export const PARTS: Record<PartId, PartDef> = {
@@ -242,10 +250,15 @@ export const PARTS: Record<PartId, PartDef> = {
   chute: { id: 'chute', name: 'Parachute', icon: '🪂', kind: 'chute', about: 'Brings a capsule (or a sounding nose) home safely.', mass: 0.1, diam: 0.6, color: '#ff8a65', cost: { scrap: 4, metal: 1 }, tech: 'rocketry' },
   escape: { id: 'escape', name: 'Escape Tower', icon: '🗼', kind: 'escape', about: 'Pulls the crew to safety if anything goes wrong on the way up.', mass: 0.8, diam: 0.8, color: '#e95e4a', cost: { metal: 10, solid: 2 }, tech: 'solids' },
   legs: { id: 'legs', name: 'Landing Legs', icon: '🦵', kind: 'legs', about: 'Needed to land on the Moon.', mass: 0.3, diam: 2, color: '#9aa3b2', cost: { metal: 10 }, tech: 'landers' },
+  heatshield: { id: 'heatshield', name: 'Heat Shield', icon: '🔥', kind: 'heatshield', about: 'Aerobrake into Earth orbit on the way back from the Moon: 0.1 km/s instead of 3.15. Capsules have one built in.', mass: 1.2, diam: 3.5, color: '#5b4636', cost: { metal: 25, solid: 2 }, tech: 'aerobrake' },
+  station_core: { id: 'station_core', name: 'Station Core', icon: '🛰️', kind: 'station', about: 'Becomes a space station once in orbit: docking for ships, room for 4, and a 40 t fuel depot. Guided. Needs a fairing.', mass: 14, diam: 4, color: '#dfe5ee', guided: true, room: 4, depot: 40, cost: { metal: 220, electronics: 80 }, tech: 'stations' },
+  hab_ring: { id: 'hab_ring', name: 'Hab Ring', icon: '⭕', kind: 'stationmod', about: 'A station module: room for 6 more crew, who do research in orbit. Needs a fairing.', mass: 9, diam: 4, color: '#e8e2d2', room: 6, cost: { metal: 150, electronics: 40 }, tech: 'stations' },
+  depot_tank: { id: 'depot_tank', name: 'Depot Tank', icon: '⛽', kind: 'stationmod', about: 'A station module: stores 150 t of fuel in orbit. Needs a fairing.', mass: 7, diam: 4, color: '#f0c27a', depot: 150, cost: { metal: 140, electronics: 15 }, tech: 'depots' },
 };
 export const PART_ORDER: PartId[] = [
   'sounding', 'probe', 'capsule', 'science', 'sat_weather', 'sat_comms', 'sat_survey', 'cargo', 'habitat',
-  'fairing', 'chute', 'escape', 'legs', 'decoupler',
+  'station_core', 'hab_ring', 'depot_tank',
+  'fairing', 'chute', 'escape', 'legs', 'heatshield', 'decoupler',
   'kero_xs', 'kero_s', 'kero_m', 'kero_l', 'hl_m', 'hl_l', 'hl_xl',
   'old_sparrow', 'sparrow', 'swift', 'old_kestrel', 'kestrel', 'titan', 'heron', 'wren', 'condor', 'srb_s', 'srb_l',
 ];
@@ -270,4 +283,8 @@ export const GOALS: Goal[] = [
   { id: 'moonprobe', text: 'Land a probe on the Moon', hint: 'From orbit, 3.15 km/s to reach the Moon, 0.85 km/s to stop, and 1.73 km/s to land. Landing Legs, and TWR above 1 in lunar gravity.', reward: 60 },
   { id: 'colony', text: 'Found a Moon colony', hint: 'Land a Habitat Module with a crew (see the Ark example). Send more supplies on a cargo lander (the Mule).', reward: 80 },
   { id: 'grow', text: 'Grow the colony to 8 people', hint: 'More crew flights, and Hab Domes from Lunar Industry.', reward: 100 },
+  { id: 'station', text: 'Build a space station', hint: 'Research Space Stations. Launch a Station Core (inside a fairing) to orbit, then deploy it from the 🌍 Space map. See the Outpost example.', reward: 80 },
+  { id: 'moonlaunch', text: 'Launch a rocket from the Moon', hint: 'Research Lunar Launch. Build an Assembly Hall and a Launch Pad at a colony. Hydrolox fuel comes from ice at Shackleton Rim (Ice Drill + Electrolysis).', reward: 80 },
+  { id: 'lunarfuel', text: 'Deliver 30 t of Moon-made fuel to a station', hint: 'Fly a tanker (see the Ferry example) from the Moon to a station, and offload its fuel into the depot.', reward: 120 },
+  { id: 'refuel', text: 'Refuel a ship at a station', hint: 'Bring a ship to a station in the same orbit and press Refuel.', reward: 60 },
 ];

@@ -1,9 +1,10 @@
 // Ascent: menus, panels, the rocket designer, flights and the game loop.
 import {
-  BKind, BUILDINGS, BUILD_ORDER, Cost, GEAR, GOALS, Gear, PAD_MAX, PAD_UPGRADE, PARTS, PART_ORDER, PartId, RES, RES_LIST, RES_MASS, Res, SITES, SPECS,
+  BKind, BUILDINGS, BUILD_ORDER, Cost, GEAR, GOALS, Gear, PAD_UPGRADE, PARTS, PART_ORDER, PartId, RES, RES_LIST, RES_MASS, Res, SITES, SPECS,
   SiteType, TECHS, TechId, WEATHER, ZONES, costText, fmt,
 } from './data';
-import { Ascent, DV, DesignPart, EARTH, altitude, orbitOf, runToEnd, speed, stepAscent } from './physics';
+import { Ascent, DV, DesignPart, EARTH, MOON, altitude, orbitOf, runToEnd, speed, stepAscent } from './physics';
+import { EXAMPLES } from './designs';
 import { Hit, Renderer, View, drawRocket, rocketSize } from './render';
 import * as G from './sim';
 import { State } from './sim';
@@ -22,7 +23,7 @@ type SheetKind = 'build' | 'research' | 'people' | 'rockets' | 'log' | 'menu' | 
 let sheet: SheetKind | null = null;
 let hits: Hit[] = [];
 let flight: { a: Ascent; parts: DesignPart[]; siteType: SiteType; launchT: number; speed: number; endAt: number; logN: number } | null = null;
-let landing: { parts: DesignPart[]; type: SiteType; t0: number; ok: boolean; rep: G.Report } | null = null;
+let landing: { parts: DesignPart[]; type: SiteType; t0: number; ok: boolean; rep: G.Report; up?: boolean } | null = null;
 let modalOpen = false;
 let goalMin = false;
 let lastSave = 0;
@@ -291,7 +292,7 @@ function bldSheet(): [string, string] {
       out.push(`<button class="btn" data-act="designer">🏭 Open the designer</button> <button class="btn ghost" data-act="sheet" data-v="rockets">🚀 Rockets</button>`);
     }
     if (b.kind === 'pad') {
-      out.push(`<p>Holds rockets up to <b>${PAD_MAX[b.level]} t</b> (level ${b.level}).</p><button class="btn" data-act="sheet" data-v="rockets">🚀 Launch a rocket</button>`);
+      out.push(`<p>Holds rockets up to <b>${G.padMax(st)} t</b> (level ${b.level}${st.body === 'moon' ? ', in lunar gravity' : ''}).</p><button class="btn" data-act="sheet" data-v="rockets">🚀 Launch a rocket</button>`);
     }
     if (b.kind === 'pad' || b.kind === 'beacon') {
       const why = G.upgradeWhy(s!, st, b);
@@ -308,8 +309,8 @@ const perDay = (c: Cost): Cost => Object.fromEntries(Object.entries(c).map(([r, 
 function researchSheet(): [string, string] {
   const out: string[] = [];
   out.push(`<p class="dim">Labs make research points. ${s!.researching ? '' : '<b class="warn">Pick something to research: points are banked until you do.</b>'} Banked: ${Math.floor(s!.rp)}</p>`);
-  for (const era of [1, 2, 3] as const) {
-    out.push(`<h3>${['', 'Era 1: Scavenger', 'Era 2: Orbital', 'Era 3: Lunar'][era]}</h3>`);
+  for (const era of [1, 2, 3, 4] as const) {
+    out.push(`<h3>${['', 'Era 1: Scavenger', 'Era 2: Orbital', 'Era 3: Lunar', 'Era 4: Cislunar'][era]}</h3>`);
     for (const t of TECHS.filter((x) => x.era === era)) {
       const done = s!.known.includes(t.id);
       const why = G.techWhy(s!, t.id);
@@ -442,32 +443,25 @@ function rocketsSheet(): [string, string] {
   if (!G.knows(s!, 'rocketry')) return ['🚀 Rockets', '<p>Research <b>🚀 Rocketry</b> to build an Assembly Hall and a Launch Pad.</p>'];
   const hall = G.blds(st, 'assembly')[0];
   const pad = G.blds(st, 'pad')[0];
-  out.push(`<p class="dim">${hall ? '🏭 Assembly Hall ready.' : '<span class="bad">No Assembly Hall here.</span>'} ${pad ? `🚀 Pad holds ${PAD_MAX[pad.level]} t.` : '<span class="bad">No Launch Pad here.</span>'}</p>`);
+  out.push(`<p class="dim">${hall ? '🏭 Assembly Hall ready.' : '<span class="bad">No Assembly Hall here.</span>'} ${pad ? `🚀 Pad holds ${G.padMax(st)} t.` : '<span class="bad">No Launch Pad here.</span>'}</p>`);
+  if (st.body === 'moon') out.push(`<p class="dim">${G.knows(s!, 'lunarlaunch') ? '🌕 Rockets launched here go straight to lunar orbit: 1.87 km/s, no air, one sixth of the gravity. They burn Moon-made hydrolox.' : '🔒 Research <b>🌕 Lunar Launch</b> to fly rockets from the Moon.'}</p>`);
   out.push(`<button class="btn" data-act="designer" ${hall ? '' : 'disabled'}>🏭 Design a rocket</button>`);
   const rs = s!.rockets.filter((r) => r.site === st.id);
   out.push('<h3>Rockets here</h3>');
   if (!rs.length) out.push('<p class="dim">None yet. Design one, then press Build.</p>');
   for (const r of rs) {
-    const di = G.designInfo(s!, r.parts);
+    const di = st.body === 'moon' ? G.designInfo(s!, r.parts, MOON.g, false) : G.designInfo(s!, r.parts);
     out.push(`<div class="item"><span style="font-size:1.4rem">🚀</span><div class="grow"><b>${esc(r.name)}</b> <span class="dim">${di.mass.toFixed(1)} t · ${(di.dvAscent / 1000).toFixed(2)} km/s</span>
       ${r.done ? '<br><small class="good">Ready on the pad</small>' : `<div class="bar amber"><i style="width:${(r.prog / r.need) * 100}%"></i></div><small class="dim">${Math.floor(r.prog)}/${r.need} work-hours${hall && G.workers(s!, hall).length ? '' : ' · <span class="bad">add workers to the Assembly Hall</span>'}</small>`}</div>
       ${r.done ? `<button class="btn small" data-act="launch" data-v="${r.id}">Launch</button>` : ''}<button class="btn small ghost" data-act="scrap" data-v="${r.id}" title="Scrap">🗑️</button></div>`);
   }
-  if (s!.vessels.length || s!.sats.length) out.push(`<h3>In space</h3><p class="dim">${s!.vessels.length} ships, ${s!.sats.length} satellites.</p><button class="btn ghost small" data-act="space">🌍 Open the space map</button>`);
+  if (s!.vessels.length || s!.sats.length || s!.stations.length) out.push(`<h3>In space</h3><p class="dim">${s!.vessels.length} ships, ${s!.stations.length} stations, ${s!.sats.length} satellites.</p><button class="btn ghost small" data-act="space">🌍 Open the space map</button>`);
   return ['🚀 Rockets', out.join('')];
 }
 
 // ---------- the designer ----------
 interface Draft { name: string; parts: DesignPart[]; sel: number; id?: number; tab: 'parts' | 'rocket' | 'stats' }
 let draft: Draft = { name: 'New rocket', parts: [], sel: -1, tab: 'rocket' };
-const EXAMPLES: { name: string; parts: DesignPart[] }[] = [
-  { name: 'Firefly (sounding rocket)', parts: [{ p: 'sounding', n: 1 }, { p: 'science', n: 1 }, { p: 'kero_xs', n: 1 }, { p: 'old_sparrow', n: 1 }] },
-  { name: 'Lark (weather satellite)', parts: [{ p: 'sat_weather', n: 1 }, { p: 'probe', n: 1 }, { p: 'fairing', n: 1 }, { p: 'kero_m', n: 1 }, { p: 'swift', n: 1 }, { p: 'decoupler', n: 1 }, { p: 'kero_l', n: 2 }, { p: 'kestrel', n: 1 }] },
-  { name: 'Ember (crew to orbit)', parts: [{ p: 'escape', n: 1 }, { p: 'capsule', n: 1 }, { p: 'kero_m', n: 3 }, { p: 'swift', n: 2 }, { p: 'decoupler', n: 1 }, { p: 'kero_l', n: 5 }, { p: 'kestrel', n: 3 }] },
-  { name: 'Ark (Moon colony: crew of 3 and a habitat)', parts: [{ p: 'escape', n: 1 }, { p: 'capsule', n: 1 }, { p: 'habitat', n: 1 }, { p: 'fairing', n: 1 }, { p: 'legs', n: 1 }, { p: 'hl_m', n: 3 }, { p: 'wren', n: 3 }, { p: 'decoupler', n: 1 }, { p: 'hl_xl', n: 1 }, { p: 'heron', n: 3 }, { p: 'decoupler', n: 1 }, { p: 'hl_xl', n: 3 }, { p: 'condor', n: 3 }, { p: 'decoupler', n: 1 }, { p: 'kero_l', n: 24 }, { p: 'titan', n: 4 }] },
-  { name: 'Mule (Moon cargo lander, 10 t)', parts: [{ p: 'probe', n: 1 }, { p: 'cargo', n: 1 }, { p: 'fairing', n: 1 }, { p: 'legs', n: 1 }, { p: 'hl_m', n: 2 }, { p: 'wren', n: 2 }, { p: 'decoupler', n: 1 }, { p: 'hl_xl', n: 1 }, { p: 'heron', n: 4 }, { p: 'decoupler', n: 1 }, { p: 'hl_xl', n: 3 }, { p: 'condor', n: 3 }, { p: 'decoupler', n: 1 }, { p: 'kero_l', n: 26 }, { p: 'titan', n: 4 }] },
-  { name: 'Selene (Moon probe)', parts: [{ p: 'probe', n: 1 }, { p: 'science', n: 1 }, { p: 'legs', n: 1 }, { p: 'hl_m', n: 1 }, { p: 'wren', n: 1 }, { p: 'decoupler', n: 1 }, { p: 'hl_l', n: 1 }, { p: 'heron', n: 2 }, { p: 'decoupler', n: 1 }, { p: 'kero_l', n: 6 }, { p: 'kestrel', n: 4 }] },
-];
 function openDesigner(parts?: DesignPart[], name?: string, id?: number) {
   draft = { name: name ?? 'New rocket', parts: parts ? parts.map((x) => ({ ...x })) : [], sel: -1, id, tab: parts?.length ? 'rocket' : 'parts' };
   $('designer').hidden = false;
@@ -477,7 +471,8 @@ function openDesigner(parts?: DesignPart[], name?: string, id?: number) {
 function closeDesigner() { $('designer').hidden = true; modalOpen = false; }
 function renderDesigner() {
   const st = G.curSite(s!);
-  const di = G.designInfo(s!, draft.parts);
+  const onMoon = st.body === 'moon';
+  const di = onMoon ? G.designInfo(s!, draft.parts, MOON.g, false) : G.designInfo(s!, draft.parts);
   const cat = PART_ORDER.map((p) => {
     const d = PARTS[p];
     const locked = !G.knows(s!, d.tech);
@@ -485,7 +480,8 @@ function renderDesigner() {
   });
   const groups: [string, PartId[]][] = [
     ['Noses, payloads and crew', ['sounding', 'probe', 'capsule', 'science', 'sat_weather', 'sat_comms', 'sat_survey', 'cargo', 'habitat']],
-    ['Structure', ['fairing', 'chute', 'escape', 'legs', 'decoupler']],
+    ['Station modules', ['station_core', 'hab_ring', 'depot_tank']],
+    ['Structure', ['fairing', 'chute', 'escape', 'legs', 'heatshield', 'decoupler']],
     ['Tanks', ['kero_xs', 'kero_s', 'kero_m', 'kero_l', 'hl_m', 'hl_l', 'hl_xl']],
     ['Engines and boosters', ['old_sparrow', 'sparrow', 'swift', 'old_kestrel', 'kestrel', 'titan', 'heron', 'wren', 'condor', 'srb_s', 'srb_l']],
   ];
@@ -506,14 +502,16 @@ function renderDesigner() {
   if (!draft.parts.length) stackHtml = '<p class="dim">Empty. Add parts from the list: start with a nose or core at the top, then tanks, then an engine. New parts go below the selected one.</p>';
   // Stats
   const stats: string[] = [];
-  stats.push(`<div class="stagerow"><b>Whole rocket</b><span>Mass</span><span>${di.mass.toFixed(2)} t</span><span>Δv (vacuum)</span><span>${(di.dvVac / 1000).toFixed(2)} km/s</span><span>Δv (with air)</span><span>${(di.dvAscent / 1000).toFixed(2)} km/s</span><span>Launch TWR</span><span class="${di.info[0] && di.info[0].twr < 1 ? 'bad' : 'good'}">${di.info[0] ? di.info[0].twr.toFixed(2) : '-'}</span></div>`);
-  di.info.forEach((x, i) => stats.push(`<div class="stagerow"><b>Stage ${i + 1}${i === 0 ? ' (first)' : ''}</b><span>Δv</span><span>${(x.dvVac / 1000).toFixed(2)} km/s</span><span>TWR${i === 0 ? ' (sea level)' : ' (vacuum, Earth g)'}</span><span class="${x.twr < (i === 0 ? 1 : 0.5) && x.thrust > 0 ? 'bad' : ''}">${x.thrust > 0 ? x.twr.toFixed(2) : 'no engine'}</span><span>Burn time</span><span>${Math.round(x.burn)} s</span><span>Mass</span><span>${(x.m0 / 1000).toFixed(1)} → ${(x.m1 / 1000).toFixed(1)} t</span></div>`));
+  stats.push(`<div class="stagerow"><b>Whole rocket</b><span>Mass</span><span>${di.mass.toFixed(2)} t</span><span>Δv (vacuum)</span><span>${(di.dvVac / 1000).toFixed(2)} km/s</span>${onMoon ? '' : `<span>Δv (with air)</span><span>${(di.dvAscent / 1000).toFixed(2)} km/s</span>`}<span>Launch TWR${onMoon ? ' (Moon)' : ''}</span><span class="${di.info[0] && di.info[0].twr < (onMoon ? 1.1 : 1) ? 'bad' : 'good'}">${di.info[0] ? di.info[0].twr.toFixed(2) : '-'}</span></div>`);
+  di.info.forEach((x, i) => stats.push(`<div class="stagerow"><b>Stage ${i + 1}${i === 0 ? ' (first)' : ''}</b><span>Δv</span><span>${(x.dvVac / 1000).toFixed(2)} km/s</span><span>TWR${onMoon ? ' (Moon g)' : i === 0 ? ' (sea level)' : ' (vacuum, Earth g)'}</span><span class="${x.twr < (i === 0 ? 1 : 0.5) && x.thrust > 0 ? 'bad' : ''}">${x.thrust > 0 ? x.twr.toFixed(2) : 'no engine'}</span><span>Burn time</span><span>${Math.round(x.burn)} s</span><span>Mass</span><span>${(x.m0 / 1000).toFixed(1)} → ${(x.m1 / 1000).toFixed(1)} t</span></div>`));
   // Mission planner
   const lat = SITES[st.type].lat;
   const rotGain = (EARTH.rotV * (Math.cos((lat * Math.PI) / 180) - Math.cos((40 * Math.PI) / 180)));
   const leo = 9150 - rotGain;
-  const plan: [string, number][] = [['🌌 Space (100 km)', 2300], ['🛰️ Low orbit', leo], ['🌘 Moon flyby', leo + DV.tli], ['🌕 Lunar orbit', leo + DV.tli + DV.loi], ['🦵 Moon landing', leo + DV.tli + DV.loi + DV.landing]];
-  const have = draft.parts.some((x) => PARTS[x.p].guided) ? di.dvAscent : Math.min(di.dvAscent, 99999);
+  const plan: [string, number][] = onMoon
+    ? [['🌕 Lunar orbit', DV.ascentMoon], ['🌍 Earth orbit (heat shield)', DV.ascentMoon + DV.tei + 100], ['🦵 Lunar orbit and land again', DV.ascentMoon + DV.landing], ['🌍 Earth orbit (no shield)', DV.ascentMoon + DV.tei + DV.tli]]
+    : [['🌌 Space (100 km)', 2300], ['🛰️ Low orbit', leo], ['🌘 Moon flyby', leo + DV.tli], ['🌕 Lunar orbit', leo + DV.tli + DV.loi], ['🦵 Moon landing', leo + DV.tli + DV.loi + DV.landing]];
+  const have = onMoon ? di.dvVac : di.dvAscent;
   stats.push(`<h4>Mission planner <span class="dim">(Δv needed from ${esc(st.name)})</span></h4>`);
   for (const [lbl, need] of plan) {
     const f = Math.min(1, have / need);
@@ -526,11 +524,11 @@ function renderDesigner() {
   }
   stats.push(`<h4>Cost</h4><p>${costText(di.cost) || '-'}<br><span class="dim">${di.hours} work-hours to assemble</span><br><span class="dim">Fuel per launch: ${costText(di.prop) || 'none'}</span></p>`);
   const pad = G.blds(st, 'pad')[0];
-  if (pad && di.mass > PAD_MAX[pad.level]) stats.push(`<p class="bad">Too heavy for this pad (${PAD_MAX[pad.level]} t).</p>`);
+  if (pad && di.mass > G.padMax(st)) stats.push(`<p class="bad">Too heavy for this pad (${G.padMax(st)} t).</p>`);
   if (di.problems.length) stats.push(`<ul class="problems">${di.problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>`);
   if (di.locked.length) stats.push(`<p class="bad">Not researched: ${di.locked.map((p) => PARTS[p].name).join(', ')}</p>`);
   const orderWhy = G.orderWhy(s!, st.id, draft.parts);
-  const examples = EXAMPLES.filter((e) => e.parts.every((x) => G.knows(s!, PARTS[x.p].tech)));
+  const examples = EXAMPLES.filter((e) => !!e.moon === onMoon && e.parts.every((x) => G.knows(s!, PARTS[x.p].tech)));
   $('designer').innerHTML = `<header><h2>🏭 Assembly Hall</h2><input id="d-name" value="${esc(draft.name)}" maxlength="40">
     <select id="d-load"><option value="">Load design…</option>${s!.designs.map((d) => `<option value="d${d.id}">${esc(d.name)}</option>`).join('')}${examples.length ? `<optgroup label="Examples">${examples.map((e, i) => `<option value="e${i}">${esc(e.name)}</option>`).join('')}</optgroup>` : ''}</select>
     <button class="btn small ghost" data-act="d-new">New</button><button class="btn small ghost" data-act="d-save">💾 Save</button>
@@ -618,7 +616,7 @@ function openLaunch(rocketId: number) {
   const r = s!.rockets.find((x) => x.id === rocketId);
   if (!r) return;
   const di = G.designInfo(s!, r.parts);
-  ld = { rocketId, target: di.guided ? 'orbit' : 'sub', crew: new Set(), cargo: {}, turn: 'normal', altKm: 150 };
+  ld = { rocketId, target: di.guided || G.site(s!, r.site).body === 'moon' ? 'orbit' : 'sub', crew: new Set(), cargo: {}, turn: 'normal', altKm: 150 };
   modalOpen = true;
   renderLaunch();
 }
@@ -626,26 +624,27 @@ function renderLaunch() {
   if (!ld) return;
   const r = s!.rockets.find((x) => x.id === ld!.rocketId)!;
   const st = G.site(s!, r.site);
-  const di = G.designInfo(s!, r.parts);
+  const moon = st.body === 'moon';
+  const di = moon ? G.designInfo(s!, r.parts, MOON.g, false, ld.cargo) : G.designInfo(s!, r.parts);
   const opts: G.LaunchOpts = { target: ld.target, crew: [...ld.crew], cargo: ld.cargo, turn: ld.turn, altKm: ld.altKm };
   const chk = G.launchCheck(s!, r.id, opts);
   const w = WEATHER[st.weather];
   const crewList = G.people(s!, st.id).filter((p) => G.healthy(s!, p) && (p.job.t === 'idle' || p.job.t === 'work'));
   const load = G.cargoT(ld.cargo);
   const html = `<h2><span class="big">🚀</span> Launch ${esc(r.name)}</h2>
-    <p class="dim">${di.mass.toFixed(1)} t · Δv ${(di.dvAscent / 1000).toFixed(2)} km/s · TWR ${di.info[0]?.twr.toFixed(2)} · from ${esc(st.name)} (${SITES[st.type].lat}° latitude)</p>
-    <div class="box">${w.icon} <b>${w.name}</b>: ${esc(w.about)}${G.hasSat(s!, 'weather') ? `<br><span class="dim">Forecast: ${WEATHER[st.wNext].icon} ${WEATHER[st.wNext].name} in ${Math.max(1, Math.round(st.wUntil - s!.t))}h</span>` : ''}</div>
-    <div class="field"><label>Mission</label><div class="opts">
+    <p class="dim">${di.mass.toFixed(1)} t · Δv ${((moon ? di.dvVac : di.dvAscent) / 1000).toFixed(2)} km/s · TWR ${di.info[0]?.twr.toFixed(2)}${moon ? ' (Moon)' : ''} · from ${esc(st.name)}${moon ? '' : ` (${SITES[st.type].lat}° latitude)`}</p>
+    ${moon ? `<div class="box">🌕 <b>To lunar orbit.</b> No air and no weather: the climb takes ${(DV.ascentMoon / 1000).toFixed(2)} km/s. From orbit, dock at a station, head for Earth, or land again.</div>` : `<div class="box">${w.icon} <b>${w.name}</b>: ${esc(w.about)}${G.hasSat(s!, 'weather') ? `<br><span class="dim">Forecast: ${WEATHER[st.wNext].icon} ${WEATHER[st.wNext].name} in ${Math.max(1, Math.round(st.wUntil - s!.t))}h</span>` : ''}</div>`}
+    ${moon ? '' : `<div class="field"><label>Mission</label><div class="opts">
       <button class="${ld.target === 'sub' ? 'on' : ''}" data-act="l-target" data-v="sub">🌌 Straight up (suborbital)</button>
       <button class="${ld.target === 'orbit' ? 'on' : ''}" data-act="l-target" data-v="orbit" ${di.guided ? '' : 'disabled'}>🛰️ Orbit</button></div></div>
     ${ld.target === 'orbit' ? `<div class="field"><label>Orbit height</label><div class="opts">${[120, 150, 200, 300].map((a) => `<button class="${ld!.altKm === a ? 'on' : ''}" data-act="l-alt" data-v="${a}">${a} km</button>`).join('')}</div></div>
-    <div class="field"><label>Ascent profile</label><div class="opts">${(Object.keys(G.TURNS) as G.Turn[]).map((t) => `<button class="${ld!.turn === t ? 'on' : ''}" data-act="l-turn" data-v="${t}" title="${esc(G.TURNS[t].about)}">${G.TURNS[t].name}</button>`).join('')}</div><small class="dim">${esc(G.TURNS[ld.turn].about)}</small></div>` : ''}
+    <div class="field"><label>Ascent profile</label><div class="opts">${(Object.keys(G.TURNS) as G.Turn[]).map((t) => `<button class="${ld!.turn === t ? 'on' : ''}" data-act="l-turn" data-v="${t}" title="${esc(G.TURNS[t].about)}">${G.TURNS[t].name}</button>`).join('')}</div><small class="dim">${esc(G.TURNS[ld.turn].about)}</small></div>` : ''}`}
     ${di.seats ? `<div class="field"><label>Crew (${ld.crew.size}/${di.seats} seats)</label>${crewList.map((p) => `<label class="chk"><input type="checkbox" data-act="l-crew" data-v="${p.id}" ${ld!.crew.has(p.id) ? 'checked' : ''}> ${SPECS[p.spec].icon} ${esc(p.name)} <span class="dim">${p.spec !== 'none' ? SPECS[p.spec].name : ''}</span></label>`).join('') || '<p class="dim">Nobody is free.</p>'}</div>` : ''}
     ${di.cargoCap ? `<div class="field"><label>Cargo (${load.toFixed(1)}/${di.cargoCap} t)</label>${(['food', 'metal', 'electronics', 'water', 'lox', 'lh2', 'scrap'] as Res[]).map((rr) => `<div class="row" style="margin:3px 0"><span style="width:180px">${RES[rr].icon} ${RES[rr].name} <span class="dim">${RES_MASS[rr] * 1000} kg</span></span><input type="number" min="0" value="${ld!.cargo[rr] ?? 0}" data-lcargo="${rr}" style="width:80px"> <span class="dim">have ${fmt(st.res[rr])}</span></div>`).join('')}</div>` : ''}
     <p class="dim">Fuel: ${(Object.entries(chk.prop) as [Res, number][]).map(([rr, n]) => `<span class="${st.res[rr] >= n ? '' : 'bad'}">${RES[rr].icon}${fmt(n)}</span>`).join(' ') || 'none'}</p>
     ${chk.errors.length ? `<ul class="errs">${chk.errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}
     ${chk.warnings.length ? `<ul class="warns">${chk.warnings.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}
-    <div class="actions"><button class="btn ghost" data-act="l-cancel">Cancel</button><button class="btn" data-act="l-go" ${chk.errors.length ? 'disabled' : ''}>${w.launchRisk > 0 ? '⚠️ Launch anyway' : '🚀 Launch'}</button></div>`;
+    <div class="actions"><button class="btn ghost" data-act="l-cancel">Cancel</button><button class="btn" data-act="l-go" ${chk.errors.length ? 'disabled' : ''}>${!moon && w.launchRisk > 0 ? '⚠️ Launch anyway' : '🚀 Launch'}</button></div>`;
   showCard(html);
   $('card').querySelectorAll<HTMLInputElement>('[data-lcargo]').forEach((inp) => inp.addEventListener('change', () => { ld!.cargo[inp.dataset.lcargo as Res] = Math.max(0, Number(inp.value) || 0); renderLaunch(); }));
 }
@@ -654,6 +653,21 @@ function doLaunch() {
   const r = s!.rockets.find((x) => x.id === ld!.rocketId)!;
   const st = G.site(s!, r.site);
   const parts = r.parts.map((x) => ({ ...x }));
+  if (st.body === 'moon') {
+    const rep = G.moonLaunch(s!, r.id, { target: 'orbit', crew: [...ld.crew], cargo: ld.cargo, turn: ld.turn, altKm: 100 });
+    if (typeof rep === 'string') { toast(rep); return; }
+    ld = null;
+    closeCard();
+    closeSheet();
+    s!.reports = s!.reports.filter((x) => x !== rep);
+    landing = { parts, type: st.type, t0: performance.now(), ok: rep.good, rep, up: true };
+    modalOpen = true;
+    document.querySelector('.top')!.setAttribute('hidden', '');
+    $('dock').hidden = true;
+    engine(0.6);
+    sfx('stage');
+    return;
+  }
   const a = G.beginLaunch(s!, r.id, { target: ld.target, crew: [...ld.crew], cargo: ld.cargo, turn: ld.turn, altKm: ld.altKm });
   if (typeof a === 'string') { toast(a); return; }
   ld = null;
@@ -735,7 +749,8 @@ function spaceSheet(): [string, string] {
   for (const v of s!.vessels) {
     const dv = G.vesselDv(v);
     const sel = v.id === view.spaceSel;
-    const where = v.loc === 'leo' ? '🌍 Low Earth orbit' : v.loc === 'llo' ? '🌕 Lunar orbit' : `➡️ To the Moon: arriving in ${Math.max(0, Math.ceil(v.t1 - s!.t))}h`;
+    const where = v.loc === 'leo' ? '🌍 Low Earth orbit' : v.loc === 'llo' ? '🌕 Lunar orbit' : `➡️ To ${v.dir === 'in' ? 'Earth orbit' : 'the Moon'}: arriving in ${Math.max(0, Math.ceil(v.t1 - s!.t))}h`;
+    const stnHere = v.loc !== 'transfer' ? G.stationAt(s!, v.loc) : undefined;
     const live = G.liveParts(v);
     out.push(`<div class="box" style="${sel ? 'border-color:var(--accent)' : ''}" data-act="v-sel" data-v="${v.id}"><b>🚀 ${esc(v.name)}</b><br><span class="dim">${where} · Δv ${(dv / 1000).toFixed(2)} km/s${v.crew.length ? ` · crew: ${v.crew.map((id) => esc(G.survivor(s!, id).name)).join(', ')}` : ''}</span><br><small class="dim">${live.map((x) => PARTS[x.p].icon).join(' ')}${Object.keys(v.cargo).length ? ` · cargo ${costText(v.cargo)}` : ''}</small>`);
     if (sel) {
@@ -744,15 +759,50 @@ function spaceSheet(): [string, string] {
         const tw = G.transferWhy(s!, v);
         acts.push(`<button class="btn small" data-act="v-transfer" data-v="${v.id}" ${tw.why ? 'disabled' : ''}>🌕 Go to the Moon (${(DV.tli / 1000).toFixed(2)} km/s)</button>${tw.why ? `<br><small class="bad">${esc(tw.why)}</small>` : tw.warn ? `<br><small class="warn">${esc(tw.warn)}</small>` : ''}`);
       }
-      if (v.loc === 'llo') acts.push(`<button class="btn small" data-act="v-land" data-v="${v.id}">🦵 Land…</button>`);
+      if (v.loc === 'llo') {
+        acts.push(`<button class="btn small" data-act="v-land" data-v="${v.id}">🦵 Land…</button>`);
+        const why = G.toEarthWhy(s!, v);
+        acts.push(`<button class="btn small ghost" data-act="v-toearth" data-v="${v.id}" ${why ? 'disabled' : ''}>🌍 Fly to Earth orbit (${(G.earthOrbitDv(v) / 1000).toFixed(2)} km/s)</button>${why ? `<br><small class="bad">${esc(why)}</small>` : ''}`);
+      }
+      if (G.liveParts(v).some((x) => ['station', 'stationmod'].includes(PARTS[x.p].kind))) {
+        const why = G.deployWhy(s!, v);
+        acts.push(`<button class="btn small" data-act="v-deploy" data-v="${v.id}" ${why ? 'disabled' : ''}>🛰️ ${stnHere ? `Attach modules to ${esc(stnHere.name)}` : 'Deploy the station'}</button>${why ? `<br><small class="bad">${esc(why)}</small>` : ''}`);
+      }
+      if (stnHere) {
+        const rw = G.refuelWhy(s!, v);
+        const sp = G.tankSpace(v);
+        acts.push(`<div class="dim" style="margin-top:4px">Docked at <b>${esc(stnHere.name)}</b></div>`);
+        acts.push(`<button class="btn small" data-act="v-refuel" data-v="${v.id}" ${rw ? 'disabled' : ''}>⛽ Refuel (room for ${(sp.kero + sp.hydrolox).toFixed(1)} t)</button>${rw ? `<small class="dim">${esc(rw)}</small>` : ''}`);
+        const keep = v.loc === 'llo' && G.vesselHas(v, 'legs') ? DV.landing + 150 : 0;
+        const spare = G.offloadable(s!, v, keep);
+        const ow = G.offloadWhy(s!, v, keep);
+        if (spare >= 0.05 || !keep) acts.push(`<button class="btn small ghost" data-act="v-offload" data-v="${v.id}" data-k="${keep}" ${ow ? 'disabled' : ''}>⛽ Offload ${spare.toFixed(1)} t of fuel${keep ? ', keeping enough to land' : ''}</button>${ow ? `<small class="dim">${esc(ow)}</small>` : ''}`);
+        if (keep) { const all = G.offloadable(s!, v, 0); acts.push(`<button class="btn small ghost" data-act="v-offload" data-v="${v.id}" data-k="0" ${G.offloadWhy(s!, v, 0) ? 'disabled' : ''}>⛽ Offload all ${all.toFixed(1)} t</button>`); }
+        if (v.cargo.food) acts.push(`<button class="btn small ghost" data-act="v-food" data-v="${v.id}">🥕 Unload ${fmt(v.cargo.food)} food</button>`);
+        for (const id of v.crew) acts.push(`<button class="btn small ghost" data-act="v-crew" data-v="${v.id}" data-p="${id}" data-to="1">👤 ${esc(G.survivor(s!, id).name)}: move aboard the station</button>`);
+        for (const id of stnHere.crew) acts.push(`<button class="btn small ghost" data-act="v-crew" data-v="${v.id}" data-p="${id}" data-to="0">👤 ${esc(G.survivor(s!, id).name)}: board this ship</button>`);
+      }
       if (G.vesselHas(v, 'capsule') && v.loc !== 'transfer') {
         const why = G.returnWhy(s!, v);
         acts.push(`<button class="btn small ghost" data-act="v-return" data-v="${v.id}" ${why ? 'disabled' : ''}>🪂 Return to Earth</button>${why ? `<br><small class="bad">${esc(why)}</small>` : ''}`);
       }
-      if (!v.crew.length && v.loc === 'leo') acts.push(`<button class="btn small ghost" data-act="v-deorbit" data-v="${v.id}">🔥 Deorbit</button>`);
+      if (!v.crew.length && v.loc !== 'transfer') acts.push(`<button class="btn small ghost" data-act="v-deorbit" data-v="${v.id}">🔥 ${v.loc === 'leo' ? 'Deorbit' : 'Crash it into the Moon'}</button>`);
       out.push(`<div style="margin-top:8px;display:flex;flex-direction:column;gap:6px;align-items:flex-start">${acts.join('')}</div>`);
     }
     out.push('</div>');
+  }
+  if (s!.stations.length) {
+    out.push('<h3>Stations</h3>');
+    for (const stn of s!.stations) {
+      const depot = G.stationDepot(stn);
+      const fuel = G.stationFuel(stn);
+      const mods = (Object.entries(stn.mods) as [PartId, number][]).map(([p, n]) => `${PARTS[p].icon}${n > 1 ? '×' + n : ''}`).join(' ');
+      out.push(`<div class="box"><b>🛰️ ${esc(stn.name)}</b> <span class="dim">${stn.loc === 'leo' ? '🌍 Low Earth orbit' : '🌕 Lunar orbit'}</span><br>
+        <small class="dim">${mods} · crew ${stn.crew.length}/${G.stationRoom(stn)}${stn.crew.length ? `: ${stn.crew.map((id) => esc(G.survivor(s!, id).name)).join(', ')}` : ''} · 🥕 ${fmt(stn.food)}</small>
+        <div class="dim" style="margin-top:4px">⛽ Depot ${fuel.toFixed(1)} / ${depot} t${fuel > 0.05 ? ` <small>(${stn.fuel.hydrolox.toFixed(1)} hydrolox, ${stn.fuel.kero.toFixed(1)} kerosene)</small>` : ''}</div>
+        <div class="bar"><i style="width:${depot ? Math.min(100, (fuel / depot) * 100) : 0}%"></i></div>
+        ${stn.crew.length ? `<small class="dim">The crew do research in orbit${stn.food <= 0 ? ', <span class="bad">but they are out of food</span>' : ''}.</small>` : '<small class="dim">Ships in the same orbit can dock: select one above to refuel, offload or move crew.</small>'}</div>`);
+    }
   }
   if (s!.sats.length) out.push(`<h3>Satellites</h3>${s!.sats.map((x) => `<div class="dim">${x.kind === 'weather' ? '🌦️' : x.kind === 'comms' ? '📶' : '🔭'} ${x.name}</div>`).join('')}`);
   const cols = s!.sites.filter((x) => x.body === 'moon');
@@ -795,7 +845,7 @@ function doLand(vId: number, t: 'mare' | 'pole') {
 function landingFrame() {
   const L = landing!;
   const f = Math.min(1, (performance.now() - L.t0) / 5000);
-  R.drawLanding(L.parts, L.type, f, L.ok, view.now);
+  R.drawLanding(L.parts, L.type, f, L.ok, view.now, L.up);
   if (f > 0.8) engine(0);
   if (!L.ok && f > 0.82 && f < 0.84) sfx('boom');
   if (f >= 1) {
@@ -804,7 +854,8 @@ function landingFrame() {
     $('dock').hidden = false;
     modalOpen = false;
     const col = s!.sites.find((x) => x.type === L.type && x.body === 'moon');
-    if (L.ok && col) { s!.cur = col.id; view.mode = 'site'; centreOnCamp(); }
+    if (L.up) { if (L.ok) enterSpace(); else view.mode = 'site'; }
+    else if (L.ok && col) { s!.cur = col.id; view.mode = 'site'; centreOnCamp(); }
     else view.mode = 'space';
     showReport(L.rep);
     refreshUi(true);
@@ -890,6 +941,12 @@ document.addEventListener('click', (e) => {
     case 'v-return': err = G.returnHome(s!, Number(v)); break;
     case 'v-deorbit': if (confirm('Deorbit this ship? It will burn up.')) G.deorbit(s!, Number(v)); break;
     case 'v-land': landDialog(Number(v)); return;
+    case 'v-toearth': err = G.toEarthOrbit(s!, Number(v)); if (!err) sfx('good'); break;
+    case 'v-deploy': err = G.deployStation(s!, Number(v)); if (!err) sfx('good'); break;
+    case 'v-refuel': err = G.refuel(s!, Number(v)); if (!err) sfx('build'); break;
+    case 'v-offload': err = G.offloadFuel(s!, Number(v), Number(el.dataset.k)); if (!err) sfx('build'); break;
+    case 'v-food': err = G.unloadFood(s!, Number(v)); break;
+    case 'v-crew': err = G.moveCrew(s!, Number(v), Number(el.dataset.p), el.dataset.to === '1'); break;
     case 'v-land-go': doLand(Number(v), el.dataset.t as 'mare' | 'pole'); return;
     case 'card-close': closeCard(); return;
     case 'save': G.save(s!); toast('💾 Saved.'); break;
@@ -935,6 +992,7 @@ canvas.addEventListener('pointerup', (e) => {
   if (view.mode === 'space') {
     const h = hits.find((x) => x.kind === 'vessel' && Math.hypot(x.x - e.clientX, x.y - e.clientY) < x.r);
     if (h) { view.spaceSel = h.id; openSheet('space'); }
+    else if (hits.some((x) => x.kind === 'station' && Math.hypot(x.x - e.clientX, x.y - e.clientY) < x.r)) openSheet('space');
     return;
   }
   const st = G.curSite(s);

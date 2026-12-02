@@ -8,7 +8,7 @@ export interface View {
   mode: Mode; w: number; h: number; camX: number; sel: number | null; ghost: { kind: BKind; x: number; ok: boolean } | null;
   now: number; spaceSel: number | null; hidePeople?: boolean; padRight?: number;
 }
-export interface Hit { kind: 'vessel' | 'sat' | 'moon' | 'earth' | 'colony'; id: number; x: number; y: number; r: number }
+export interface Hit { kind: 'vessel' | 'sat' | 'moon' | 'earth' | 'colony' | 'station'; id: number; x: number; y: number; r: number }
 
 const TAU = Math.PI * 2;
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -41,6 +41,9 @@ export function partHeight(p: PartId): number {
     case 'chute': return 0.45;
     case 'escape': return 3.2;
     case 'legs': return 0.6;
+    case 'station': return 7;
+    case 'stationmod': return p === 'hab_ring' ? 4 : 5;
+    case 'heatshield': return 0.5;
   }
   return 1;
 }
@@ -215,6 +218,31 @@ function drawPart(c: CanvasRenderingContext2D, p: PartId, n: number, cx: number,
       c.fillStyle = '#e95e4a'; c.fillRect(cx - w * 0.15, y1 + h * 0.1, w * 0.3, h * 0.3);
       c.beginPath(); c.moveTo(cx - w * 0.15, y1 + h * 0.1); c.lineTo(cx, y1); c.lineTo(cx + w * 0.15, y1 + h * 0.1); c.fill();
       c.lineWidth = 1;
+      break;
+    }
+    case 'station': {
+      cyl(c, cx, y0, y1 + h * 0.12, w * 0.8, d.color);
+      c.fillStyle = '#c9d2e0'; c.beginPath(); c.moveTo(cx - w * 0.4, y1 + h * 0.12); c.lineTo(cx - w * 0.15, y1); c.lineTo(cx + w * 0.15, y1); c.lineTo(cx + w * 0.4, y1 + h * 0.12); c.fill();
+      c.fillStyle = '#1e3a7a';
+      c.fillRect(cx - w * 0.5, y1 + h * 0.25, w * 0.1, h * 0.55);
+      c.fillRect(cx + w * 0.4, y1 + h * 0.25, w * 0.1, h * 0.55);
+      c.fillStyle = '#3fd0ff'; for (let i = 0; i < 3; i++) c.fillRect(cx - w * 0.25 + i * w * 0.2, y1 + h * 0.45, w * 0.1, h * 0.06);
+      break;
+    }
+    case 'stationmod': {
+      if (p === 'hab_ring') {
+        cyl(c, cx, y0, y1, w * 0.5, '#cfd5de');
+        c.fillStyle = d.color; c.beginPath(); c.ellipse(cx, (y0 + y1) / 2, w / 2, h * 0.32, 0, 0, TAU); c.fill();
+        c.fillStyle = '#ffd36a'; for (let i = 0; i < 4; i++) { c.beginPath(); c.arc(cx - w * 0.3 + i * w * 0.2, (y0 + y1) / 2, w * 0.04, 0, TAU); c.fill(); }
+      } else {
+        cyl(c, cx, y0, y1, w * 0.9, d.color);
+        c.fillStyle = 'rgba(0,0,0,.2)'; c.fillRect(cx - w * 0.45, y1 + h * 0.48, w * 0.9, h * 0.04);
+      }
+      break;
+    }
+    case 'heatshield': {
+      c.fillStyle = d.color; c.beginPath(); c.ellipse(cx, y1 + h * 0.3, w / 2, h * 0.7, 0, 0, Math.PI); c.fill();
+      c.fillRect(cx - w / 2, y1, w, h * 0.3);
       break;
     }
     case 'legs': {
@@ -1077,6 +1105,19 @@ export class Renderer {
       c.fillStyle = '#1e3a7a'; c.fillRect(x - 8, y - 1, 4, 2); c.fillRect(x + 4, y - 1, 4, 2);
       hits.push({ kind: 'sat', id: sat.id, x, y, r: 10 });
     }
+    // Stations
+    for (const stn of s.stations) {
+      const a = stn.phase + v.now * (stn.loc === 'leo' ? 0.25 : 0.6);
+      const cx = stn.loc === 'leo' ? ex : mx, cy = stn.loc === 'leo' ? ey : my;
+      const rr = stn.loc === 'leo' ? rLeo : rLlo;
+      const x = cx + Math.cos(a) * rr, y = cy - Math.sin(a) * rr;
+      c.fillStyle = '#1e3a7a'; c.fillRect(x - 12, y - 2, 24, 4);
+      c.fillStyle = '#dfe5ee'; c.fillRect(x - 3, y - 6, 6, 12);
+      c.strokeStyle = '#e8e2d2'; c.beginPath(); c.arc(x, y, 5, 0, TAU); c.stroke();
+      c.fillStyle = 'rgba(126,231,135,.9)'; c.font = '11px system-ui'; c.textAlign = 'center';
+      c.fillText(stn.name, x, y + 18);
+      hits.push({ kind: 'station', id: stn.id, x, y, r: 14 });
+    }
     // Vessels
     for (const ves of s.vessels) {
       let x = 0, y = 0;
@@ -1098,7 +1139,8 @@ export class Renderer {
         c.strokeStyle = 'rgba(255,179,71,.45)'; c.setLineDash([4, 4]);
         c.beginPath(); c.ellipse(0, 0, semi, semi * 0.32, 0, Math.PI, TAU); c.stroke(); c.setLineDash([]);
         c.restore();
-        const E = Math.PI + Math.PI * (1 - Math.cos(f * Math.PI)) / 2;
+        const ff = ves.dir === 'in' ? 1 - f : f;
+        const E = Math.PI + Math.PI * (1 - Math.cos(ff * Math.PI)) / 2;
         const lx = Math.cos(E) * semi, ly = Math.sin(E) * semi * 0.32;
         x = ccx + lx * Math.cos(rot) - ly * Math.sin(rot);
         y = ccy + lx * Math.sin(rot) + ly * Math.cos(rot);
@@ -1116,7 +1158,7 @@ export class Renderer {
   }
 
   // ===== landing =====
-  drawLanding(parts: DesignPart[], type: SiteType, f: number, ok: boolean, now: number) {
+  drawLanding(parts: DesignPart[], type: SiteType, f: number, ok: boolean, now: number, up = false) {
     const c = this.c;
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     c.fillStyle = '#020309'; c.fillRect(0, 0, this.w, this.h);
@@ -1131,9 +1173,18 @@ export class Renderer {
     const k = clamp((this.h * 0.22) / sz.h, 2, 40);
     const descent = Math.min(1, f / 0.85);
     const ease = 1 - Math.pow(1 - descent, 2.2);
-    const y = lerp(-sz.h * k, gy, ok ? ease : Math.min(1, descent * 1.15));
+    const y = up ? lerp(gy, -sz.h * k * 1.2, Math.pow(Math.max(0, f - 0.12) / 0.88, 2.2)) : lerp(-sz.h * k, gy, ok ? ease : Math.min(1, descent * 1.15));
     const cx = this.w / 2;
-    if (ok || f < 0.82) {
+    if (up) {
+      c.save(); c.translate(cx, y);
+      const plumes = drawRocket(c, parts, 0, 0, k, { flame: 1 });
+      if (ok || f < 0.3) drawPlumes(c, plumes, f < 0.12 ? f / 0.12 : 1, 1, now);
+      c.restore();
+      if (f < 0.5) {
+        c.fillStyle = `rgba(200,190,170,${0.4 * (1 - f * 2)})`;
+        for (let i = 0; i < 24; i++) { const a = hash(i) * Math.PI; const rr = (f + 0.1) * this.w * 0.7 * hash(i + 4); c.beginPath(); c.arc(cx + Math.cos(a) * rr * (i % 2 ? 1 : -1), gy - Math.sin(a) * rr * 0.08, 3 + hash(i) * 6, 0, TAU); c.fill(); }
+      }
+    } else if (ok || f < 0.82) {
       c.save(); c.translate(cx, y);
       const plumes = drawRocket(c, parts, 0, 0, k, { flame: 1 });
       if (f < 0.86) drawPlumes(c, plumes, 0.6 + 0.4 * (1 - descent), 1, now);
