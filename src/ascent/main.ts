@@ -3,7 +3,7 @@ import {
   BKind, BUILDINGS, BUILD_ORDER, Cost, GEAR, GOALS, Gear, PAD_UPGRADE, PARTS, PART_ORDER, PartId, RES, RES_LIST, RES_MASS, Res, SITES, SPECS,
   SiteType, TECHS, TechId, WEATHER, ZONES, costText, fmt,
 } from './data';
-import { Ascent, DV, DesignPart, EARTH, LFUELS, FUEL_NAME, MARS_DV, PLANETS, Planet, altitude, orbitOf, runToEnd, speed, stepAscent } from './physics';
+import { Ascent, DV, DesignPart, EARTH, LFUELS, FUEL_NAME, MARS_DV, PLANETS, Planet, abortAscent, altitude, giveControl, orbitOf, runToEnd, speed, stageNow, stepAscent, takeControl } from './physics';
 import { EXAMPLES } from './designs';
 import { Hit, Renderer, View, drawRocket, rocketSize } from './render';
 import * as G from './sim';
@@ -22,7 +22,9 @@ let buildKind: BKind | null = null;
 type SheetKind = 'build' | 'research' | 'people' | 'rockets' | 'log' | 'menu' | 'bld' | 'exp' | 'space' | 'newsite';
 let sheet: SheetKind | null = null;
 let hits: Hit[] = [];
-let flight: { a: Ascent; parts: DesignPart[]; siteType: SiteType; launchT: number; speed: number; endAt: number; logN: number } | null = null;
+let flight: { a: Ascent; parts: DesignPart[]; siteType: SiteType; launchT: number; speed: number; endAt: number; logN: number; ctlKey: string } | null = null;
+/** Steering held down (-1 towards straight up, 1 towards flat), from the on-screen buttons or the keyboard. */
+let steer = 0;
 let landing: { parts: DesignPart[]; type: SiteType; t0: number; ok: boolean; rep: G.Report; up?: boolean } | null = null;
 let modalOpen = false;
 let goalMin = false;
@@ -711,8 +713,10 @@ function doLaunch() {
   ld = null;
   closeCard();
   closeSheet();
-  flight = { a, parts, siteType: st.type, launchT: s!.t, speed: 1, endAt: 0, logN: 0 };
+  flight = { a, parts, siteType: st.type, launchT: s!.t, speed: 1, endAt: 0, logN: -1, ctlKey: '' };
+  steer = 0;
   R.resetFlight();
+  $('hud').innerHTML = '<div class="tele" id="tele"></div><div class="hudlog" id="hudlog"></div><div class="hudctl" id="hudctl"></div><div class="pilot" id="pilot"></div>';
   $('hud').hidden = false;
   document.querySelector('.top')!.setAttribute('hidden', '');
   $('dock').hidden = true;
@@ -726,6 +730,7 @@ function flightFrame(dt: number) {
   if (a.mode !== 'done') {
     const prevStage = a.stage;
     const prevLog = a.log.length;
+    if (a.manual && steer) a.manual.pitch = Math.max(-0.6, Math.min(2.4, a.manual.pitch + steer * 0.6 * dt));
     stepAscent(a, dt * f.speed);
     if (a.stage !== prevStage) sfx('stage');
     for (let i = prevLog; i < a.log.length; i++) if (a.log[i].kind === 'fail') sfx('bad');
@@ -741,20 +746,56 @@ function flightFrame(dt: number) {
     showReport(rep);
   }
 }
+/** What the autopilot's gravity turn would aim for at this height (radians from straight up). */
+function autoPitch(a: Ascent) {
+  const f = Math.max(0, Math.min(1, (altitude(a) - a.cfg.turnStart) / (a.cfg.turnEnd - a.cfg.turnStart)));
+  return (Math.PI / 2) * Math.pow(f, 0.62);
+}
+const deg = (r: number) => Math.round((r * 180) / Math.PI);
 function hud() {
-  const a = flight!.a;
+  const f = flight!;
+  const a = f.a;
   const alt = altitude(a);
   const o = orbitOf(a.x, a.y, a.vx, a.vy, EARTH);
   const t = Math.floor(a.t);
   const km = (m: number) => (Number.isFinite(m) ? `${(m / 1000).toFixed(1)} km` : '∞');
-  const log = a.log.slice(-5).map((l) => `<div class="${l.kind ?? ''}">T+${Math.floor(l.t)}s ${esc(l.text)}</div>`).join('');
-  $('hud').innerHTML = `<div class="tele"><span>Time</span><span>T+${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}</span>
+  $('tele').innerHTML = `<span>Time</span><span>T+${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}</span>
     <span>Altitude</span><span>${km(alt)}</span><span>${alt < 30_000 ? 'Speed (over ground)' : 'Speed (orbital)'}</span><span>${Math.round(alt < 30_000 ? surfaceSpeed(a) : speed(a))} m/s</span>
-    <span>Apoapsis</span><span>${o.ap > 0 ? km(o.ap) : '-'}</span><span>Periapsis</span><span>${o.pe > -EARTH.radius * 0.95 ? km(o.pe) : '-'}</span>
+    <span>Apoapsis</span><span>${o.ap > 0 ? km(o.ap) : '-'}</span><span>Periapsis</span><span class="${o.pe > EARTH.atmoTop ? 'good' : ''}">${o.pe > -EARTH.radius * 0.95 ? km(o.pe) : '-'}</span>
+    <span>Pitch</span><span>${deg(a.pitch)}°${a.pitch < 0.05 ? ' (up)' : Math.abs(a.pitch - Math.PI / 2) < 0.05 ? ' (flat)' : ''}</span>
     <span>Stage</span><span>${a.stage + 1}/${a.cfg.stages.length}</span><span>Throttle</span><span>${a.thrusting ? Math.round(a.throttle * 100) + '%' : 'off'}</span>
-    <span>Air pressure (Q)</span><span class="${a.q > a.cfg.qLimit * 0.75 ? 'bad' : ''}">${(a.q / 1000).toFixed(1)} kPa</span><span>Δv used</span><span>${(a.dvUsed / 1000).toFixed(2)} km/s</span></div>
-    <div class="hudlog">${log}</div>
-    <div class="hudctl">${[1, 4, 16, 64].map((v) => `<button class="${flight!.speed === v ? 'on' : ''}" data-act="f-speed" data-v="${v}">${v}×</button>`).join('')}<button data-act="f-skip">⏭ Skip</button></div>`;
+    <span>Air pressure (Q)</span><span class="${a.q > a.cfg.qLimit * 0.75 ? 'bad' : ''}">${(a.q / 1000).toFixed(1)} kPa</span><span>Δv used</span><span>${(a.dvUsed / 1000).toFixed(2)} km/s</span>`;
+  if (a.log.length !== f.logN) {
+    f.logN = a.log.length;
+    $('hudlog').innerHTML = a.log.slice(-5).map((l) => `<div class="${l.kind ?? ''}">T+${Math.floor(l.t)}s ${esc(l.text)}</div>`).join('');
+  }
+  // The buttons are only rebuilt when something about them changes, so a tap is never lost mid-press.
+  const done = a.mode === 'done';
+  const canStage = a.stage < a.cfg.stages.length - 1 && a.mode !== 'pad';
+  const key = [f.speed, !!a.manual, canStage, done].join();
+  if (key !== f.ctlKey) {
+    f.ctlKey = key;
+    $('hudctl').innerHTML = done ? '' : `${[1, 4, 16, 64].map((v) => `<button class="${f.speed === v ? 'on' : ''}" data-act="f-speed" data-v="${v}">${v}×</button>`).join('')}<button data-act="f-skip" title="Let the autopilot finish the flight">⏭ Skip</button>`;
+    const stageBtn = `<button data-act="f-stage" ${canStage ? '' : 'disabled'} title="Drop this stage now (Space)">✂️ Stage</button>`;
+    $('pilot').innerHTML = done ? '' : a.manual
+      ? `<div class="prow"><button class="hold" data-hold="-1" title="Steer towards straight up (← or A)">⟲</button><div class="pmid" id="pmid"></div><button class="hold" data-hold="1" title="Steer east, towards flat (→ or D)">⟳</button></div>
+         <div class="prow"><button data-act="f-thr" data-v="0" title="Cut the engines (X)">⏹ Cut</button><button data-act="f-thr" data-v="-0.1" title="Throttle down (↓ or S)">−</button><span id="pthr" class="pthr"></span><button data-act="f-thr" data-v="0.1" title="Throttle up (↑ or W)">+</button><button data-act="f-thr" data-v="1" title="Full throttle (Z)">⏫ Full</button></div>
+         <div class="prow">${stageBtn}<button data-act="f-auto" title="Hand back to the autopilot (M)">🤖 Autopilot</button><button class="abort" data-act="f-abort">🚨 Abort</button></div>`
+      : `<div class="prow"><button class="take" data-act="f-manual" title="Fly it yourself (M)">🕹️ Take control</button>${stageBtn}<button class="abort" data-act="f-abort">🚨 Abort</button></div>`;
+  }
+  if (a.manual && !done) {
+    const climbing = a.cfg.targetAlt > 0;
+    const vUp = (a.vx * a.x + a.vy * a.y) / Math.hypot(a.x, a.y);
+    const hint = alt < 1000 ? 'Climb straight up first, then lean east.'
+      : !climbing ? 'Unguided: no orbit, just height.'
+      : o.pe > EARTH.atmoTop ? 'In orbit! Cut the engines.'
+      : a.thrusting && alt > 15_000 && alt < 60_000 && vUp < 250 && a.manual.pitch > 1 && o.ap < a.cfg.targetAlt ? 'Climbing too slowly: steer back up a little, or you will fall back into the air.'
+      : o.ap >= a.cfg.targetAlt && alt < o.ap - 8000 ? `Apoapsis ${(o.ap / 1000).toFixed(0)} km is enough: cut the engines, coast up, then burn flat (90°) near the top.`
+      : o.ap >= a.cfg.targetAlt ? 'Near the top: burn flat (90°) to lift the periapsis above 70 km.'
+      : `Gravity turn: about ${deg(autoPitch(a))}° here. Cut when the apoapsis reaches ${(a.cfg.targetAlt / 1000).toFixed(0)} km.`;
+    $('pmid').innerHTML = `<b>${deg(a.manual.pitch)}°</b><small>${esc(hint)}</small>`;
+    $('pthr').textContent = `${Math.round(a.manual.throttle * 100)}%`;
+  }
 }
 function surfaceSpeed(a: Ascent) {
   const omega = (EARTH.rotV * Math.cos((a.cfg.lat * Math.PI) / 180)) / EARTH.radius;
@@ -1001,6 +1042,17 @@ document.addEventListener('click', (e) => {
     case 'l-cancel': closeCard(); return;
     case 'l-go': doLaunch(); return;
     case 'f-speed': flight!.speed = Number(v); return;
+    case 'f-manual': if (flight) takeControl(flight.a); return;
+    case 'f-auto': if (flight) giveControl(flight.a); return;
+    case 'f-stage': if (flight && stageNow(flight.a)) sfx('stage'); return;
+    case 'f-thr': if (flight?.a.manual) { const d = Number(v); flight.a.manual.throttle = v === '0' || v === '1' ? d : Math.max(0, Math.min(1, flight.a.manual.throttle + d)); } return;
+    case 'f-abort': {
+      if (!flight) return;
+      const fm = s!.flight;
+      if (fm?.crew.length && !fm.escape && !confirm('There is no escape tower: the crew will not survive an abort. Abort anyway?')) return;
+      if (!fm?.crew.length && !confirm('Destroy the rocket and end the flight?')) return;
+      abortAscent(flight.a); flight.endAt = performance.now() + 1200; engine(0); sfx('boom'); return;
+    }
     case 'f-skip': if (flight) { runToEnd(flight.a); flight.endAt = performance.now() + 300; engine(0); } return;
     case 'v-sel': view.spaceSel = Number(v); break;
     case 'v-transfer': err = G.transfer(s!, Number(v)); if (!err) sfx('good'); break;
@@ -1108,6 +1160,21 @@ window.addEventListener('keydown', (e) => {
     else if (sheet) closeSheet();
     else if (view.mode === 'space') leaveSpace();
   }
+  if (flight && flight.a.mode !== 'done') {
+    const a = flight.a, k = e.key.toLowerCase();
+    if (k === 'm') { if (a.manual) giveControl(a); else takeControl(a); }
+    if (k === ' ') { if (stageNow(a)) sfx('stage'); e.preventDefault(); }
+    if (a.manual) {
+      if (k === 'arrowleft' || k === 'a') steer = -1;
+      if (k === 'arrowright' || k === 'd') steer = 1;
+      if (k === 'arrowup' || k === 'w') a.manual.throttle = Math.min(1, a.manual.throttle + 0.1);
+      if (k === 'arrowdown' || k === 's') a.manual.throttle = Math.max(0, a.manual.throttle - 0.1);
+      if (k === 'x') a.manual.throttle = 0;
+      if (k === 'z') a.manual.throttle = 1;
+      if (k.startsWith('arrow')) e.preventDefault();
+    }
+    return;
+  }
   if (flight || modalOpen) return;
   if (e.key === ' ') { speedIdx = speedIdx === 0 ? 1 : 0; e.preventDefault(); refreshUi(false); }
   if (e.key >= '1' && e.key <= '5') { speedIdx = Number(e.key); refreshUi(false); }
@@ -1116,6 +1183,17 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowLeft') { view.camX -= 80; clampCam(); }
   if (e.key === 'ArrowRight') { view.camX += 80; clampCam(); }
 });
+
+window.addEventListener('keyup', (e) => { if (['arrowleft', 'arrowright', 'a', 'd'].includes(e.key.toLowerCase())) steer = 0; });
+// Hold-to-steer buttons in the flight HUD.
+$('hud').addEventListener('pointerdown', (e) => {
+  const b = (e.target as HTMLElement).closest('[data-hold]') as HTMLElement | null;
+  if (!b) return;
+  steer = Number(b.dataset.hold);
+  b.setPointerCapture(e.pointerId);
+  e.preventDefault();
+});
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) $('hud').addEventListener(ev, () => { steer = 0; });
 
 showMenu();
 layout();

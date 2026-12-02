@@ -139,6 +139,17 @@ input, select { font:inherit; color:var(--text); background:#0e1424; border:1px 
 .hudctl { display:flex; gap:6px; margin-left:auto; flex-wrap:wrap; }
 .hudctl button { background:rgba(4,8,18,.85); border:1px solid var(--line); border-radius:10px; padding:6px 12px; }
 .hudctl button.on { border-color:var(--accent); color:var(--accent); }
+.pilot { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(14px + env(safe-area-inset-bottom)); display:flex; flex-direction:column; gap:6px; align-items:center; z-index:5; width:max-content; max-width:calc(100vw - 16px); }
+.pilot:empty { display:none; }
+.prow { display:flex; gap:6px; align-items:center; justify-content:center; flex-wrap:wrap; }
+.pilot button { background:rgba(4,8,18,.88); border:1px solid var(--line); border-radius:12px; padding:10px 14px; font-size:1rem; touch-action:manipulation; }
+.pilot button:disabled { opacity:.4; }
+.pilot button.hold { font-size:1.6rem; width:64px; height:64px; padding:0; touch-action:none; user-select:none; -webkit-user-select:none; }
+.pilot button.take { border-color:var(--accent); color:var(--accent); font-weight:600; }
+.pilot button.abort { border-color:var(--bad); color:var(--bad); }
+.pmid { background:rgba(4,8,18,.82); border:1px solid var(--line); border-radius:12px; padding:6px 10px; width:190px; text-align:center; display:flex; flex-direction:column; }
+.pmid b { font-size:1.3rem; } .pmid small { color:var(--dim); font-size:.74rem; }
+.pthr { min-width:46px; text-align:center; font-weight:600; font-variant-numeric:tabular-nums; }
 
 /* ---------- designer ---------- */
 .designer { position:fixed; inset:0; background:#0a0e1a; z-index:15; display:grid; grid-template-columns: 280px 1fr 340px; grid-template-rows: auto 1fr; }

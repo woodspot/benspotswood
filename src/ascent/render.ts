@@ -1094,7 +1094,8 @@ export class Renderer {
   inset(a: Ascent) {
     const c = this.c;
     const size = Math.min(170, this.w * 0.3);
-    const x0 = this.w - size - 10, y0 = this.h - size - 10;
+    // On narrow screens the pilot controls take the bottom edge: sit above them.
+    const x0 = this.w - size - 10, y0 = this.h - size - (this.w < 700 ? 230 : 10);
     c.fillStyle = 'rgba(4,8,18,.8)'; c.strokeStyle = '#2c3a5e';
     roundRect(c, x0, y0, size, size, 12); c.fill(); c.stroke();
     const R = EARTH.radius;

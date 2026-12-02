@@ -256,7 +256,7 @@ export const circularV = (alt: number, b: Body) => Math.sqrt(b.mu / (b.radius + 
 export const orbitPeriod = (alt: number, b: Body) => 2 * Math.PI * Math.sqrt((b.radius + alt) ** 3 / b.mu);
 
 // ---------- the ascent: a 2D flight from the pad ----------
-export type AscentMode = 'pad' | 'ascent' | 'coast' | 'circ' | 'vertical' | 'ballistic' | 'done';
+export type AscentMode = 'pad' | 'ascent' | 'coast' | 'circ' | 'vertical' | 'ballistic' | 'manual' | 'done';
 export type AscentEnd = 'orbit' | 'suborbital' | 'nolift' | 'breakup' | 'escape';
 export interface Failure { stage: number; engine: number; at: number; fired?: boolean }
 export interface AscentCfg {
@@ -272,6 +272,40 @@ export interface Ascent {
   end?: AscentEnd; reason?: string; ap?: number; pe?: number; sepT: number;
   /** Speed if this is still going when the fuel runs out, to explain shortfalls. */
   dvUsed: number;
+  /** Flown by hand: pitch (radians from straight up, towards the east) and throttle (0 to 1) come from the player. */
+  manual?: { pitch: number; throttle: number };
+  /** Someone flew it by hand at some point. */
+  handFlown?: boolean;
+}
+
+/** Take the controls from the autopilot, holding the current attitude and throttle. */
+export function takeControl(a: Ascent) {
+  if (a.mode === 'done' || a.manual) return;
+  a.manual = { pitch: a.pitch, throttle: a.mode === 'pad' || a.thrusting ? a.throttle : 0 };
+  a.handFlown = true;
+  if (a.mode !== 'pad') a.mode = 'manual';
+  say(a, 'Manual control.', 'info');
+}
+/** Hand back to the autopilot. Unguided rockets just fly straight up. */
+export function giveControl(a: Ascent) {
+  if (a.mode === 'done' || !a.manual) return;
+  a.manual = undefined;
+  if (a.mode === 'manual') a.mode = a.cfg.guided && a.cfg.targetAlt > 0 ? 'ascent' : 'ballistic';
+  say(a, 'Autopilot engaged.', 'info');
+}
+/** Drop the current stage now, even with fuel left in it. */
+export function stageNow(a: Ascent): boolean {
+  if (a.mode === 'done' || a.mode === 'pad' || a.stage >= a.cfg.stages.length - 1) return false;
+  a.stage++;
+  a.sepT = a.t;
+  say(a, `Stage ${a.stage} separated. Stage ${a.stage + 1} ignition.`, 'stage');
+  return true;
+}
+/** End the flight now: the escape tower (if any) pulls the crew clear. */
+export function abortAscent(a: Ascent) {
+  if (a.mode === 'done') return;
+  finish(a, 'breakup', 'Flight aborted. The rocket was destroyed by the range safety officer.');
+  say(a, a.reason!, 'fail');
 }
 
 const stageProp = (s: StageState) => sumProp(s.prop) + s.srbProp.reduce((a, b) => a + b, 0);
@@ -359,7 +393,11 @@ function tick(a: Ascent, dt: number) {
     a.mode = cfg.guided && cfg.targetAlt > 0 ? 'ascent' : 'vertical';
     say(a, 'Ignition… liftoff!', 'good');
   }
-  if (a.mode === 'vertical') {
+  if (a.manual && a.mode !== 'done') {
+    a.mode = 'manual';
+    wantThrust = a.manual.throttle > 0.001;
+    pitch = a.manual.pitch;
+  } else if (a.mode === 'vertical') {
     wantThrust = true;
     pitch = cfg.guided ? 0 : 0.012;
   } else if (a.mode === 'ascent') {
@@ -404,7 +442,8 @@ function tick(a: Ascent, dt: number) {
   if (wantThrust && (a.mode as AscentMode) !== 'done') {
     if (ensureThrust(a, p)) {
       // Keep air pressure on the structure in check (liquid engines only).
-      if (a.q > cfg.qLimit * 0.8) a.throttle = Math.max(0.4, a.throttle - 1.5 * dt);
+      if (a.manual) a.throttle = a.manual.throttle;
+      else if (a.q > cfg.qLimit * 0.8) a.throttle = Math.max(0.4, a.throttle - 1.5 * dt);
       else a.throttle = Math.min(1, a.throttle + 0.6 * dt);
       const before = massFrom(cfg.stages, a.sts, a.stage);
       F = thrustAndBurn(a, p, dt);
@@ -412,6 +451,9 @@ function tick(a: Ascent, dt: number) {
       if (F > 0 && after < before) a.dvUsed += (F / before) * dt;
       a.thrusting = F > 0;
       checkFailures(a);
+    } else if (a.manual) {
+      a.manual.throttle = 0;
+      say(a, 'Out of fuel.', 'info');
     } else if (a.mode === 'ascent' || a.mode === 'vertical' || a.mode === 'circ') {
       a.mode = 'ballistic';
       say(a, 'Out of fuel.', 'info');
@@ -444,7 +486,8 @@ function tick(a: Ascent, dt: number) {
 
   // Falling back after the peak: the flight is over (it splashes down, or comes home by parachute).
   const falling = !a.thrusting && a.vx * ux + a.vy * uy < 0;
-  if (falling && a.mode === 'ballistic' && nalt < Math.max(30_000, a.maxAlt * 0.3)) {
+  const coasting = a.mode === 'ballistic' || (a.mode === 'manual' && !a.thrusting);
+  if (falling && coasting && nalt < Math.max(30_000, a.maxAlt * 0.3)) {
     finish(a, 'suborbital', a.maxAlt >= 100_000 ? `Reached space: ${(a.maxAlt / 1000).toFixed(0)} km up.` : `Peaked at ${(a.maxAlt / 1000).toFixed(1)} km.`);
     return;
   }
@@ -456,7 +499,9 @@ function tick(a: Ascent, dt: number) {
     return;
   }
   if (a.q > cfg.qLimit && a.vx * ux + a.vy * uy < 0) {
-    finish(a, 'breakup', 'It could not hold its height: the upper stage was too weak (TWR too low), so it fell back into the air and burnt up. Give the upper stage more thrust.');
+    finish(a, 'breakup', a.handFlown
+      ? 'It could not hold its height: it turned flat before it was going fast enough, fell back into the air and burnt up. Keep climbing for longer, or give the upper stage more thrust.'
+      : 'It could not hold its height: the upper stage was too weak (TWR too low), so it fell back into the air and burnt up. Give the upper stage more thrust.');
     say(a, a.reason!, 'fail');
     return;
   }
@@ -472,7 +517,7 @@ function tick(a: Ascent, dt: number) {
   }
   const o2 = orbitOf(a.x, a.y, a.vx, a.vy, b);
   if (o2.energy >= 0) { finish(a, 'escape', 'Escaped Earth\'s gravity altogether!'); say(a, a.reason!, 'good'); return; }
-  if (a.mode === 'ballistic' && o2.pe > b.atmoTop && nalt > b.atmoTop) {
+  if (coasting && o2.pe > b.atmoTop && nalt > b.atmoTop) {
     finish(a, 'orbit', `In orbit: ${(o2.ap / 1000).toFixed(0)} × ${(o2.pe / 1000).toFixed(0)} km.`);
     say(a, a.reason!, 'good');
     return;
