@@ -1,0 +1,1215 @@
+// Ascent: the whole game state and its rules. Pure (seeded RNG, no DOM), so it can be saved, tested and,
+// one day, run on a server.
+import {
+  BDef, BKind, BUILDINGS, Cost, GEAR, GOALS, Gear, NAMES, PAD_MAX, PAD_UPGRADE, PARTS, PROP_SPLIT, PartId, RES, RES_LIST, RES_MASS, Res,
+  SITES, SPECS, SiteType, Spec, TECH, TechId, WEATHER, Weather, ZONES, costText,
+} from './data';
+import {
+  Ascent, AscentCfg, DV, DesignPart, EARTH, Failure, MOON, PStage, StageInfo, StageState, TRANSFER_H, activeThrust, analyze,
+  cloneStates, dvLeft, freshStates, massFrom, newAscent, spendDv, toStages,
+} from './physics';
+
+export const SAVE_VERSION = 1;
+/** Game hours per real second at 1×. */
+export const HOURS_PER_SEC = 0.5;
+
+export type Job =
+  | { t: 'idle' } | { t: 'work'; b: number } | { t: 'exp'; e: number } | { t: 'crew'; v: number } | { t: 'convoy'; c: number } | { t: 'flight' };
+export interface Survivor {
+  id: number; name: string; spec: Spec; site: number | null; job: Job; injuredUntil: number;
+  trapped?: { zone: string; until: number };
+}
+export interface Bld { id: number; kind: BKind; x: number; level: number; prog: number; done: boolean; damagedUntil?: number; queue?: number; qProg?: number }
+export interface Site {
+  id: number; type: SiteType; name: string; body: 'earth' | 'moon'; bld: Bld[]; res: Record<Res, number>; gear: Record<Gear, number>;
+  weather: Weather; wUntil: number; wNext: Weather; morale: number; battery: number; zones: Record<string, number>; founded: number;
+  /** For the UI: last hour's power and resource flows. */
+  pMade: number; pUsed: number; flow: Partial<Record<Res, number>>;
+}
+export interface Expedition { id: number; site: number; zone: string; team: number[]; gear: Gear[]; start: number; end: number; stormed?: boolean }
+export interface Design { id: number; name: string; parts: DesignPart[] }
+export interface Rocket { id: number; name: string; parts: DesignPart[]; site: number; prog: number; need: number; done: boolean }
+export type VLoc = 'leo' | 'transfer' | 'llo';
+export interface Vessel {
+  id: number; name: string; parts: DesignPart[]; stage: number; sts: StageState[]; loc: VLoc; t0: number; t1: number;
+  crew: number[]; cargo: Cost; home: number; phase: number;
+}
+export type SatKind = 'weather' | 'comms' | 'survey';
+export interface Sat { id: number; kind: SatKind; name: string; phase: number; alt: number }
+export interface Convoy { id: number; from: number; to: number | null; type?: SiteType; team: number[]; cargo: Cost; start: number; end: number }
+export interface Report { title: string; icon: string; lines: string[]; good: boolean; log?: { t: number; text: string; kind?: string }[] }
+export interface LogLine { t: number; text: string; kind: 'good' | 'bad' | 'info' }
+export interface FlightMeta {
+  rocket: Rocket; site: number; target: 'sub' | 'orbit'; crew: number[]; cargo: Cost; targetAlt: number; guided: boolean; escape: boolean; name: string;
+}
+
+export interface State {
+  v: number; seed: number; rng: number; t: number;
+  sites: Site[]; cur: number; survivors: Survivor[]; nextId: number;
+  known: TechId[]; researching: TechId | null; rp: number;
+  designs: Design[]; rockets: Rocket[]; exps: Expedition[]; convoys: Convoy[]; vessels: Vessel[]; sats: Sat[];
+  landers: { site: SiteType; name: string }[];
+  goals: string[]; log: LogLine[]; reports: Report[]; toasts: string[];
+  flags: Record<string, boolean>; science: Record<string, number>;
+  stats: { launches: number; failures: number; expeditions: number; recruits: number; lost: number };
+  flight: FlightMeta | null; won: boolean;
+}
+
+// ---------- random ----------
+export function rand(s: State): number {
+  let t = (s.rng = (s.rng + 0x6d2b79f5) | 0);
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const pick = <T,>(s: State, arr: T[]): T => arr[Math.floor(rand(s) * arr.length)];
+function weighted<T extends string>(s: State, w: Partial<Record<T, number>>): T {
+  const entries = Object.entries(w) as [T, number][];
+  let total = 0;
+  for (const [, n] of entries) total += n;
+  let r = rand(s) * total;
+  for (const [k, n] of entries) { r -= n; if (r <= 0) return k; }
+  return entries[0][0];
+}
+
+// ---------- helpers ----------
+export const zeroRes = (): Record<Res, number> => Object.fromEntries(RES_LIST.map((r) => [r, 0])) as Record<Res, number>;
+export const site = (s: State, id: number) => s.sites.find((x) => x.id === id)!;
+export const curSite = (s: State) => site(s, s.cur);
+export const survivor = (s: State, id: number) => s.survivors.find((x) => x.id === id)!;
+export const knows = (s: State, t?: TechId) => !t || s.known.includes(t);
+export const hasSat = (s: State, k: SatKind) => s.sats.some((x) => x.kind === k);
+export const blds = (st: Site, kind: BKind, done = true) => st.bld.filter((b) => b.kind === kind && (!done || b.done));
+export const people = (s: State, siteId: number) => s.survivors.filter((p) => p.site === siteId);
+export const healthy = (s: State, p: Survivor) => p.injuredUntil <= s.t && !p.trapped;
+export const idlePeople = (s: State, siteId: number) => people(s, siteId).filter((p) => p.job.t === 'idle' && healthy(s, p));
+export const workers = (s: State, b: Bld) => s.survivors.filter((p) => p.job.t === 'work' && p.job.b === b.id);
+export function housing(st: Site): number {
+  return st.bld.reduce((n, b) => n + (b.done ? BUILDINGS[b.kind].housing ?? 0 : 0), 0);
+}
+export function canAfford(st: Site, c: Cost): boolean {
+  return (Object.entries(c) as [Res, number][]).every(([r, n]) => st.res[r] >= n - 1e-9);
+}
+export function pay(st: Site, c: Cost) {
+  for (const [r, n] of Object.entries(c) as [Res, number][]) st.res[r] = Math.max(0, st.res[r] - n);
+}
+export function addRes(st: Site, c: Cost, k = 1) {
+  for (const [r, n] of Object.entries(c) as [Res, number][]) st.res[r] += n * k;
+}
+export function missing(st: Site, c: Cost): string {
+  const m = (Object.entries(c) as [Res, number][]).filter(([r, n]) => st.res[r] < n - 1e-9).map(([r, n]) => `${RES[r].icon}${Math.ceil(n - st.res[r])}`);
+  return m.length ? `Need ${m.join(' ')} more` : '';
+}
+function say(s: State, text: string, kind: LogLine['kind'] = 'info', toast = true) {
+  s.log.push({ t: s.t, text, kind });
+  if (s.log.length > 200) s.log.splice(0, s.log.length - 200);
+  if (toast) s.toasts.push(text);
+}
+export function dayOf(t: number) { return Math.floor(t / 24) + 1; }
+export function clock(t: number) {
+  const h = Math.floor(t % 24), m = Math.floor((t % 1) * 60);
+  return `Day ${dayOf(t)}, ${String(h).padStart(2, '0')}:${String(m - (m % 10)).padStart(2, '0')}`;
+}
+const newId = (s: State) => s.nextId++;
+
+function makeSurvivor(s: State, siteId: number, spec: Spec = 'none'): Survivor {
+  const used = new Set(s.survivors.map((p) => p.name));
+  const free = NAMES.filter((n) => !used.has(n));
+  const name = free.length ? pick(s, free) : `${pick(s, NAMES)} ${s.nextId}`;
+  const p: Survivor = { id: newId(s), name, spec, site: siteId, job: { t: 'idle' }, injuredUntil: 0 };
+  s.survivors.push(p);
+  return p;
+}
+
+function makeSite(s: State, type: SiteType, t: number): Site {
+  const d = SITES[type];
+  const st: Site = {
+    id: newId(s), type, name: d.name, body: d.body, bld: [], res: zeroRes(), gear: { crowbar: 0, rope: 0, radsuit: 0, truck: 0 },
+    weather: 'clear', wUntil: t + 10, wNext: 'cloudy', morale: 1, battery: 0, zones: {}, founded: t, pMade: 0, pUsed: 0, flow: {},
+  };
+  for (const z of d.zones) st.zones[z] = 1;
+  if (d.body === 'earth') st.wNext = weighted(s, d.weather);
+  return st;
+}
+
+export function newGame(seed = Date.now() % 1e9): State {
+  const s: State = {
+    v: SAVE_VERSION, seed, rng: seed | 0, t: 7, sites: [], cur: 0, survivors: [], nextId: 1,
+    known: [], researching: null, rp: 0, designs: [], rockets: [], exps: [], convoys: [], vessels: [], sats: [], landers: [],
+    goals: [], log: [], reports: [], toasts: [], flags: {}, science: {},
+    stats: { launches: 0, failures: 0, expeditions: 0, recruits: 0, lost: 0 }, flight: null, won: false,
+  };
+  const home = makeSite(s, 'home', s.t);
+  s.sites.push(home);
+  s.cur = home.id;
+  home.res.scrap = 110;
+  home.res.food = 40;
+  home.res.metal = 10;
+  home.bld.push({ id: newId(s), kind: 'shelter', x: 13, level: 1, prog: 6, done: true });
+  home.bld.push({ id: newId(s), kind: 'handgen', x: 15, level: 1, prog: 4, done: true });
+  home.bld.push({ id: newId(s), kind: 'salvage', x: 9, level: 1, prog: 8, done: true });
+  for (let i = 0; i < 3; i++) makeSurvivor(s, home.id, i === 0 ? 'scavenger' : 'none');
+  s.designs.push({ id: newId(s), name: 'Firefly (sounding rocket)', parts: [{ p: 'sounding', n: 1 }, { p: 'science', n: 1 }, { p: 'kero_xs', n: 1 }, { p: 'old_sparrow', n: 1 }] });
+  say(s, 'Day 1. Three survivors, one shelter, and a dream of leaving.', 'info', false);
+  return s;
+}
+
+// ---------- building ----------
+export function buildWhy(s: State, st: Site, kind: BKind): string {
+  const d = BUILDINGS[kind];
+  if (!knows(s, d.tech)) return `Needs research: ${TECH[d.tech!].name}`;
+  if (d.where !== 'both' && d.where !== st.body) return d.where === 'moon' ? 'Only on the Moon' : 'Only on Earth';
+  if (kind === 'icedrill' && st.type !== 'pole') return 'Only at the lunar poles';
+  if (kind === 'habitat') return 'Landed from Earth';
+  if (d.unique && st.bld.some((b) => b.kind === kind)) return 'Only one per site';
+  return missing(st, d.cost);
+}
+export function placeOk(st: Site, kind: BKind, x: number): boolean {
+  const w = BUILDINGS[kind].size;
+  if (x < 0 || x + w > SITES[st.type].width) return false;
+  return !st.bld.some((b) => x < b.x + BUILDINGS[b.kind].size && b.x < x + w);
+}
+export function freeSpot(st: Site, kind: BKind, near: number): number {
+  const W = SITES[st.type].width;
+  for (let d = 0; d < W; d++) {
+    for (const x of [near + d, near - d]) if (placeOk(st, kind, x)) return x;
+  }
+  return -1;
+}
+export function placeBuilding(s: State, siteId: number, kind: BKind, x: number): string {
+  const st = site(s, siteId);
+  const why = buildWhy(s, st, kind);
+  if (why) return why;
+  if (!placeOk(st, kind, x)) return 'No room there';
+  pay(st, BUILDINGS[kind].cost);
+  st.bld.push({ id: newId(s), kind, x, level: 1, prog: 0, done: false });
+  return '';
+}
+export function demolish(s: State, bId: number) {
+  for (const st of s.sites) {
+    const b = st.bld.find((x) => x.id === bId);
+    if (!b || b.kind === 'habitat') continue;
+    for (const p of workers(s, b)) p.job = { t: 'idle' };
+    addRes(st, BUILDINGS[b.kind].cost, b.done ? 0.5 : 1);
+    st.bld = st.bld.filter((x) => x !== b);
+    if (b.kind === 'assembly') s.rockets = s.rockets.filter((r) => r.site !== st.id || r.done);
+  }
+}
+export function upgradeWhy(s: State, st: Site, b: Bld): string {
+  if (b.kind === 'pad') {
+    if (b.level >= 3) return 'Fully upgraded';
+    if (b.level === 1 && !knows(s, 'pad2')) return `Needs research: ${TECH.pad2.name}`;
+    if (b.level === 2 && !knows(s, 'heavy')) return `Needs research: ${TECH.heavy.name}`;
+    return missing(st, PAD_UPGRADE[b.level + 1]);
+  }
+  if (b.kind === 'beacon') return b.level >= 2 ? 'Fully upgraded' : missing(st, { metal: 40, electronics: 15 });
+  return 'Cannot upgrade';
+}
+export function upgrade(s: State, siteId: number, bId: number): string {
+  const st = site(s, siteId);
+  const b = st.bld.find((x) => x.id === bId);
+  if (!b) return 'Gone';
+  const why = upgradeWhy(s, st, b);
+  if (why) return why;
+  pay(st, b.kind === 'pad' ? PAD_UPGRADE[b.level + 1] : { metal: 40, electronics: 15 });
+  b.level++;
+  say(s, `${BUILDINGS[b.kind].name} upgraded to level ${b.level}.`, 'good');
+  return '';
+}
+export const padMax = (st: Site) => { const p = blds(st, 'pad')[0]; return p ? PAD_MAX[p.level] : 0; };
+
+const specBonus = (kind: BKind, sp: Spec) =>
+  (sp === 'scientist' && kind === 'lab') || (sp === 'engineer' && (kind === 'workshop' || kind === 'assembly' || kind === 'smelter' || kind === 'lsmelter')) ? 1.5 : 1;
+
+/** Put one more (or one fewer) survivor to work in a building. */
+export function assign(s: State, bId: number, delta: 1 | -1): string {
+  const st = s.sites.find((x) => x.bld.some((b) => b.id === bId));
+  if (!st) return 'Gone';
+  const b = st.bld.find((x) => x.id === bId)!;
+  const d = BUILDINGS[b.kind];
+  const ws = workers(s, b);
+  if (delta > 0) {
+    if (!d.workers) return 'No jobs here';
+    if (ws.length >= d.workers) return 'Full';
+    const idle = idlePeople(s, st.id);
+    if (!idle.length) return 'Nobody is free. Recruit more survivors, or move someone.';
+    idle.sort((a, c) => specBonus(b.kind, c.spec) - specBonus(b.kind, a.spec));
+    idle[0].job = { t: 'work', b: b.id };
+  } else {
+    if (!ws.length) return '';
+    ws.sort((a, c) => specBonus(b.kind, a.spec) - specBonus(b.kind, c.spec));
+    ws[0].job = { t: 'idle' };
+  }
+  return '';
+}
+
+// ---------- research ----------
+export function techWhy(s: State, t: TechId): string {
+  if (s.known.includes(t)) return 'Done';
+  const miss = TECH[t].req.filter((r) => !s.known.includes(r));
+  return miss.length ? `Needs ${miss.map((r) => TECH[r].name).join(', ')}` : '';
+}
+export function startResearch(s: State, t: TechId | null): string {
+  if (t && techWhy(s, t)) return techWhy(s, t);
+  s.researching = t;
+  return '';
+}
+function addResearch(s: State, n: number) {
+  s.rp += n;
+  while (s.researching && s.rp >= TECH[s.researching].cost) {
+    const t = TECH[s.researching];
+    s.rp -= t.cost;
+    s.known.push(t.id);
+    say(s, `Research complete: ${t.icon} ${t.name}`, 'good');
+    if (t.id === 'oldmaps') revealSpaceport(s, 'Old maps show the way to the Old Spaceport!');
+    // Leftover points stay banked for whatever is picked next.
+    s.researching = null;
+  }
+}
+function revealSpaceport(s: State, why: string) {
+  if (s.flags.spaceport) return;
+  s.flags.spaceport = true;
+  say(s, why, 'good');
+}
+
+// ---------- recruiting ----------
+export function recruitCost(): Cost { return { food: 10 }; }
+export function recruit(s: State, siteId: number): string {
+  const st = site(s, siteId);
+  const b = blds(st, 'beacon')[0];
+  if (!b) return 'Build a Radio Beacon first';
+  const pending = (b.queue ?? 0);
+  if (people(s, st.id).length + pending >= housing(st)) return 'No room: build more housing';
+  const m = missing(st, recruitCost());
+  if (m) return m;
+  pay(st, recruitCost());
+  b.queue = pending + 1;
+  return '';
+}
+export const recruitHours = (b: Bld) => (b.level >= 2 ? 8 : 12);
+
+// ---------- expeditions ----------
+export function zoneVisible(s: State, z: string) { return !ZONES[z].hidden || s.flags.spaceport; }
+export function expeditionRisk(s: State, st: Site, zone: string, team: number[], gear: Gear[]): { risk: number; hints: string[] } {
+  const z = ZONES[zone];
+  const hints: string[] = [];
+  let risk = 0.05 + z.danger * 0.08;
+  risk -= 0.03 * (team.length - 1);
+  const scav = team.filter((id) => survivor(s, id).spec === 'scavenger').length;
+  risk -= 0.05 * scav;
+  if (gear.includes('rope')) risk -= 0.04;
+  if (z.danger >= 3) {
+    if (gear.includes('radsuit')) risk -= 0.08;
+    else { risk += 0.15; hints.push('Bring rad suits: toxic leaks are likely here.'); }
+  }
+  if (st.weather === 'storm') { risk += 0.15; hints.push('A dust storm is blowing.'); }
+  if (st.weather === 'acid') { risk += 0.06; hints.push('Acid rain makes the ruins slick.'); }
+  if (!gear.includes('rope') && z.danger >= 2) hints.push('Rope cuts the chance of getting trapped.');
+  if (team.length === 1 && z.danger >= 2) hints.push('A bigger team is safer.');
+  if (!scav && z.danger >= 2) hints.push('A Scavenger specialist helps a lot.');
+  return { risk: Math.max(0.02, Math.min(0.85, risk)), hints };
+}
+export function riskLabel(r: number) { return r < 0.12 ? 'Low' : r < 0.25 ? 'Moderate' : r < 0.45 ? 'High' : 'Extreme'; }
+export function expeditionHours(st: Site, zone: string, gear: Gear[]) {
+  void st;
+  return ZONES[zone].hours * (gear.includes('truck') ? 0.5 : 1);
+}
+export function sendExpedition(s: State, siteId: number, zone: string, team: number[], gear: Gear[]): string {
+  const st = site(s, siteId);
+  if (!blds(st, 'salvage').length) return 'Build a Salvage Yard first';
+  if (!st.zones[zone] && st.zones[zone] !== 0) return 'Not reachable from here';
+  if (!zoneVisible(s, zone)) return 'Unknown';
+  if (!team.length || team.length > 4) return 'Pick 1 to 4 people';
+  for (const id of team) {
+    const p = survivor(s, id);
+    if (p.site !== siteId || !healthy(s, p) || (p.job.t !== 'idle' && p.job.t !== 'work')) return `${p.name} cannot go`;
+  }
+  for (const g of gear) if (st.gear[g] < 1) return `No ${GEAR[g].name}`;
+  if (gear.includes('truck') && st.res.kerosene < 3) return 'The truck needs 3 ⛽';
+  if (gear.includes('truck')) st.res.kerosene -= 3;
+  for (const g of gear) st.gear[g]--;
+  const e: Expedition = { id: newId(s), site: siteId, zone, team, gear, start: s.t, end: s.t + expeditionHours(st, zone, gear) };
+  s.exps.push(e);
+  for (const id of team) survivor(s, id).job = { t: 'exp', e: e.id };
+  s.stats.expeditions++;
+  return '';
+}
+export function craftGear(s: State, siteId: number, g: Gear): string {
+  const st = site(s, siteId);
+  if (!blds(st, 'salvage').length) return 'Build a Salvage Yard first';
+  if (!knows(s, GEAR[g].tech)) return `Needs research: ${TECH[GEAR[g].tech!].name}`;
+  const m = missing(st, GEAR[g].cost);
+  if (m) return m;
+  pay(st, GEAR[g].cost);
+  st.gear[g]++;
+  return '';
+}
+
+function resolveExpedition(s: State, e: Expedition) {
+  const st = site(s, e.site);
+  const z = ZONES[e.zone];
+  const team = e.team.map((id) => survivor(s, id)).filter(Boolean);
+  const lines: string[] = [];
+  const { risk } = expeditionRisk(s, st, e.zone, e.team, e.gear);
+  const rich = st.zones[e.zone] ?? 0.5;
+  const scav = team.filter((p) => p.spec === 'scavenger').length;
+  let mult = (0.25 + 0.75 * rich) * (0.6 + 0.2 * team.length) * (1 + 0.15 * scav);
+  if (e.gear.includes('crowbar')) mult *= 1.25;
+  if (e.gear.includes('truck')) mult *= 1.5;
+  if (hasSat(s, 'survey')) mult *= 1.2;
+  if (e.stormed) { mult *= 0.3; lines.push('🌪️ A dust storm drove the team back early.'); }
+  let good = true;
+  const keepGear = new Set(e.gear);
+  // Bad luck
+  let bads = rand(s) < risk ? 1 : 0;
+  if (bads && rand(s) < risk * 0.5) bads++;
+  const trappedIds: number[] = [];
+  for (let i = 0; i < bads; i++) {
+    const w: Record<string, number> = { injury: 40, gear: e.gear.length ? 20 : 0, trapped: e.gear.includes('rope') ? 6 : 18, toxic: z.danger >= 3 && !e.gear.includes('radsuit') ? 30 : 4 };
+    const ev = weighted(s, w);
+    good = false;
+    if (ev === 'injury') {
+      const p = pick(s, team);
+      p.injuredUntil = s.t + 36 + rand(s) * 24;
+      lines.push(`🩹 ${p.name} was hurt in a fall and needs ${Math.round(p.injuredUntil - s.t)} hours to recover.`);
+    } else if (ev === 'gear') {
+      const g = pick(s, e.gear);
+      keepGear.delete(g);
+      lines.push(`💔 The ${GEAR[g].name.toLowerCase()} ${g === 'truck' ? 'broke down and was left behind' : 'were lost'}.`);
+    } else if (ev === 'trapped' && team.length) {
+      const free = team.filter((p) => !trappedIds.includes(p.id));
+      if (free.length) {
+        const p = pick(s, free);
+        trappedIds.push(p.id);
+        p.trapped = { zone: e.zone, until: s.t + 48 };
+        lines.push(`🧱 A floor gave way and ${p.name} is trapped in the ${z.name}! Send a team there within 48 hours to dig them out.`);
+      }
+    } else {
+      const hurt = team.filter(() => rand(s) < 0.6);
+      if (!hurt.length) hurt.push(pick(s, team));
+      for (const p of hurt) p.injuredUntil = s.t + 30 + rand(s) * 20;
+      lines.push(`☣️ A toxic leak! ${hurt.map((p) => p.name).join(', ')} got sick.`);
+      mult *= 0.6;
+    }
+  }
+  // Loot
+  const loot: Cost = {};
+  for (const [r, n] of Object.entries(z.loot) as [Res, number][]) {
+    let v = n * mult * (0.6 + rand(s) * 0.8);
+    if (r === 'oldparts') v = Math.floor(v + rand(s));
+    else v = Math.round(v);
+    if (v > 0) loot[r] = v;
+  }
+  // Good luck
+  if (!e.stormed && rand(s) < 0.06 + 0.03 * scav) {
+    const r = z.loot.electronics ? 'electronics' : 'metal';
+    loot[r] = (loot[r] ?? 0) + Math.round(10 + rand(s) * 15);
+    lines.push(`🎁 They found a sealed cache: extra ${RES[r].name.toLowerCase()}!`);
+  }
+  if (!e.stormed && rand(s) < z.blueprint) {
+    const n = 20 + Math.round(rand(s) * 25);
+    addResearch(s, n);
+    lines.push(`📜 Old blueprints! +${n} research.`);
+  }
+  // Rescue anyone trapped here
+  for (const p of s.survivors) {
+    if (p.trapped && p.trapped.zone === e.zone && p.site === e.site && !team.includes(p) && !trappedIds.includes(p.id)) {
+      if (rand(s) < 0.85) {
+        p.trapped = undefined;
+        p.injuredUntil = s.t + 24;
+        lines.push(`🙌 They dug ${p.name} out! Bruised, but alive.`);
+      } else lines.push(`😟 They searched for ${p.name} but could not reach them yet.`);
+    }
+  }
+  let joined = 0;
+  if (!e.stormed && rand(s) < z.rescue + 0.04 * scav) {
+    const room = housing(st) - people(s, st.id).length - (blds(st, 'beacon')[0]?.queue ?? 0);
+    if (room > 0) {
+      const spec: Spec = rand(s) < 0.35 ? pick(s, ['engineer', 'scientist', 'scavenger', 'pilot'] as Spec[]) : 'none';
+      const p = makeSurvivor(s, st.id, spec);
+      joined++;
+      lines.push(`🤝 They met ${p.name}${spec !== 'none' ? `, ${SPECS[spec].name.toLowerCase() === 'pilot' ? 'a pilot' : 'an ' + SPECS[spec].name.toLowerCase()}` : ''}, who came back with them.`);
+    } else lines.push('👋 They met a survivor, but there was no room at camp. Build more housing!');
+  }
+  addRes(st, loot);
+  for (const g of keepGear) st.gear[g]++;
+  st.zones[e.zone] = Math.max(0, rich - 0.06);
+  for (const p of team) if (!trappedIds.includes(p.id)) p.job = { t: 'idle' };
+  for (const id of trappedIds) survivor(s, id).job = { t: 'idle' };
+  const lootTxt = costText(loot);
+  lines.unshift(lootTxt ? `Brought back ${lootTxt}.` : 'Came back empty-handed.');
+  if (rich < 0.3) lines.push(`The ${z.name} is nearly picked clean.`);
+  s.reports.push({ title: `${z.name} expedition is back`, icon: z.icon, lines, good: good && !e.stormed });
+  say(s, `Expedition back from the ${z.name}. ${lootTxt}`, good ? 'good' : 'bad', false);
+  void joined;
+}
+
+// ---------- convoys and new sites ----------
+export const FOUND_COST: Cost = { food: 30, metal: 50, kerosene: 10 };
+export function foundWhy(s: State, fromId: number, type: SiteType, team: number[]): string {
+  if (!knows(s, 'convoys')) return `Needs research: ${TECH.convoys.name}`;
+  if (s.sites.some((x) => x.type === type) || s.convoys.some((c) => c.type === type)) return 'Already there';
+  const st = site(s, fromId);
+  if (st.body !== 'earth') return 'Convoys leave from Earth sites';
+  if (team.length !== 2) return 'Send 2 settlers';
+  for (const id of team) {
+    const p = survivor(s, id);
+    if (p.site !== fromId || !healthy(s, p) || (p.job.t !== 'idle' && p.job.t !== 'work')) return `${p.name} cannot go`;
+  }
+  return missing(st, FOUND_COST);
+}
+export function foundSite(s: State, fromId: number, type: SiteType, team: number[]): string {
+  const why = foundWhy(s, fromId, type, team);
+  if (why) return why;
+  const st = site(s, fromId);
+  pay(st, FOUND_COST);
+  const c: Convoy = { id: newId(s), from: fromId, to: null, type, team, cargo: { food: 20, metal: 40, scrap: 40 }, start: s.t, end: s.t + 48 };
+  s.convoys.push(c);
+  for (const id of team) { const p = survivor(s, id); p.job = { t: 'convoy', c: c.id }; p.site = null; }
+  say(s, `A convoy sets out to found ${SITES[type].name}.`, 'info');
+  return '';
+}
+export function sendSupplies(s: State, fromId: number, toId: number, cargo: Cost): string {
+  if (!knows(s, 'convoys')) return `Needs research: ${TECH.convoys.name}`;
+  const st = site(s, fromId), to = site(s, toId);
+  if (st.body !== 'earth' || to.body !== 'earth') return 'Trucks only drive between Earth sites';
+  const total = Object.values(cargo).reduce((a, b) => a + (b ?? 0), 0);
+  if (total <= 0) return 'Load something';
+  if (total > 150) return 'A convoy carries 150 at most';
+  const need: Cost = { ...cargo, kerosene: (cargo.kerosene ?? 0) + 4 };
+  const m = missing(st, need);
+  if (m) return m;
+  pay(st, need);
+  s.convoys.push({ id: newId(s), from: fromId, to: toId, team: [], cargo, start: s.t, end: s.t + 24 });
+  return '';
+}
+function arriveConvoy(s: State, c: Convoy) {
+  let cargo = c.cargo;
+  let lostTxt = '';
+  if (rand(s) < 0.06) {
+    cargo = Object.fromEntries(Object.entries(cargo).map(([r, n]) => [r, Math.floor((n ?? 0) * 0.75)]));
+    lostTxt = ' A flash flood washed out the road and some cargo was lost.';
+  }
+  if (c.to === null && c.type) {
+    const st = makeSite(s, c.type, s.t);
+    s.sites.push(st);
+    st.bld.push({ id: newId(s), kind: 'shelter', x: Math.floor(SITES[c.type].width / 2) - 1, level: 1, prog: 6, done: true });
+    addRes(st, cargo);
+    for (const id of c.team) { const p = survivor(s, id); p.site = st.id; p.job = { t: 'idle' }; }
+    s.reports.push({ title: `${st.name} founded`, icon: SITES[c.type].icon, good: true, lines: [SITES[c.type].about, SITES[c.type].perks, lostTxt].filter(Boolean) });
+    say(s, `${st.name} founded!`, 'good');
+  } else if (c.to !== null) {
+    addRes(site(s, c.to), cargo);
+    say(s, `Supply convoy reached ${site(s, c.to).name}.${lostTxt}`, lostTxt ? 'bad' : 'good');
+  }
+}
+
+// ---------- rockets ----------
+export interface DesignInfo {
+  stages: PStage[]; info: StageInfo[]; mass: number; dvVac: number; dvAscent: number; cost: Cost; hours: number; prop: Cost;
+  guided: boolean; seats: number; sats: SatKind[]; unprotected: string[]; legs: boolean; chute: boolean; escape: boolean; cargoCap: number;
+  habitat: number; science: number; cda: number; problems: string[]; locked: PartId[];
+}
+export const cargoT = (c: Cost) => (Object.entries(c) as [Res, number][]).reduce((a, [r, n]) => a + (n ?? 0) * RES_MASS[r], 0);
+export const cargoKg = (c: Cost) => cargoT(c) * 1000;
+export function designInfo(s: State | null, parts: DesignPart[], g = 9.81, atmo = true, cargo: Cost = {}): DesignInfo {
+  const stages = toStages(parts, cargoKg(cargo));
+  const info = parts.length ? analyze(stages, g, atmo) : [];
+  const cost: Cost = {};
+  const prop: Cost = {};
+  let dry = 0, maxD = 0, srbArea = 0, nParts = 0;
+  let guided = false, seats = 0, legs = false, chute = false, escape = false, cargoCap = 0, habitat = 0, science = 0;
+  const sats: SatKind[] = [];
+  const unprotected: string[] = [];
+  const locked: PartId[] = [];
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const { p, n } = parts[i];
+    const d = PARTS[p];
+    if (s && !knows(s, d.tech)) locked.push(p);
+    const k = d.kind === 'srb' ? n * 2 : n;
+    for (const [r, c] of Object.entries(d.cost) as [Res, number][]) cost[r] = (cost[r] ?? 0) + c * k;
+    nParts += k;
+    dry += d.mass * k;
+    if (d.kind === 'srb') srbArea += k * Math.PI * (d.diam / 2) ** 2;
+    else maxD = Math.max(maxD, d.diam);
+    if (d.kind === 'tank') {
+      const t = (d.wet! - d.mass) * n;
+      for (const [r, f] of Object.entries(PROP_SPLIT[d.fuel as 'kero' | 'hydrolox']) as [Res, number][]) prop[r] = (prop[r] ?? 0) + t * f;
+    }
+    if (d.guided) guided = true;
+    if (d.seats) seats += d.seats * n;
+    if (d.kind === 'legs') legs = true;
+    if (d.kind === 'chute' || d.kind === 'capsule') chute = true;
+    if (d.kind === 'escape') escape = true;
+    if (d.cap) cargoCap += d.cap * n;
+    if (d.kind === 'habitat') habitat += n;
+    if (d.kind === 'science') science += n;
+    if (d.kind === 'sat') for (let j = 0; j < n; j++) sats.push(p === 'sat_weather' ? 'weather' : p === 'sat_comms' ? 'comms' : 'survey');
+  }
+  // A fairing protects everything listed above it (the list runs top to bottom).
+  for (let i = 0; i < parts.length; i++) {
+    const d = PARTS[parts[i].p];
+    if (d.kind === 'sat' || d.kind === 'cargo' || d.kind === 'habitat') {
+      const protectedBy = parts.slice(i + 1).some((x) => PARTS[x.p].kind === 'fairing');
+      if (!protectedBy) unprotected.push(d.name);
+    }
+  }
+  const mass = info.length ? info[0].m0 / 1000 : dry;
+  const dvVac = info.reduce((a, x) => a + x.dvVac, 0);
+  const dvAscent = info.reduce((a, x, i) => a + (i === 0 ? x.dvAtm : x.dvVac), 0);
+  const problems: string[] = [];
+  info.forEach((x, i) => x.warnings.forEach((w) => problems.push(`Stage ${i + 1}: ${w}`)));
+  if (info.length && info[0].twr < 1) problems.push(`TWR ${info[0].twr.toFixed(2)} at launch: it will not lift off. Add thrust or lose weight.`);
+  if (parts.length && PARTS[parts[0].p].kind !== 'core' && PARTS[parts[0].p].kind !== 'capsule' && !parts.some((x) => PARTS[x.p].kind === 'core' || PARTS[x.p].kind === 'capsule')) problems.push('No nose or core: add a Sounding Nose, Probe Core or Crew Capsule.');
+  if (unprotected.length) problems.push(`${unprotected.join(', ')} need a fairing below them.`);
+  const cda = 0.3 * Math.PI * (maxD / 2) ** 2 * (parts.some((x) => PARTS[x.p].kind === 'fairing') ? 0.85 : 1) + 0.3 * srbArea;
+  const hours = Math.round(6 + 1.5 * dry + nParts);
+  return { stages, info, mass, dvVac, dvAscent, cost, hours, prop, guided, seats, sats, unprotected, legs, chute, escape, cargoCap, habitat, science, cda, problems, locked };
+}
+export function saveDesign(s: State, name: string, parts: DesignPart[], id?: number): number {
+  const ex = id ? s.designs.find((d) => d.id === id) : undefined;
+  if (ex) { ex.name = name; ex.parts = parts.map((x) => ({ ...x })); return ex.id; }
+  const d: Design = { id: newId(s), name, parts: parts.map((x) => ({ ...x })) };
+  s.designs.push(d);
+  return d.id;
+}
+export function deleteDesign(s: State, id: number) { s.designs = s.designs.filter((d) => d.id !== id); }
+export function orderWhy(s: State, siteId: number, parts: DesignPart[]): string {
+  const st = site(s, siteId);
+  if (!blds(st, 'assembly').length) return 'Needs a finished Assembly Hall';
+  if (!parts.length) return 'Empty design';
+  const di = designInfo(s, parts);
+  if (di.locked.length) return `Not researched: ${di.locked.map((p) => PARTS[p].name).join(', ')}`;
+  return missing(st, di.cost);
+}
+export function orderRocket(s: State, siteId: number, name: string, parts: DesignPart[]): string {
+  const why = orderWhy(s, siteId, parts);
+  if (why) return why;
+  const st = site(s, siteId);
+  const di = designInfo(s, parts);
+  pay(st, di.cost);
+  s.rockets.push({ id: newId(s), name, parts: parts.map((x) => ({ ...x })), site: siteId, prog: 0, need: di.hours, done: false });
+  return '';
+}
+export function scrapRocket(s: State, id: number) {
+  const r = s.rockets.find((x) => x.id === id);
+  if (!r) return;
+  const di = designInfo(s, r.parts);
+  addRes(site(s, r.site), di.cost, r.done ? 0.5 : 0.8);
+  s.rockets = s.rockets.filter((x) => x !== r);
+}
+
+export type Turn = 'gentle' | 'normal' | 'steep';
+export const TURNS: Record<Turn, { name: string; end: number; about: string }> = {
+  gentle: { name: 'Gentle', end: 80_000, about: 'Climbs steeply first. Best for low-thrust rockets.' },
+  normal: { name: 'Normal', end: 60_000, about: 'A good default.' },
+  steep: { name: 'Aggressive', end: 42_000, about: 'Turns early to save fuel. Needs high thrust.' },
+};
+export interface LaunchOpts { target: 'sub' | 'orbit'; crew: number[]; cargo: Cost; turn: Turn; altKm: number; gamble?: boolean }
+export function launchCheck(s: State, rocketId: number, o: LaunchOpts): { errors: string[]; warnings: string[]; prop: Cost } {
+  const r = s.rockets.find((x) => x.id === rocketId);
+  const errors: string[] = [], warnings: string[] = [];
+  if (!r) return { errors: ['No rocket'], warnings, prop: {} };
+  const st = site(s, r.site);
+  const di = designInfo(s, r.parts, st.body === 'moon' ? MOON.g : 9.81, st.body === 'earth', o.cargo);
+  if (!r.done) errors.push('Still being built');
+  if (di.info[0] && di.info[0].twr < 1 && Object.keys(o.cargo).length) errors.push(`With this cargo the launch TWR is ${di.info[0].twr.toFixed(2)}: too heavy to lift off`);
+  const pad = blds(st, 'pad')[0];
+  if (!pad) errors.push('Needs a finished Launch Pad');
+  else if (di.mass > PAD_MAX[pad.level]) errors.push(`Too heavy for this pad: ${di.mass.toFixed(1)} t, pad holds ${PAD_MAX[pad.level]} t. Upgrade the pad.`);
+  if (st.body === 'moon') errors.push('Moon launches come in the next era');
+  const prop: Cost = { ...di.prop };
+  const m = missing(st, addCost(prop, o.cargo));
+  if (m) errors.push(`Fuel and cargo: ${m}`);
+  if (o.target === 'orbit') {
+    if (!di.guided) errors.push('Orbit needs a Probe Core or Crew Capsule to steer');
+    if (!blds(st, 'tracking').length) errors.push('Orbit needs a Tracking Station at this site');
+  }
+  if (o.crew.length > di.seats) errors.push(`Only ${di.seats} seats`);
+  for (const id of o.crew) {
+    const p = survivor(s, id);
+    if (p.site !== st.id || !healthy(s, p)) errors.push(`${p.name} cannot fly`);
+  }
+  const load = cargoT(o.cargo);
+  if (load > di.cargoCap + 1e-9) errors.push(`Too much cargo: ${load.toFixed(1)} t, the pods hold ${di.cargoCap} t`);
+  if (o.crew.length && !di.escape) warnings.push('No escape tower: if the rocket breaks up, the crew will not survive.');
+  if (di.seats && !o.crew.length) warnings.push('The capsule is flying empty.');
+  if (di.unprotected.length) warnings.push(`${di.unprotected.join(', ')} without a fairing will be torn off by the air.`);
+  if (o.target === 'orbit' && di.dvAscent < 8900) warnings.push(`About ${(di.dvAscent / 1000).toFixed(1)} km/s of Δv: orbit usually takes about 9.2.`);
+  const w = WEATHER[st.weather];
+  if (w.launchRisk > 0) warnings.push(`${w.icon} ${w.name}: ${Math.round(w.launchRisk * 100)}% chance the weather destroys the rocket.`);
+  const salv = r.parts.filter((x) => PARTS[x.p].salvaged);
+  if (salv.length) warnings.push('Salvaged engines are unreliable.');
+  di.problems.filter((p) => !p.includes('fairing')).forEach((p) => warnings.push(p));
+  return { errors, warnings, prop };
+}
+function addCost(a: Cost, b: Cost): Cost {
+  const out: Cost = { ...a };
+  for (const [r, n] of Object.entries(b) as [Res, number][]) out[r] = (out[r] ?? 0) + n;
+  return out;
+}
+
+export function beginLaunch(s: State, rocketId: number, o: LaunchOpts): Ascent | string {
+  const chk = launchCheck(s, rocketId, o);
+  if (chk.errors.length) return chk.errors[0];
+  const r = s.rockets.find((x) => x.id === rocketId)!;
+  const st = site(s, r.site);
+  const di = designInfo(s, r.parts, 9.81, true, o.cargo);
+  pay(st, addCost(chk.prop, o.cargo));
+  s.rockets = s.rockets.filter((x) => x !== r);
+  for (const id of o.crew) survivor(s, id).job = { t: 'flight' };
+  // Engine reliability: decide now which engines will fail, and when.
+  const failures: Failure[] = [];
+  di.stages.forEach((stg, si) => stg.engines.forEach((e, ei) => {
+    for (let k = 0; k < e.n; k++) if (rand(s) > e.rel) failures.push({ stage: si, engine: ei, at: 0.05 + rand(s) * 0.85 });
+  }));
+  const w = WEATHER[st.weather];
+  const shearAt = rand(s) < w.launchRisk ? 12 + rand(s) * 50 : null;
+  const sd = SITES[st.type];
+  const cfg: AscentCfg = {
+    stages: di.stages, body: EARTH, lat: sd.lat, guided: di.guided && o.target === 'orbit', targetAlt: o.target === 'orbit' ? o.altKm * 1000 : 0,
+    turnStart: 1200, turnEnd: TURNS[o.turn].end, qLimit: 60_000, payloadQ: di.unprotected.length ? 12_000 : 1e9, cda: di.cda, failures, shearAt,
+  };
+  s.flight = { rocket: r, site: st.id, target: o.target, crew: [...o.crew], cargo: { ...o.cargo }, targetAlt: cfg.targetAlt, guided: cfg.guided, escape: di.escape, name: r.name };
+  s.stats.launches++;
+  return newAscent(cfg);
+}
+
+function science(s: State, key: string, base: number): number {
+  const n = s.science[key] ?? 0;
+  s.science[key] = n + 1;
+  return Math.round(base * Math.pow(0.6, n));
+}
+
+/** The flight is over: turn what happened into results. */
+export function endLaunch(s: State, a: Ascent): Report {
+  const f = s.flight!;
+  s.flight = null;
+  s.t += a.t / 3600;
+  const st = site(s, f.site);
+  const di = designInfo(s, f.rocket.parts);
+  const lines: string[] = [];
+  const crew = f.crew.map((id) => survivor(s, id));
+  const pilot = crew.some((p) => p.spec === 'pilot');
+  let good = false;
+  let rp = 0;
+  const reachedSpace = a.maxAlt >= 100_000;
+  if (reachedSpace && !s.flags.space) { s.flags.space = true; lines.push('🎉 First flight to space!'); }
+  if (a.end === 'orbit') {
+    good = true;
+    lines.push(`🛰️ ${a.reason}`);
+    const parts = f.rocket.parts;
+    for (const k of di.sats) {
+      const name = { weather: 'Weather Satellite', comms: 'Comms Satellite', survey: 'Survey Satellite' }[k];
+      s.sats.push({ id: newId(s), kind: k, name, phase: rand(s) * Math.PI * 2, alt: Math.max(a.pe ?? 150_000, 120_000) });
+      lines.push(`Deployed a ${name}.`);
+      if (k === 'weather') lines.push('🌦️ You can now see tomorrow\'s weather at every Earth site.');
+      if (k === 'survey') { lines.push('🔭 Expeditions are 20% richer.'); revealSpaceport(s, 'The survey satellite spotted the Old Spaceport!'); }
+      if (k === 'comms') lines.push('📶 Moon colonies will be linked home.');
+    }
+    if (di.science) { rp += science(s, 'orbit', 40) * di.science; }
+    const keep = parts.some((x) => ['probe', 'capsule', 'cargo', 'habitat'].includes(x.p));
+    if (keep) {
+      const v: Vessel = {
+        id: newId(s), name: f.name, parts: parts.filter((x) => PARTS[x.p].kind !== 'sat' && PARTS[x.p].kind !== 'fairing'), stage: 0, sts: [], loc: 'leo', t0: s.t, t1: s.t,
+        crew: [...f.crew], cargo: { ...f.cargo }, home: f.site, phase: rand(s) * Math.PI * 2,
+      };
+      // Rebuild the stage state without the dropped satellites/fairings (they only had dry mass, in the top stage).
+      const st2 = toStages(v.parts, cargoKg(v.cargo));
+      const sts2 = freshStates(st2);
+      const off = di.stages.length - st2.length;
+      for (let i = 0; i < st2.length; i++) {
+        const src = a.sts[i + off] ?? a.sts[i];
+        if (src) sts2[i] = { ...cloneStates([src])[0] };
+      }
+      v.stage = Math.max(0, a.stage - off);
+      v.sts = sts2;
+      s.vessels.push(v);
+      for (const p of crew) { p.job = { t: 'crew', v: v.id }; p.site = null; }
+      const left = dvLeft(st2, v.sts, v.stage);
+      lines.push(`${v.name} is in low Earth orbit with ${(left / 1000).toFixed(2)} km/s of Δv left.`);
+      if (crew.length) lines.push(`${crew.map((p) => p.name).join(', ')} ${crew.length > 1 ? 'are' : 'is'} in orbit! Open 🌍 Space to bring them home.`);
+    } else if (f.cargo && Object.keys(f.cargo).length) {
+      lines.push('The cargo had nowhere to go and burnt up.');
+    }
+  } else if (a.end === 'suborbital' || a.end === 'escape') {
+    good = f.target === 'sub' || a.end === 'escape';
+    lines.push(`${good ? '✅' : '❌'} ${a.reason}`);
+    if (f.target === 'orbit') {
+      const st0 = a.cfg.stages;
+      lines.push(`Ran out of fuel before orbit. It used ${(a.dvUsed / 1000).toFixed(2)} km/s; reaching orbit takes about 9.2. Add another stage or bigger tanks.`);
+      void st0;
+    }
+    if (di.science && a.maxAlt > 50_000) {
+      const base = Math.min(40, Math.round((a.maxAlt - 50_000) / 10_000) * 2 + (reachedSpace ? 8 : 0));
+      rp += science(s, 'sub', base) * di.science;
+    }
+    if (di.chute && !crew.length) {
+      const back = Object.fromEntries(Object.entries(di.cost).filter(([r]) => r === 'electronics').map(([r, n]) => [r, Math.floor(n * 0.6)]));
+      addRes(st, back);
+      lines.push('🪂 The nose came back by parachute: some electronics recovered.');
+    }
+    for (const p of crew) { p.job = { t: 'idle' }; p.site = st.id; }
+    if (crew.length) lines.push('🪂 The capsule came down safely under its parachutes.');
+  } else if (a.end === 'nolift') {
+    lines.push(`🧯 ${a.reason}`);
+    lines.push('The fuel was burnt on the pad, but the rocket itself was saved.');
+    s.rockets.push({ ...f.rocket, prog: f.rocket.need, done: true });
+    for (const p of crew) { p.job = { t: 'idle' }; p.site = st.id; }
+  } else {
+    lines.push(`💥 ${a.reason}`);
+    if (crew.length) {
+      if (f.escape) {
+        lines.push(`🗼 The escape tower fired! ${crew.map((p) => p.name).join(', ')} parachuted to safety.`);
+        for (const p of crew) { p.job = { t: 'idle' }; p.site = st.id; p.injuredUntil = s.t + 12; }
+      } else {
+        lines.push(`🕯️ ${crew.map((p) => p.name).join(', ')} did not survive. An escape tower would have saved them.`);
+        for (const p of crew) loseSurvivor(s, p);
+      }
+    }
+  }
+  const failed = !good;
+  if (failed) {
+    s.stats.failures++;
+    const n = 4 + Math.round(di.mass / 10);
+    rp += n;
+    lines.push(`📝 Lessons learned: +${n} research.`);
+  }
+  if (crew.length && good && a.end !== 'orbit' && pilot) rp = Math.round(rp * 1.5) + 5;
+  if (rp > 0) { addResearch(s, rp); if (!failed) lines.push(`🔬 +${rp} research.`); }
+  const failedEngines = a.log.filter((l) => l.kind === 'fail' && l.text.startsWith('Engine'));
+  if (failedEngines.length && di.stages.some((x) => x.engines.some((e) => PARTS[e.key as PartId].salvaged))) lines.push('Salvaged engines are cheap, but fail often. New ones are far more reliable.');
+  const rep: Report = { title: good ? `${f.name}: success` : `${f.name}: ${a.end === 'nolift' ? 'scrubbed' : 'failed'}`, icon: good ? '🚀' : '💥', lines, good, log: a.log };
+  s.reports.push(rep);
+  say(s, rep.title, good ? 'good' : 'bad', false);
+  checkGoals(s);
+  return rep;
+}
+
+function loseSurvivor(s: State, p: Survivor) {
+  s.survivors = s.survivors.filter((x) => x !== p);
+  s.stats.lost++;
+}
+
+// ---------- vessels in space ----------
+export const vesselStages = (v: Vessel) => toStages(v.parts, cargoKg(v.cargo));
+export const vesselDv = (v: Vessel) => dvLeft(vesselStages(v), v.sts, v.stage);
+/** Which stage each part belongs to (0 = bottom), matching toStages. */
+export function partStages(parts: DesignPart[]): number[] {
+  const out: number[] = new Array(parts.length).fill(0);
+  let stg = 0;
+  for (let i = parts.length - 1; i >= 0; i--) {
+    out[i] = stg;
+    if (PARTS[parts[i].p].kind === 'decoupler' && i !== parts.length - 1) stg++;
+  }
+  return out;
+}
+/** Parts still attached (in stages not yet dropped). */
+export function liveParts(v: Vessel): DesignPart[] {
+  const ps = partStages(v.parts);
+  return v.parts.filter((_, i) => ps[i] >= v.stage);
+}
+export function vesselHas(v: Vessel, k: string) { return liveParts(v).some((x) => PARTS[x.p].kind === k); }
+export function landingTwr(v: Vessel): number {
+  const st = vesselStages(v);
+  const { thrust } = activeThrust(st, v.sts, v.stage);
+  return thrust / (massFrom(st, v.sts, v.stage) * MOON.g);
+}
+export function transferWhy(s: State, v: Vessel): { why: string; warn: string } {
+  if (v.loc !== 'leo') return { why: 'Only from Earth orbit', warn: '' };
+  if (!liveParts(v).some((x) => PARTS[x.p].guided)) return { why: 'Needs a Probe Core or Capsule', warn: '' };
+  const dv = vesselDv(v);
+  if (dv < DV.tli) return { why: `Needs ${(DV.tli / 1000).toFixed(2)} km/s (has ${(dv / 1000).toFixed(2)})`, warn: '' };
+  if (dv < DV.tli + DV.loi) {
+    if (v.crew.length) return { why: `A crew needs enough Δv to stop at the Moon: ${((DV.tli + DV.loi) / 1000).toFixed(2)} km/s`, warn: '' };
+    return { why: '', warn: 'Not enough Δv to stop at the Moon: it will fly past (still good science).' };
+  }
+  void s;
+  return { why: '', warn: '' };
+}
+export function transfer(s: State, vId: number): string {
+  const v = s.vessels.find((x) => x.id === vId);
+  if (!v) return 'Gone';
+  const { why } = transferWhy(s, v);
+  if (why) return why;
+  const st = vesselStages(v);
+  v.stage = spendDv(st, v.sts, v.stage, DV.tli).stage;
+  v.loc = 'transfer';
+  v.t0 = s.t;
+  v.t1 = s.t + TRANSFER_H;
+  say(s, `${v.name}: trans-lunar injection! Arriving in ${TRANSFER_H} hours.`, 'good');
+  return '';
+}
+function arriveMoon(s: State, v: Vessel) {
+  const st = vesselStages(v);
+  const dv = dvLeft(st, v.sts, v.stage);
+  if (dv >= DV.loi) {
+    v.stage = spendDv(st, v.sts, v.stage, DV.loi).stage;
+    v.loc = 'llo';
+    v.t0 = s.t;
+    let rp = 0;
+    if (!s.flags.llo) { s.flags.llo = true; rp += 25; }
+    if (vesselHas(v, 'science')) rp += science(s, 'llo', 40);
+    if (rp) addResearch(s, rp);
+    s.reports.push({ title: `${v.name} is orbiting the Moon`, icon: '🌕', good: true, lines: [`Lunar orbit insertion complete. ${(dvLeft(st, v.sts, v.stage) / 1000).toFixed(2)} km/s of Δv left.`, rp ? `🔬 +${rp} research.` : '', 'Open 🌍 Space to choose a landing site.'].filter(Boolean) });
+  } else {
+    const rp = science(s, 'flyby', 40);
+    addResearch(s, rp);
+    s.reports.push({ title: `${v.name} flew past the Moon`, icon: '🌘', good: true, lines: ['It did not have the Δv to stop, so it swung past into deep space, sending pictures home.', `🔬 +${rp} research.`] });
+    s.vessels = s.vessels.filter((x) => x !== v);
+  }
+}
+export function returnWhy(s: State, v: Vessel): string {
+  if (!vesselHas(v, 'capsule')) return 'Only a Crew Capsule can come home';
+  if (v.loc === 'transfer') return 'In transit';
+  if (v.loc === 'llo' && vesselDv(v) < DV.tei) return `Needs ${(DV.tei / 1000).toFixed(2)} km/s to leave lunar orbit (has ${(vesselDv(v) / 1000).toFixed(2)})`;
+  void s;
+  return '';
+}
+export function returnHome(s: State, vId: number): string {
+  const v = s.vessels.find((x) => x.id === vId);
+  if (!v) return 'Gone';
+  const why = returnWhy(s, v);
+  if (why) return why;
+  const home = s.sites.find((x) => x.id === v.home && x.body === 'earth') ?? s.sites[0];
+  const crew = v.crew.map((id) => survivor(s, id)).filter(Boolean);
+  for (const p of crew) { p.site = home.id; p.job = { t: 'idle' }; }
+  const lines = [`The capsule splashed down near ${home.name}. ${crew.length ? crew.map((p) => p.name).join(', ') + ' are home!' : ''}`];
+  let rp = crew.length ? 15 : 5;
+  if (v.loc === 'llo') rp += 30;
+  if (crew.some((p) => p.spec === 'pilot')) rp = Math.round(rp * 1.5);
+  if (crew.length) s.flags.crewReturned = true;
+  addResearch(s, rp);
+  lines.push(`🔬 +${rp} research.`);
+  s.vessels = s.vessels.filter((x) => x !== v);
+  s.reports.push({ title: `${v.name} is home`, icon: '🪂', good: true, lines });
+  checkGoals(s);
+  return '';
+}
+export function deorbit(s: State, vId: number) {
+  const v = s.vessels.find((x) => x.id === vId);
+  if (!v || v.crew.length) return;
+  s.vessels = s.vessels.filter((x) => x !== v);
+  say(s, `${v.name} was deorbited.`);
+}
+const HAB_STOCK: Cost = { food: 80, water: 40, metal: 60, electronics: 15 };
+const mul = (c: Cost, k: number): Cost => Object.fromEntries(Object.entries(c).map(([r, n]) => [r, (n ?? 0) * k]));
+export const LAND_DV: Record<'mare' | 'pole', number> = { mare: DV.landing, pole: DV.landing + 120 };
+export const LAND_TWR: Record<'mare' | 'pole', number> = { mare: 1.15, pole: 1.35 };
+export function landCheck(s: State, v: Vessel, type: 'mare' | 'pole'): { errors: string[]; hard: string[] } {
+  const errors: string[] = [], hard: string[] = [];
+  if (v.loc !== 'llo') return { errors: ['Must be in lunar orbit'], hard };
+  const dv = vesselDv(v);
+  if (!vesselHas(v, 'legs')) errors.push('No landing legs: it will topple over');
+  if (dv < LAND_DV[type]) errors.push(`Needs ${(LAND_DV[type] / 1000).toFixed(2)} km/s to land (has ${(dv / 1000).toFixed(2)})`);
+  const twr = landingTwr(v);
+  if (twr < LAND_TWR[type]) errors.push(`Lunar TWR ${twr.toFixed(2)}: needs ${LAND_TWR[type]} to slow down in time`);
+  const colony = s.sites.find((x) => x.type === type);
+  if (v.crew.length && !colony && !vesselHas(v, 'habitat')) hard.push('A crew can only land with a Habitat Module, or at an existing colony');
+  if (v.crew.length && errors.length) hard.push('Too dangerous for a crew');
+  return { errors, hard };
+}
+export function land(s: State, vId: number, type: 'mare' | 'pole'): Report | string {
+  const v = s.vessels.find((x) => x.id === vId);
+  if (!v) return 'Gone';
+  const { errors, hard } = landCheck(s, v, type);
+  if (hard.length) return hard[0];
+  const sd = SITES[type];
+  const st = vesselStages(v);
+  const lines: string[] = [];
+  s.vessels = s.vessels.filter((x) => x !== v);
+  if (errors.length) {
+    spendDv(st, v.sts, v.stage, LAND_DV[type]);
+    const rp = 8;
+    addResearch(s, rp);
+    const rep: Report = { title: `${v.name} crashed`, icon: '💥', good: false, lines: [`💥 ${errors[0]}.`, `📝 Lessons learned: +${rp} research.`] };
+    s.reports.push(rep);
+    return rep;
+  }
+  spendDv(st, v.sts, v.stage, LAND_DV[type]);
+  lines.push(`🌕 Touchdown at ${sd.name}!`);
+  let rp = 0;
+  if (!s.flags.moonLanding) { s.flags.moonLanding = true; rp += 40; lines.push('🎉 The first landing on the Moon!'); }
+  if (vesselHas(v, 'science')) rp += science(s, 'moonsurface', 50);
+  const hab = liveParts(v).filter((x) => x.p === 'habitat').reduce((a, x) => a + x.n, 0);
+  let col = s.sites.find((x) => x.type === type);
+  if (hab && !col) {
+    col = makeSite(s, type, s.t);
+    s.sites.push(col);
+    lines.push(`🏠 ${col.name} colony founded!`);
+    col.res.food = 0;
+  }
+  if (col) {
+    for (let i = 0; i < hab; i++) {
+      const x = freeSpot(col, 'habitat', Math.floor(SITES[type].width / 2) - 1);
+      if (x >= 0) col.bld.push({ id: newId(s), kind: 'habitat', x, level: 1, prog: 1, done: true });
+      addRes(col, HAB_STOCK);
+    }
+    if (hab) lines.push(`🏠 The habitat came stocked with ${costText(mul(HAB_STOCK, hab))}.`);
+    addRes(col, v.cargo);
+    const ct = costText(v.cargo);
+    if (ct) lines.push(`📦 Unloaded ${ct}.`);
+    for (const id of v.crew) { const p = survivor(s, id); p.site = col.id; p.job = { t: 'idle' }; }
+    if (v.crew.length) lines.push(`${v.crew.map((id) => survivor(s, id).name).join(', ')} stepped onto the Moon.`);
+    if (hab && !knows(s, 'lunarind')) lines.push('Research ⛏️ Lunar Industry to build with lunar regolith.');
+    if (!hasSat(s, 'comms')) lines.push('📶 No comms satellite: the colony works at 60% until you launch one.');
+  } else {
+    s.landers.push({ site: type, name: v.name });
+    if (Object.keys(v.cargo).length) lines.push('The cargo sits on the surface, waiting for a colony.');
+  }
+  if (rp) { addResearch(s, rp); lines.push(`🔬 +${rp} research.`); }
+  const rep: Report = { title: `${v.name} landed`, icon: '🌕', good: true, lines };
+  s.reports.push(rep);
+  checkGoals(s);
+  return rep;
+}
+
+// ---------- light, weather, power ----------
+export function daylight(st: Site, t: number): number {
+  if (st.body === 'moon') {
+    if (st.type === 'pole') return 0.8 + 0.2 * Math.sin((2 * Math.PI * t) / 708);
+    return Math.max(0, Math.sin((2 * Math.PI * t) / 708));
+  }
+  return Math.max(0, Math.sin(2 * Math.PI * (t / 24 - 0.25)));
+}
+export const isMoonNight = (st: Site, t: number) => st.body === 'moon' && daylight(st, t) <= 0.02;
+
+function weatherTick(s: State, st: Site) {
+  if (st.body !== 'earth' || s.t < st.wUntil) return;
+  const was = st.weather;
+  st.weather = st.wNext;
+  st.wNext = weighted(s, SITES[st.type].weather);
+  st.wUntil = s.t + 8 + rand(s) * 22;
+  if (st.weather === was) return;
+  if (st.weather === 'storm') {
+    let n = 0;
+    for (const e of s.exps) if (e.site === st.id && !e.stormed) { e.stormed = true; e.end = Math.min(e.end, s.t + 2); n++; }
+    say(s, `🌪️ Dust storm at ${st.name}!${n ? ' Expeditions are turning back.' : ''} Solar is down and launches should wait.`, 'bad');
+  } else if (st.weather === 'acid') say(s, `🌧️ Acid rain at ${st.name}. Greenhouses will suffer.`, 'bad');
+  else if (s.sites.length > 1 || was === 'storm' || was === 'acid') say(s, `${WEATHER[st.weather].icon} ${WEATHER[st.weather].name} at ${st.name}.`, 'info', was === 'storm' || was === 'acid');
+}
+
+const LIFE_SUPPORT = 0.5;
+
+function siteTick(s: State, st: Site, dt: number) {
+  weatherTick(s, st);
+  const sd = SITES[st.type];
+  const light = daylight(st, s.t);
+  const w = WEATHER[st.weather];
+  const comms = st.body === 'moon' && !hasSat(s, 'comms') ? 0.6 : 1;
+  const moraleF = 0.5 + 0.5 * st.morale;
+  const pop = people(s, st.id);
+  const wk = new Map<number, Survivor[]>();
+  for (const p of pop) if (p.job.t === 'work' && healthy(s, p)) {
+    const arr = wk.get(p.job.b) ?? [];
+    arr.push(p);
+    wk.set(p.job.b, arr);
+  }
+  const power = (b: Bld) => {
+    const d = BUILDINGS[b.kind];
+    if (!b.done) return 0;
+    const dmg = b.damagedUntil && b.damagedUntil > s.t ? 0.5 : 1;
+    if (d.powerPerWorker) return (wk.get(b.id)?.length ?? 0) * d.powerPerWorker * moraleF;
+    if (d.solar) return d.power! * light * (st.body === 'earth' ? w.solar * sd.solar : 1) * dmg;
+    if (d.wind) return d.power! * w.wind * dmg;
+    if (b.kind === 'fuelgen') return st.res.kerosene > 0.01 ? d.power! : 0;
+    return d.power ?? 0;
+  };
+  // Power
+  let made = 0, used = 0;
+  for (const b of st.bld) {
+    made += power(b);
+    const d = BUILDINGS[b.kind];
+    if (!b.done || !d.draw) continue;
+    const on = d.workers ? (wk.get(b.id)?.length ?? 0) > 0 : true;
+    if (on) used += d.draw * sd.powerUse;
+  }
+  if (st.body === 'moon') used += pop.length * LIFE_SUPPORT;
+  const cap = st.bld.reduce((n, b) => n + (b.done ? BUILDINGS[b.kind].battery ?? 0 : 0), 0);
+  let eff = 1;
+  if (made >= used) st.battery = Math.min(cap, st.battery + (made - used) * dt);
+  else {
+    const need = (used - made) * dt;
+    if (st.battery >= need) st.battery -= need;
+    else { eff = used > 0 ? (made + st.battery / dt) / used : 1; st.battery = 0; }
+  }
+  st.pMade = made;
+  st.pUsed = used;
+  const flow: Partial<Record<Res, number>> = {};
+  const bump = (r: Res, n: number) => { flow[r] = (flow[r] ?? 0) + n / dt; };
+  // Production
+  let research = 0;
+  for (const b of st.bld) {
+    if (!b.done) continue;
+    const d: BDef = BUILDINGS[b.kind];
+    if (b.kind === 'fuelgen' && st.res.kerosene > 0) {
+      const u = Math.min(st.res.kerosene, d.uses!.kerosene! * dt);
+      st.res.kerosene -= u;
+      bump('kerosene', -u);
+      continue;
+    }
+    const ws = wk.get(b.id);
+    if (!ws?.length || (!d.makes && !d.research)) continue;
+    let f = ws.reduce((n, p) => n + specBonus(b.kind, p.spec), 0) * moraleF * comms;
+    if (d.draw) f *= eff;
+    if (b.damagedUntil && b.damagedUntil > s.t) f *= 0.5;
+    if (b.kind === 'greenhouse') f *= sd.food * (st.weather === 'acid' ? 0.5 : 1);
+    if (b.kind === 'well') f *= sd.water;
+    if (d.research) { research += d.research * f * dt * (st.body === 'moon' ? 1.5 : 1); continue; }
+    let scale = 1;
+    if (d.uses) for (const [r, n] of Object.entries(d.uses) as [Res, number][]) scale = Math.min(scale, Math.max(0, st.res[r] - (d.keep?.[r] ?? 0)) / (n * f * dt));
+    scale = Math.max(0, Math.min(1, scale));
+    if (scale <= 0) continue;
+    if (d.uses) for (const [r, n] of Object.entries(d.uses) as [Res, number][]) { st.res[r] -= n * f * dt * scale; bump(r, -n * f * dt * scale); }
+    for (const [r, n] of Object.entries(d.makes!) as [Res, number][]) { st.res[r] += n * f * dt * scale; bump(r, n * f * dt * scale); }
+    if (b.kind === 'smelter') s.flags.metalMade = true;
+  }
+  if (research) addResearch(s, research);
+  // Food and morale
+  const eat = pop.length * (2 / 24) * dt;
+  if (st.res.food >= eat) { st.res.food -= eat; bump('food', -eat); }
+  else { bump('food', -st.res.food); st.res.food = 0; }
+  const hungry = st.res.food <= 0 && pop.length > 0;
+  const dark = st.body === 'moon' && eff < 0.6;
+  if (hungry || dark) {
+    const before = st.morale;
+    st.morale = Math.max(0.2, st.morale - 0.03 * dt);
+    if (before >= 0.7 && st.morale < 0.7) say(s, hungry ? `${st.name} is out of food! Work slows as people go hungry.` : `${st.name} is short of power for life support!`, 'bad');
+  } else st.morale = Math.min(1, st.morale + 0.05 * dt);
+  st.flow = flow;
+  // Construction: free hands build, first come first served
+  const pending = st.bld.filter((b) => !b.done);
+  if (pending.length) {
+    const builders = pop.filter((p) => p.job.t === 'idle' && healthy(s, p));
+    // Nobody free? Workers still pitch in a little after their shifts.
+    const free = builders.reduce((n, p) => n + (p.spec === 'engineer' ? 1.5 : 1), 0);
+    let hands = (free > 0 ? free : pop.length ? 0.3 : 0) * moraleF * dt;
+    for (const b of pending) {
+      if (hands <= 0) break;
+      const need = BUILDINGS[b.kind].build - b.prog;
+      const use = Math.min(need, hands);
+      b.prog += use;
+      hands -= use;
+      if (b.prog >= BUILDINGS[b.kind].build - 1e-9) {
+        b.done = true;
+        say(s, `${BUILDINGS[b.kind].icon} ${BUILDINGS[b.kind].name} built at ${st.name}.`, 'good');
+      }
+    }
+  }
+  // Recruiting
+  const beacon = blds(st, 'beacon')[0];
+  if (beacon && (beacon.queue ?? 0) > 0) {
+    beacon.qProg = (beacon.qProg ?? 0) + dt * Math.max(0.3, eff);
+    if (beacon.qProg >= recruitHours(beacon)) {
+      beacon.qProg = 0;
+      beacon.queue!--;
+      const chance = beacon.level >= 2 ? 0.35 : 0.15;
+      const spec: Spec = rand(s) < chance ? pick(s, ['engineer', 'scientist', 'scavenger', 'pilot'] as Spec[]) : 'none';
+      const p = makeSurvivor(s, st.id, spec);
+      s.stats.recruits++;
+      say(s, `${SPECS[spec].icon} ${p.name}${spec !== 'none' ? ` (${SPECS[spec].name})` : ''} answered the beacon and joined ${st.name}.`, 'good');
+    }
+  }
+  // Rocket assembly
+  const hall = blds(st, 'assembly')[0];
+  if (hall) {
+    const r = s.rockets.find((x) => x.site === st.id && !x.done);
+    const ws = wk.get(hall.id) ?? [];
+    if (r && ws.length) {
+      r.prog += ws.reduce((n, p) => n + specBonus('assembly', p.spec), 0) * moraleF * eff * comms * dt;
+      if (r.prog >= r.need) { r.done = true; say(s, `🚀 ${r.name} is assembled and ready to launch at ${st.name}.`, 'good'); }
+    }
+  }
+  // Micrometeorites on the Moon
+  if (st.body === 'moon' && rand(s) < 0.002 * dt) {
+    const targets = st.bld.filter((b) => b.done && b.kind !== 'habitat');
+    if (targets.length) {
+      const b = pick(s, targets);
+      b.damagedUntil = s.t + 48;
+      say(s, `☄️ Micrometeorites hit the ${BUILDINGS[b.kind].name} at ${st.name}: half power for 2 days.`, 'bad');
+    }
+  }
+}
+
+// ---------- goals ----------
+export function goalDone(s: State, id: string): boolean {
+  switch (id) {
+    case 'smelt': return !!s.flags.metalMade;
+    case 'expedition': return s.stats.expeditions > 0;
+    case 'recruit': return s.stats.recruits > 0;
+    case 'rocketry': return knows(s, 'rocketry');
+    case 'pad': return s.sites.some((st) => blds(st, 'assembly').length > 0 && blds(st, 'pad').length > 0);
+    case 'space': return !!s.flags.space;
+    case 'orbit': return s.sats.length > 0;
+    case 'crew': return !!s.flags.crewReturned;
+    case 'moonprobe': return !!s.flags.moonLanding;
+    case 'colony': return s.sites.some((x) => x.body === 'moon');
+    case 'grow': return s.sites.some((x) => x.body === 'moon' && people(s, x.id).length >= 8);
+  }
+  return false;
+}
+export function checkGoals(s: State) {
+  for (const g of GOALS) {
+    if (s.goals.includes(g.id) || !goalDone(s, g.id)) continue;
+    s.goals.push(g.id);
+    if (g.reward) addResearch(s, g.reward);
+    say(s, `⭐ Goal complete: ${g.text}${g.reward ? ` (+${g.reward} research)` : ''}`, 'good');
+    if (g.id === 'grow' && !s.won) {
+      s.won = true;
+      s.reports.push({
+        title: 'A home beyond Earth', icon: '🌕', good: true,
+        lines: [
+          'Eight people now live on the Moon. From a few survivors in the ruins, you built a spacefaring civilisation.',
+          `It took ${dayOf(s.t)} days, ${s.stats.launches} launches, and ${s.stats.expeditions} expeditions.`,
+          'The next era (stations, Mars, and the stars) is on its way. Your colonies keep running, so carry on building!',
+        ],
+      });
+    }
+  }
+}
+export const currentGoal = (s: State) => GOALS.find((g) => !s.goals.includes(g.id)) ?? null;
+
+// ---------- the clock ----------
+export function tick(s: State, dt: number) {
+  if (s.flight) return;
+  while (dt > 1e-9) {
+    const d = Math.min(0.25, dt);
+    dt -= d;
+    s.t += d;
+    for (const st of s.sites) siteTick(s, st, d);
+    for (const e of [...s.exps]) if (s.t >= e.end) { s.exps = s.exps.filter((x) => x !== e); resolveExpedition(s, e); }
+    for (const p of [...s.survivors]) {
+      if (p.trapped && s.t >= p.trapped.until) {
+        loseSurvivor(s, p);
+        s.reports.push({ title: `${p.name} is lost`, icon: '🕯️', good: false, lines: [`Nobody reached ${p.name} in the ${ZONES[p.trapped.zone].name} in time.`] });
+      }
+    }
+    for (const c of [...s.convoys]) if (s.t >= c.end) { s.convoys = s.convoys.filter((x) => x !== c); arriveConvoy(s, c); }
+    for (const v of [...s.vessels]) if (v.loc === 'transfer' && s.t >= v.t1) arriveMoon(s, v);
+    checkGoals(s);
+  }
+}
+
+// ---------- saving ----------
+const KEY = 'ascent.save';
+export function save(s: State, store: Pick<Storage, 'setItem'> = localStorage) {
+  if (s.flight) return;
+  const copy = { ...s, toasts: [] };
+  store.setItem(KEY, JSON.stringify(copy));
+}
+export function load(store: Pick<Storage, 'getItem'> = localStorage): State | null {
+  try {
+    const raw = store.getItem(KEY);
+    if (!raw) return null;
+    const s = JSON.parse(raw) as State;
+    if (s.v !== SAVE_VERSION || !Array.isArray(s.sites)) return null;
+    s.toasts = [];
+    s.flight = null;
+    for (const p of s.survivors) if (p.job.t === 'flight') p.job = { t: 'idle' };
+    return s;
+  } catch {
+    return null;
+  }
+}
+export const hasSave = (store: Pick<Storage, 'getItem'> = localStorage) => !!store.getItem(KEY);
+export const clearSave = (store: Pick<Storage, 'removeItem'> = localStorage) => store.removeItem(KEY);

@@ -7,6 +7,7 @@ A small games site. Each game lives in its own folder and is served at `games.be
 | `index.html`, `src/hub/` | Hub page listing the games |
 | `kids/index.html`, `src/kidshub/` | **Kids' Games**: the page toddlers pick a game from (Hoot's Trail, Balloon Pop, Match It!, Barnyard, ABC, Toy Phone). In each game ⬅ goes back (game → its start screen → Kids' Games); ⚙️ asks a grown-up sum, then shows settings (`src/kids/nav.ts`, `gate.ts`) |
 | `keepfall/index.html`, `src/keepfall/` | **Keepfall**, a turn-based castle card battle |
+| `ascent/index.html`, `src/ascent/` | **Ascent**: a side-view space sim. Rebuild a fallen Earth, design rockets with real rocket science (Δv, staging, TWR), and fly from sounding rockets to a Moon colony. Design doc: `ascent/DESIGN.md` |
 | `trail/index.html`, `src/trail/` | **Hoot's Trail**: a learning trail for ages 2–5. Four worlds of ten stops (letters, first sounds, counting, colours, shapes, big/small, patterns, dot-to-dot); each stop earns a sticker. Every player (twins!) has their own trail |
 
 ## Working on it
@@ -45,3 +46,14 @@ One-time setup:
    - `FTP_PASSWORD` – its password
    - `FTP_SERVER_DIR` – *optional*, overrides the upload folder `./games/` (must end in `/`)
 3. Push to `main`, or run the workflow manually from the **Actions** tab.
+
+## Ascent code layout
+
+- `data.ts` – resources, buildings, research, rocket parts, ruin zones, weather and sites, as data
+- `physics.ts` – rocket physics: stages, the rocket equation, a 2D ascent simulation with drag and gravity turns, orbits, and the delta-v map. Pure, SI units
+- `sim.ts` – the game rules: sites, survivors, production and power, expeditions, research, rockets and launches, ships in space, landings, colonies, goals, saving. Pure and seeded
+- `render.ts` – canvas drawing: the base in side view, rockets built from their parts, the flight, the Earth–Moon map, landings
+- `main.ts` – menus, panels, the rocket designer, the launch dialog and the game loop; `sound.ts` – synthesized sounds
+- `physics.test.ts`, `sim.test.ts` – physics checks, and the whole arc from first smelter to a Moon colony
+- `playthrough.test.ts` – a scripted player that starts from Day 1 and must reach space, to catch economic soft-locks
+

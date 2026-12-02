@@ -1,0 +1,993 @@
+// Ascent: menus, panels, the rocket designer, flights and the game loop.
+import {
+  BKind, BUILDINGS, BUILD_ORDER, Cost, GEAR, GOALS, Gear, PAD_MAX, PAD_UPGRADE, PARTS, PART_ORDER, PartId, RES, RES_LIST, RES_MASS, Res, SITES, SPECS,
+  SiteType, TECHS, TechId, WEATHER, ZONES, costText, fmt,
+} from './data';
+import { Ascent, DV, DesignPart, EARTH, altitude, orbitOf, runToEnd, speed, stepAscent } from './physics';
+import { Hit, Renderer, View, drawRocket, rocketSize } from './render';
+import * as G from './sim';
+import { State } from './sim';
+import { engine, isMuted, setMuted, sfx, unlock } from './sound';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const canvas = $<HTMLCanvasElement>('view');
+const R = new Renderer(canvas);
+
+let s: State | null = null;
+const view: View = { mode: 'site', w: 800, h: 600, camX: 0, sel: null, ghost: null, now: 0, spaceSel: null };
+const SPEEDS = [0, 1, 3, 10, 30, 100];
+let speedIdx = 1;
+let buildKind: BKind | null = null;
+type SheetKind = 'build' | 'research' | 'people' | 'rockets' | 'log' | 'menu' | 'bld' | 'exp' | 'space' | 'newsite';
+let sheet: SheetKind | null = null;
+let hits: Hit[] = [];
+let flight: { a: Ascent; parts: DesignPart[]; siteType: SiteType; launchT: number; speed: number; endAt: number; logN: number } | null = null;
+let landing: { parts: DesignPart[]; type: SiteType; t0: number; ok: boolean; rep: G.Report } | null = null;
+let modalOpen = false;
+let goalMin = false;
+let lastSave = 0;
+let lastUi = 0;
+const esc = (t: string) => t.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]!));
+
+// ---------- menu ----------
+function showMenu() {
+  $('menu').hidden = false;
+  $('game').hidden = true;
+  $('m-continue').hidden = !G.hasSave();
+  engine(0);
+}
+$('m-continue').addEventListener('click', () => { unlock(); const l = G.load(); if (l) start(l); });
+$('m-new').addEventListener('click', () => {
+  unlock();
+  if (G.hasSave() && !confirm('Start a new game? Your saved game will be replaced.')) return;
+  start(G.newGame());
+  setTimeout(() => showCard(`<h2><span class="big">🏕️</span> Day 1</h2>
+    <p>The cities fell a generation ago. Three of you camp at the edge of the ruins with a tent, a pedal generator and a little food.</p>
+    <p>Somewhere out there are the old spaceports. If you can rebuild enough — metal, fuel, electronics, people — you can leave.</p>
+    <ul><li>Tap a building, then <b>+</b> to put someone to work.</li><li>Anyone without a job builds what you place.</li><li>Follow the goal in the top-left.</li></ul>
+    <div class="actions"><button class="btn" data-act="card-close">Let's begin</button></div>`), 50);
+});
+$('m-how').addEventListener('click', () => { $('how').hidden = !$('how').hidden; });
+
+function start(state: State) {
+  s = state;
+  $('menu').hidden = true;
+  $('game').hidden = false;
+  view.mode = 'site';
+  view.sel = null;
+  sheet = null;
+  closeSheet();
+  layout();
+  centreOnCamp();
+  G.checkGoals(s);
+  refreshUi(true);
+}
+function centreOnCamp() {
+  if (!s) return;
+  const st = G.curSite(s);
+  const S = R.slot();
+  const home = st.bld.find((b) => b.kind === 'shelter' || b.kind === 'habitat') ?? st.bld[0];
+  view.camX = home ? home.x * S - view.w / 2 + S : (SITES[st.type].width * S) / 2 - view.w / 2;
+  clampCam();
+}
+function clampCam() {
+  if (!s) return;
+  const S = R.slot();
+  const W = SITES[G.curSite(s).type].width * S;
+  view.camX = Math.max(-S * 3, Math.min(W - view.w + S * 3, view.camX));
+  if (W + S * 6 < view.w) view.camX = (W - view.w) / 2;
+}
+
+// ---------- layout ----------
+function layout() {
+  view.w = window.innerWidth;
+  view.h = window.innerHeight;
+  R.resize(view.w, view.h);
+  const top = (document.querySelector('.top') as HTMLElement).offsetHeight || 40;
+  document.documentElement.style.setProperty('--top-h', top + 'px');
+  clampCam();
+}
+window.addEventListener('resize', layout);
+
+// ---------- toasts ----------
+function toast(text: string) {
+  const el = document.createElement('div');
+  el.className = 'msg';
+  el.textContent = text;
+  $('msgs').prepend(el);
+  while ($('msgs').children.length > 4) $('msgs').lastElementChild!.remove();
+  setTimeout(() => el.remove(), 5200);
+}
+
+// ---------- the loop ----------
+let lastT = performance.now();
+function frame(now: number) {
+  const dt = Math.min(0.1, (now - lastT) / 1000);
+  lastT = now;
+  view.now = now / 1000;
+  if (s) {
+    if (flight) flightFrame(dt);
+    else if (landing) landingFrame();
+    else {
+      if (!modalOpen && SPEEDS[speedIdx] > 0) G.tick(s, dt * G.HOURS_PER_SEC * SPEEDS[speedIdx]);
+      while (s.toasts.length) { const t = s.toasts.shift()!; toast(t); if (t.includes('built')) sfx('build'); else if (t.includes('joined')) sfx('recruit'); }
+      if (!modalOpen && s.reports.length) showReport(s.reports.shift()!);
+      view.padRight = sheet && view.w > 760 ? 440 : 0;
+      if (view.mode === 'space') hits = R.drawSpace(s, view);
+      else R.drawSite(s, G.curSite(s), view);
+      if (now - lastUi > 350) { lastUi = now; refreshUi(false); }
+      if (now - lastSave > 20_000) { lastSave = now; G.save(s); }
+    }
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+document.addEventListener('visibilitychange', () => { if (document.hidden && s) G.save(s); });
+window.addEventListener('beforeunload', () => { if (s) G.save(s); });
+
+// ---------- top bar, resources, goal ----------
+function refreshUi(full: boolean) {
+  if (!s) return;
+  const st = G.curSite(s);
+  // Site tabs
+  const tabs = s.sites.map((x) => `<button class="site-tab ${x.id === s!.cur && view.mode === 'site' ? 'on' : ''}" data-act="site" data-v="${x.id}">${SITES[x.type].icon} ${esc(x.name)}</button>`);
+  if (G.knows(s, 'convoys')) tabs.push(`<button class="site-tab add" data-act="sheet" data-v="newsite">＋ Site</button>`);
+  setHtml('sites', tabs.join(''));
+  // Pills
+  const pills: string[] = [];
+  pills.push(`<span class="pill">🕒 ${G.clock(s.t)}</span>`);
+  pills.push(`<span class="speed">${SPEEDS.map((v, i) => `<button class="${i === speedIdx ? 'on' : ''}" data-act="speed" data-v="${i}">${v === 0 ? '⏸' : v + '×'}</button>`).join('')}</span>`);
+  if (st.body === 'earth') {
+    const w = WEATHER[st.weather];
+    const fc = G.hasSat(s, 'weather') ? ` → ${WEATHER[st.wNext].icon} in ${Math.max(1, Math.round(st.wUntil - s.t))}h` : '';
+    pills.push(`<span class="pill ${w.launchRisk >= 0.3 ? 'warn' : ''}" title="${esc(w.about)}">${w.icon} ${w.name}${fc}</span>`);
+  } else {
+    const night = G.isMoonNight(st, s.t);
+    pills.push(`<span class="pill ${night ? 'warn' : ''}">${night ? '🌑 Lunar night' : '🌕 Lunar day'}</span>`);
+  }
+  const deficit = st.pUsed > st.pMade + 0.01;
+  const cap = st.bld.reduce((n, b) => n + (b.done ? BUILDINGS[b.kind].battery ?? 0 : 0), 0);
+  pills.push(`<span class="pill ${deficit && st.battery <= 0.1 ? 'warn' : ''}" title="Power made / used">⚡ ${fmt(st.pMade)}/${fmt(st.pUsed)}${cap ? ` 🔋${Math.round((st.battery / cap) * 100)}%` : ''}</span>`);
+  const pop = G.people(s, st.id).length;
+  pills.push(`<span class="pill click ${pop > G.housing(st) ? 'warn' : ''}" data-act="sheet" data-v="people">👥 ${pop}/${G.housing(st)}${st.morale < 0.7 ? ' 😟' : ''}</span>`);
+  const rs = s.researching ? TECHS.find((t) => t.id === s!.researching)! : null;
+  pills.push(`<span class="pill click ${!rs ? 'warn' : ''}" data-act="sheet" data-v="research">🔬 ${rs ? `${rs.icon} ${Math.floor(s.rp)}/${rs.cost}` : `Pick research (${Math.floor(s.rp)})`}</span>`);
+  setHtml('pills', pills.join(''));
+  // Resources
+  const chips: string[] = [];
+  for (const r of RES_LIST) {
+    const n = st.res[r];
+    const f = (st.flow[r] ?? 0) * 24;
+    if (n < 0.05 && Math.abs(f) < 0.05) continue;
+    const arrow = Math.abs(f) >= 0.1 ? `<i class="${f > 0 ? 'up' : 'dn'}">${f > 0 ? '+' : ''}${fmt(f)}/d</i>` : '';
+    chips.push(`<span class="chip" title="${RES[r].name}: ${esc(RES[r].about)}">${RES[r].icon} ${fmt(n)}${arrow}</span>`);
+  }
+  setHtml('resbar', view.mode === 'site' ? chips.join('') : '');
+  // Goal
+  const g = G.currentGoal(s);
+  const gEl = $('goal');
+  gEl.hidden = !g || view.mode !== 'site';
+  gEl.classList.toggle('min', goalMin);
+  if (g) setHtml('goal', `<b>Goal ${GOALS.indexOf(g) + 1}/${GOALS.length}</b>${esc(g.text)}<div class="hint">${esc(g.hint)}</div>`);
+  document.querySelectorAll('.dock button').forEach((b) => {
+    const el = b as HTMLElement;
+    el.classList.toggle('on', (el.dataset.v && el.dataset.v === sheet) || (el.dataset.act === 'space' && view.mode === 'space'));
+  });
+  $('resbar').style.top = `calc(var(--top-h) + 2px)`;
+  const rb = $('resbar').offsetHeight;
+  gEl.style.top = `calc(var(--top-h) + ${rb + 8}px)`;
+  if (sheet && (full || ['bld', 'research', 'people', 'rockets', 'space', 'log', 'exp', 'build', 'newsite'].includes(sheet))) renderSheet();
+  layoutTop();
+}
+let topH = 0;
+function layoutTop() {
+  const h = (document.querySelector('.top') as HTMLElement).offsetHeight;
+  if (h !== topH) { topH = h; document.documentElement.style.setProperty('--top-h', h + 'px'); }
+}
+const htmlCache = new Map<string, string>();
+function setHtml(id: string, html: string) {
+  if (htmlCache.get(id) === html) return;
+  htmlCache.set(id, html);
+  $(id).innerHTML = html;
+}
+
+// ---------- sheets ----------
+function openSheet(k: SheetKind) {
+  sheet = k;
+  $('sheet').hidden = false;
+  htmlCache.delete('sheet-body');
+  renderSheet();
+  refreshUi(false);
+}
+function closeSheet() {
+  sheet = null;
+  $('sheet').hidden = true;
+  if (view.sel !== null) view.sel = null;
+}
+function renderSheet() {
+  if (!s || !sheet) return;
+  const body = $('sheet-body');
+  const scroll = body.scrollTop;
+  let title = '', html = '';
+  switch (sheet) {
+    case 'build': [title, html] = buildSheet(); break;
+    case 'research': [title, html] = researchSheet(); break;
+    case 'people': [title, html] = peopleSheet(); break;
+    case 'rockets': [title, html] = rocketsSheet(); break;
+    case 'log': [title, html] = logSheet(); break;
+    case 'menu': [title, html] = menuSheet(); break;
+    case 'bld': [title, html] = bldSheet(); break;
+    case 'exp': [title, html] = expSheet(); break;
+    case 'space': [title, html] = spaceSheet(); break;
+    case 'newsite': [title, html] = newSiteSheet(); break;
+  }
+  $('sheet-title').textContent = title;
+  if (htmlCache.get('sheet-body') !== html) {
+    htmlCache.set('sheet-body', html);
+    body.innerHTML = html;
+    body.scrollTop = scroll;
+  }
+}
+
+function buildSheet(): [string, string] {
+  const st = G.curSite(s!);
+  const tiles = BUILD_ORDER.filter((k) => {
+    const d = BUILDINGS[k];
+    if (k === 'habitat') return false;
+    if (d.where !== 'both' && d.where !== st.body) return false;
+    return true;
+  }).sort((a, b) => Number(!G.knows(s!, BUILDINGS[a].tech)) - Number(!G.knows(s!, BUILDINGS[b].tech))).map((k) => {
+    const d = BUILDINGS[k];
+    const why = G.buildWhy(s!, st, k);
+    const locked = d.tech && !G.knows(s!, d.tech);
+    return `<button class="tile ${why ? 'off' : ''}" data-act="build-pick" data-v="${k}" title="${esc(d.about)}">
+      <span class="ic">${locked ? '🔒' : d.icon}</span><b>${d.name}</b><small>${costText(d.cost) || 'free'}</small><small class="${why ? 'bad' : 'dim'}">${esc(why || d.about)}</small></button>`;
+  });
+  return [`🏗️ Build at ${st.name}`, `<p class="dim">Pick a building, then tap the ground to place it. Survivors without a job build it.</p><div class="grid">${tiles.join('')}</div>`];
+}
+
+function bldSheet(): [string, string] {
+  const st = G.curSite(s!);
+  const b = st.bld.find((x) => x.id === view.sel);
+  if (!b) { closeSheet(); return ['', '']; }
+  const d = BUILDINGS[b.kind];
+  const out: string[] = [];
+  out.push(`<p>${esc(d.about)}</p>`);
+  if (!b.done) {
+    const idle = G.idlePeople(s!, st.id).length;
+    out.push(`<div class="box">🏗️ Under construction: ${Math.floor((b.prog / d.build) * 100)}%<div class="bar amber"><i style="width:${(b.prog / d.build) * 100}%"></i></div>${idle ? `${idle} free ${idle === 1 ? 'person is' : 'people are'} building.` : '<span class="bad">Nobody is free, so it is going slowly. Take someone off a job to speed it up.</span>'}</div>`);
+  }
+  if (d.workers && b.done) {
+    const ws = G.workers(s!, b);
+    out.push(`<div class="workers"><button data-act="assign" data-v="${b.id}" data-d="-1">−</button><div class="who"><b>${ws.length}/${d.workers} workers</b><br><span class="dim">${ws.map((p) => `${SPECS[p.spec].icon}${esc(p.name)}`).join(', ') || 'Nobody'}</span></div><button data-act="assign" data-v="${b.id}" data-d="1">+</button></div>`);
+    const io: string[] = [];
+    if (d.makes) io.push(`Makes ${costText(perDay(d.makes))} per worker per day`);
+    if (d.uses) io.push(`Uses ${costText(perDay(d.uses))} per worker per day`);
+    if (d.research) io.push(`🔬 ${fmt(d.research * 24)} research per worker per day${st.body === 'moon' ? ' (×1.5 on the Moon)' : ''}`);
+    if (d.powerPerWorker) io.push(`⚡ ${d.powerPerWorker} power per worker`);
+    if (d.draw) io.push(`Draws ⚡${d.draw} while working`);
+    out.push(`<p class="dim">${io.join('<br>')}</p>`);
+    const spec = b.kind === 'lab' ? 'Scientists' : ['workshop', 'assembly', 'smelter', 'lsmelter'].includes(b.kind) ? 'Engineers' : '';
+    if (spec) out.push(`<p class="dim">${spec} work 50% faster here.</p>`);
+  } else if (b.done) {
+    const io: string[] = [];
+    if (d.housing) io.push(`🏠 Room for ${d.housing}`);
+    if (d.power) io.push(`⚡ ${d.power} power${d.solar ? ' in full sun' : d.wind ? ' (varies with wind)' : ''}`);
+    if (d.battery) io.push(`🔋 Stores ${d.battery} ⚡h. Now ${fmt(st.battery)}`);
+    if (d.draw) io.push(`Draws ⚡${d.draw}`);
+    if (d.uses && !d.workers) io.push(`Burns ${costText(perDay(d.uses))} per day`);
+    if (io.length) out.push(`<p class="dim">${io.join('<br>')}</p>`);
+  }
+  if (b.done) {
+    if (b.kind === 'salvage') out.push(`<button class="btn" data-act="sheet" data-v="exp">🧭 Plan an expedition</button>`);
+    if (b.kind === 'beacon') {
+      const q = b.queue ?? 0;
+      out.push(`<div class="box">📡 Recruits: ${q} on the way${q ? ` (next in ${Math.ceil(G.recruitHours(b) - (b.qProg ?? 0))}h)` : ''}<div class="bar"><i style="width:${q ? ((b.qProg ?? 0) / G.recruitHours(b)) * 100 : 0}%"></i></div>
+        <button class="btn small" data-act="recruit">Call a survivor (${costText(G.recruitCost())})</button> <span class="dim">Housing ${G.people(s!, st.id).length + q}/${G.housing(st)}</span><br><span class="dim">${b.level >= 2 ? '8h each, 35% specialists' : '12h each, 15% specialists'}</span></div>`);
+    }
+    if (b.kind === 'assembly') {
+      const r = s!.rockets.find((x) => x.site === st.id && !x.done);
+      out.push(r ? `<div class="box">🚀 Building <b>${esc(r.name)}</b>: ${Math.floor((r.prog / r.need) * 100)}%<div class="bar amber"><i style="width:${(r.prog / r.need) * 100}%"></i></div>${G.workers(s!, b).length ? '' : '<span class="bad">Add workers to build it.</span>'}</div>` : '<p class="dim">No rocket under construction.</p>');
+      out.push(`<button class="btn" data-act="designer">🏭 Open the designer</button> <button class="btn ghost" data-act="sheet" data-v="rockets">🚀 Rockets</button>`);
+    }
+    if (b.kind === 'pad') {
+      out.push(`<p>Holds rockets up to <b>${PAD_MAX[b.level]} t</b> (level ${b.level}).</p><button class="btn" data-act="sheet" data-v="rockets">🚀 Launch a rocket</button>`);
+    }
+    if (b.kind === 'pad' || b.kind === 'beacon') {
+      const why = G.upgradeWhy(s!, st, b);
+      const cost = b.kind === 'pad' ? PAD_UPGRADE[Math.min(3, b.level + 1)] : { metal: 40, electronics: 15 };
+      if (why !== 'Fully upgraded') out.push(`<p><button class="btn small ${why ? 'ghost' : ''}" data-act="upgrade" data-v="${b.id}">⬆️ Upgrade (${costText(cost)})</button> <span class="dim">${esc(why)}</span></p>`);
+    }
+  }
+  if (b.kind !== 'habitat') out.push(`<p style="margin-top:18px"><button class="btn small bad" data-act="demolish" data-v="${b.id}">🧨 ${b.done ? 'Demolish (50% back)' : 'Cancel (full refund)'}</button></p>`);
+  return [`${d.icon} ${d.name}${b.level > 1 ? ` (level ${b.level})` : ''}`, out.join('')];
+}
+const lootText = (c: Cost) => (Object.entries(c) as [Res, number][]).map(([r, n]) => `${RES[r].icon}${n < 1 ? ' rare' : fmt(n)}`).join(' ');
+const perDay = (c: Cost): Cost => Object.fromEntries(Object.entries(c).map(([r, n]) => [r, (n ?? 0) * 24]));
+
+function researchSheet(): [string, string] {
+  const out: string[] = [];
+  out.push(`<p class="dim">Labs make research points. ${s!.researching ? '' : '<b class="warn">Pick something to research: points are banked until you do.</b>'} Banked: ${Math.floor(s!.rp)}</p>`);
+  for (const era of [1, 2, 3] as const) {
+    out.push(`<h3>${['', 'Era 1: Scavenger', 'Era 2: Orbital', 'Era 3: Lunar'][era]}</h3>`);
+    for (const t of TECHS.filter((x) => x.era === era)) {
+      const done = s!.known.includes(t.id);
+      const why = G.techWhy(s!, t.id);
+      const cur = s!.researching === t.id;
+      const pct = cur ? Math.min(100, (s!.rp / t.cost) * 100) : 0;
+      out.push(`<button class="tech ${done ? 'done' : cur ? 'cur' : why ? 'lock' : ''}" data-act="research" data-v="${t.id}"><span class="ic">${done ? '✅' : t.icon}</span><span style="flex:1"><b>${t.name}</b> <span class="dim">${done ? '' : `${t.cost} 🔬`}</span><small>${esc(t.about)}</small>${why && !done ? `<small class="bad">${esc(why)}</small>` : ''}${cur ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</span></button>`);
+    }
+  }
+  return ['🔬 Research', out.join('')];
+}
+
+function peopleSheet(): [string, string] {
+  const st = G.curSite(s!);
+  const ps = G.people(s!, st.id);
+  const out: string[] = [];
+  out.push(`<p class="dim">${ps.length} at ${st.name}, room for ${G.housing(st)}. Morale ${Math.round(st.morale * 100)}%. Food: ${fmt(st.res.food)} (${fmt(ps.length * 2)} a day).</p>`);
+  out.push('<div class="list">');
+  for (const p of ps) {
+    let job = 'Free (building)';
+    if (p.job.t === 'work') { const jb = p.job.b; const b = st.bld.find((x) => x.id === jb); job = b ? `${BUILDINGS[b.kind].icon} ${BUILDINGS[b.kind].name}` : 'Working'; }
+    if (p.job.t === 'exp') { const je = p.job.e; const e = s!.exps.find((x) => x.id === je); job = e ? `🧭 ${ZONES[e.zone].name} (back in ${Math.ceil(e.end - s!.t)}h)` : 'Away'; }
+    if (p.trapped) job = `<span class="bad">🧱 Trapped in the ${ZONES[p.trapped.zone].name}: ${Math.ceil(p.trapped.until - s!.t)}h left</span>`;
+    else if (p.injuredUntil > s!.t) job = `<span class="warn">🩹 Hurt: ${Math.ceil(p.injuredUntil - s!.t)}h to recover</span>`;
+    out.push(`<div class="item"><span style="font-size:1.4rem">${SPECS[p.spec].icon}</span><div class="grow"><b>${esc(p.name)}</b> <span class="dim">${SPECS[p.spec].name}</span><br><small>${job}</small></div>${p.job.t === 'work' ? `<button class="btn small ghost" data-act="free" data-v="${p.id}">Free</button>` : ''}</div>`);
+  }
+  out.push('</div>');
+  const away = s!.survivors.filter((p) => p.site === null);
+  if (away.length) out.push(`<h3>Away</h3><p class="dim">${away.map((p) => `${SPECS[p.spec].icon} ${esc(p.name)} (${p.job.t === 'crew' ? 'in space' : p.job.t === 'convoy' ? 'on a convoy' : 'flying'})`).join(', ')}</p>`);
+  out.push(`<h3>Specialists</h3><p class="dim">${(['engineer', 'scientist', 'scavenger', 'pilot'] as const).map((k) => `${SPECS[k].icon} <b>${SPECS[k].name}</b>: ${SPECS[k].about}`).join('<br>')}</p>`);
+  return ['👥 People', out.join('')];
+}
+
+function logSheet(): [string, string] {
+  const lines = [...s!.log].reverse().slice(0, 120).map((l) => `<div class="log-line ${l.kind === 'bad' ? 'bad' : l.kind === 'good' ? '' : 'dim'}"><span class="t">${G.clock(l.t)}</span>${esc(l.text)}</div>`);
+  return ['📜 Log', lines.join('') || '<p class="dim">Nothing yet.</p>'];
+}
+
+function menuSheet(): [string, string] {
+  return ['☰ Menu', `<div class="list">
+    <button class="btn ghost" data-act="save">💾 Save now</button>
+    <button class="btn ghost" data-act="mute">${isMuted() ? '🔇 Sound off' : '🔊 Sound on'}</button>
+    <button class="btn ghost" data-act="how">❓ How to play</button>
+    <button class="btn ghost" data-act="quit">🏠 Save and quit to menu</button>
+    </div><h3>Progress</h3><p class="dim">Day ${G.dayOf(s!.t)} · ${s!.stats.launches} launches (${s!.stats.failures} failed) · ${s!.stats.expeditions} expeditions · ${s!.sats.length} satellites · ${s!.survivors.length} people</p>
+    <h3>Goals</h3>${GOALS.map((g) => `<div class="${s!.goals.includes(g.id) ? 'good' : 'dim'}">${s!.goals.includes(g.id) ? '✅' : '⬜'} ${esc(g.text)}</div>`).join('')}`];
+}
+
+// ----- expeditions -----
+const expDraft: { zone: string; team: Set<number>; gear: Set<Gear> } = { zone: 'suburbs', team: new Set(), gear: new Set() };
+function expSheet(): [string, string] {
+  const st = G.curSite(s!);
+  const out: string[] = [];
+  const zones = Object.keys(st.zones).filter((z) => G.zoneVisible(s!, z));
+  if (!zones.includes(expDraft.zone)) expDraft.zone = zones[0] ?? '';
+  if (!G.blds(st, 'salvage').length) return ['🧭 Expeditions', '<p>Build a Salvage Yard first.</p>'];
+  if (!zones.length) return ['🧭 Expeditions', '<p>No ruins in reach of this site.</p>'];
+  out.push('<h3>Where</h3><div class="list">');
+  for (const z of zones) {
+    const d = ZONES[z];
+    const rich = st.zones[z];
+    out.push(`<button class="item ${z === expDraft.zone ? 'sel' : ''}" data-act="exp-zone" data-v="${z}" style="text-align:left"><span style="font-size:1.4rem">${d.icon}</span><span class="grow"><b>${d.name}</b> <span class="dim">· ${d.hours}h · danger ${'⚠️'.repeat(d.danger)}</span><br><small class="dim">${esc(d.about)} Finds: ${lootText(d.loot)}</small><div class="bar"><i style="width:${rich * 100}%"></i></div></span></button>`);
+  }
+  if (!s!.flags.spaceport && st.type === 'home') out.push('<p class="dim">🗺️ Somewhere out there is an old spaceport. Research Old Maps, or spot it from orbit with a survey satellite.</p>');
+  out.push('</div><h3>Team (1–4)</h3><div class="list">');
+  const avail = G.people(s!, st.id).filter((p) => G.healthy(s!, p) && (p.job.t === 'idle' || p.job.t === 'work'));
+  for (const id of [...expDraft.team]) if (!avail.some((p) => p.id === id)) expDraft.team.delete(id);
+  for (const p of avail) out.push(`<label class="chk"><input type="checkbox" data-act="exp-team" data-v="${p.id}" ${expDraft.team.has(p.id) ? 'checked' : ''}> ${SPECS[p.spec].icon} ${esc(p.name)} <span class="dim">${p.spec !== 'none' ? SPECS[p.spec].name : ''}${p.job.t === 'work' ? ' (leaves their job)' : ''}</span></label>`);
+  if (!avail.length) out.push('<p class="dim">Nobody is fit to go.</p>');
+  out.push('</div><h3>Gear</h3>');
+  for (const g of Object.keys(GEAR) as Gear[]) {
+    const d = GEAR[g];
+    const have = st.gear[g];
+    const locked = d.tech && !G.knows(s!, d.tech);
+    if (!have && expDraft.gear.has(g)) expDraft.gear.delete(g);
+    out.push(`<div class="row" style="margin:4px 0"><label class="chk" style="flex:1"><input type="checkbox" data-act="exp-gear" data-v="${g}" ${expDraft.gear.has(g) ? 'checked' : ''} ${have ? '' : 'disabled'}> ${d.icon} ${d.name} <span class="dim">×${have} · ${esc(d.about)}</span></label>
+      <button class="btn small ghost" data-act="craft" data-v="${g}" ${locked ? 'disabled' : ''}>${locked ? '🔒' : 'Make'} ${costText(d.cost)}</button></div>`);
+  }
+  const team = [...expDraft.team];
+  const gear = [...expDraft.gear];
+  if (team.length) {
+    const { risk, hints } = G.expeditionRisk(s!, st, expDraft.zone, team, gear);
+    const lbl = G.riskLabel(risk);
+    out.push(`<div class="box"><b class="${risk >= 0.25 ? 'bad' : risk >= 0.12 ? 'warn' : 'good'}">Danger: ${lbl}</b> (${Math.round(risk * 100)}% chance of trouble) · back in ${G.expeditionHours(st, expDraft.zone, gear)}h${hints.length ? `<ul class="warns">${hints.map((h) => `<li>${esc(h)}</li>`).join('')}</ul>` : ''}</div>`);
+  }
+  out.push(`<button class="btn" data-act="exp-send" ${team.length ? '' : 'disabled'}>🧭 Send the team</button>`);
+  const away = s!.exps.filter((e) => e.site === st.id);
+  if (away.length) out.push(`<h3>Out now</h3>${away.map((e) => `<div class="item"><span>${ZONES[e.zone].icon}</span><div class="grow">${ZONES[e.zone].name}: ${e.team.map((id) => esc(G.survivor(s!, id).name)).join(', ')}<div class="bar amber"><i style="width:${((s!.t - e.start) / (e.end - e.start)) * 100}%"></i></div></div><span class="dim">${Math.ceil(e.end - s!.t)}h</span></div>`).join('')}`);
+  return ['🧭 Expeditions', out.join('')];
+}
+
+// ----- new sites and convoys -----
+function newSiteSheet(): [string, string] {
+  const st = G.curSite(s!);
+  const out: string[] = [];
+  out.push(`<p class="dim">Send 2 settlers with ${costText(G.FOUND_COST)} from ${st.name}. They arrive in 48 hours with a starter shelter.</p>`);
+  const avail = G.people(s!, st.id).filter((p) => G.healthy(s!, p) && (p.job.t === 'idle' || p.job.t === 'work'));
+  for (const t of ['equator', 'desert', 'polar'] as SiteType[]) {
+    const d = SITES[t];
+    const why = G.foundWhy(s!, st.id, t, avail.slice(0, 2).map((p) => p.id));
+    const done = s!.sites.some((x) => x.type === t) || s!.convoys.some((c) => c.type === t);
+    out.push(`<div class="box"><b>${d.icon} ${d.name}</b> <span class="dim">· latitude ${d.lat}°</span><br>${esc(d.about)}<br><span class="dim">${esc(d.perks)}</span><br>
+      <button class="btn small" data-act="found" data-v="${t}" ${why ? 'disabled' : ''} style="margin-top:6px">${done ? 'Founded' : '🚚 Send convoy'}</button> <span class="bad">${done ? '' : esc(why)}</span></div>`);
+  }
+  const others = s!.sites.filter((x) => x.body === 'earth' && x.id !== st.id);
+  if (others.length) out.push(`<h3>Supply convoys</h3><p class="dim">Truck up to 150 units to another Earth site (24h, 4 ⛽).</p>${others.map((o) => `<button class="btn small ghost" data-act="supplies" data-v="${o.id}">🚚 To ${esc(o.name)}</button>`).join(' ')}`);
+  const going = s!.convoys;
+  if (going.length) out.push(`<h3>On the road</h3>${going.map((c) => `<div class="dim">🚚 ${c.type ? `Founding ${SITES[c.type].name}` : `Supplies to ${esc(G.site(s!, c.to!).name)}`}: ${Math.ceil(c.end - s!.t)}h</div>`).join('')}`);
+  return ['🚚 New launch sites', out.join('')];
+}
+function suppliesDialog(toId: number) {
+  const st = G.curSite(s!);
+  const cargo: Cost = {};
+  const draw = () => {
+    const total = Object.values(cargo).reduce((a, b) => a + (b ?? 0), 0);
+    showCard(`<h2>🚚 Supplies to ${esc(G.site(s!, toId).name)}</h2>
+      <p class="dim">Up to 150 units. The trucks burn 4 ⛽.</p>
+      ${RES_LIST.filter((r) => st.res[r] >= 1).map((r) => `<div class="row" style="margin:4px 0"><span style="width:150px">${RES[r].icon} ${RES[r].name}</span><input type="number" min="0" max="${Math.floor(st.res[r])}" value="${cargo[r] ?? 0}" data-cargo="${r}" style="width:90px"> <span class="dim">of ${fmt(st.res[r])}</span></div>`).join('')}
+      <p>Total: <b>${fmt(total)}</b> / 150</p>
+      <div class="actions"><button class="btn ghost" data-act="card-close">Cancel</button><button class="btn" id="sup-go">Send</button></div>`);
+    $('card').querySelectorAll<HTMLInputElement>('[data-cargo]').forEach((inp) => inp.addEventListener('change', () => { cargo[inp.dataset.cargo as Res] = Math.max(0, Number(inp.value) || 0); draw(); }));
+    $('sup-go').addEventListener('click', () => { const err = G.sendSupplies(s!, st.id, toId, cargo); if (err) toast(err); else { closeCard(); toast('Convoy on its way.'); } });
+  };
+  draw();
+}
+
+// ----- rockets -----
+function rocketsSheet(): [string, string] {
+  const st = G.curSite(s!);
+  const out: string[] = [];
+  if (!G.knows(s!, 'rocketry')) return ['🚀 Rockets', '<p>Research <b>🚀 Rocketry</b> to build an Assembly Hall and a Launch Pad.</p>'];
+  const hall = G.blds(st, 'assembly')[0];
+  const pad = G.blds(st, 'pad')[0];
+  out.push(`<p class="dim">${hall ? '🏭 Assembly Hall ready.' : '<span class="bad">No Assembly Hall here.</span>'} ${pad ? `🚀 Pad holds ${PAD_MAX[pad.level]} t.` : '<span class="bad">No Launch Pad here.</span>'}</p>`);
+  out.push(`<button class="btn" data-act="designer" ${hall ? '' : 'disabled'}>🏭 Design a rocket</button>`);
+  const rs = s!.rockets.filter((r) => r.site === st.id);
+  out.push('<h3>Rockets here</h3>');
+  if (!rs.length) out.push('<p class="dim">None yet. Design one, then press Build.</p>');
+  for (const r of rs) {
+    const di = G.designInfo(s!, r.parts);
+    out.push(`<div class="item"><span style="font-size:1.4rem">🚀</span><div class="grow"><b>${esc(r.name)}</b> <span class="dim">${di.mass.toFixed(1)} t · ${(di.dvAscent / 1000).toFixed(2)} km/s</span>
+      ${r.done ? '<br><small class="good">Ready on the pad</small>' : `<div class="bar amber"><i style="width:${(r.prog / r.need) * 100}%"></i></div><small class="dim">${Math.floor(r.prog)}/${r.need} work-hours${hall && G.workers(s!, hall).length ? '' : ' · <span class="bad">add workers to the Assembly Hall</span>'}</small>`}</div>
+      ${r.done ? `<button class="btn small" data-act="launch" data-v="${r.id}">Launch</button>` : ''}<button class="btn small ghost" data-act="scrap" data-v="${r.id}" title="Scrap">🗑️</button></div>`);
+  }
+  if (s!.vessels.length || s!.sats.length) out.push(`<h3>In space</h3><p class="dim">${s!.vessels.length} ships, ${s!.sats.length} satellites.</p><button class="btn ghost small" data-act="space">🌍 Open the space map</button>`);
+  return ['🚀 Rockets', out.join('')];
+}
+
+// ---------- the designer ----------
+interface Draft { name: string; parts: DesignPart[]; sel: number; id?: number; tab: 'parts' | 'rocket' | 'stats' }
+let draft: Draft = { name: 'New rocket', parts: [], sel: -1, tab: 'rocket' };
+const EXAMPLES: { name: string; parts: DesignPart[] }[] = [
+  { name: 'Firefly (sounding rocket)', parts: [{ p: 'sounding', n: 1 }, { p: 'science', n: 1 }, { p: 'kero_xs', n: 1 }, { p: 'old_sparrow', n: 1 }] },
+  { name: 'Lark (weather satellite)', parts: [{ p: 'sat_weather', n: 1 }, { p: 'probe', n: 1 }, { p: 'fairing', n: 1 }, { p: 'kero_m', n: 1 }, { p: 'swift', n: 1 }, { p: 'decoupler', n: 1 }, { p: 'kero_l', n: 2 }, { p: 'kestrel', n: 1 }] },
+  { name: 'Ember (crew to orbit)', parts: [{ p: 'escape', n: 1 }, { p: 'capsule', n: 1 }, { p: 'kero_m', n: 3 }, { p: 'swift', n: 2 }, { p: 'decoupler', n: 1 }, { p: 'kero_l', n: 5 }, { p: 'kestrel', n: 3 }] },
+  { name: 'Ark (Moon colony: crew of 3 and a habitat)', parts: [{ p: 'escape', n: 1 }, { p: 'capsule', n: 1 }, { p: 'habitat', n: 1 }, { p: 'fairing', n: 1 }, { p: 'legs', n: 1 }, { p: 'hl_m', n: 3 }, { p: 'wren', n: 3 }, { p: 'decoupler', n: 1 }, { p: 'hl_xl', n: 1 }, { p: 'heron', n: 3 }, { p: 'decoupler', n: 1 }, { p: 'hl_xl', n: 3 }, { p: 'condor', n: 3 }, { p: 'decoupler', n: 1 }, { p: 'kero_l', n: 24 }, { p: 'titan', n: 4 }] },
+  { name: 'Mule (Moon cargo lander, 10 t)', parts: [{ p: 'probe', n: 1 }, { p: 'cargo', n: 1 }, { p: 'fairing', n: 1 }, { p: 'legs', n: 1 }, { p: 'hl_m', n: 2 }, { p: 'wren', n: 2 }, { p: 'decoupler', n: 1 }, { p: 'hl_xl', n: 1 }, { p: 'heron', n: 4 }, { p: 'decoupler', n: 1 }, { p: 'hl_xl', n: 3 }, { p: 'condor', n: 3 }, { p: 'decoupler', n: 1 }, { p: 'kero_l', n: 26 }, { p: 'titan', n: 4 }] },
+  { name: 'Selene (Moon probe)', parts: [{ p: 'probe', n: 1 }, { p: 'science', n: 1 }, { p: 'legs', n: 1 }, { p: 'hl_m', n: 1 }, { p: 'wren', n: 1 }, { p: 'decoupler', n: 1 }, { p: 'hl_l', n: 1 }, { p: 'heron', n: 2 }, { p: 'decoupler', n: 1 }, { p: 'kero_l', n: 6 }, { p: 'kestrel', n: 4 }] },
+];
+function openDesigner(parts?: DesignPart[], name?: string, id?: number) {
+  draft = { name: name ?? 'New rocket', parts: parts ? parts.map((x) => ({ ...x })) : [], sel: -1, id, tab: parts?.length ? 'rocket' : 'parts' };
+  $('designer').hidden = false;
+  modalOpen = true;
+  renderDesigner();
+}
+function closeDesigner() { $('designer').hidden = true; modalOpen = false; }
+function renderDesigner() {
+  const st = G.curSite(s!);
+  const di = G.designInfo(s!, draft.parts);
+  const cat = PART_ORDER.map((p) => {
+    const d = PARTS[p];
+    const locked = !G.knows(s!, d.tech);
+    return `<button class="part ${locked ? 'off' : ''}" data-act="d-add" data-v="${p}" title="${esc(d.about)}"><span class="ic">${locked ? '🔒' : d.icon}</span><span><b>${d.name}</b><small>${partLine(p)}</small></span></button>`;
+  });
+  const groups: [string, PartId[]][] = [
+    ['Noses, payloads and crew', ['sounding', 'probe', 'capsule', 'science', 'sat_weather', 'sat_comms', 'sat_survey', 'cargo', 'habitat']],
+    ['Structure', ['fairing', 'chute', 'escape', 'legs', 'decoupler']],
+    ['Tanks', ['kero_xs', 'kero_s', 'kero_m', 'kero_l', 'hl_m', 'hl_l', 'hl_xl']],
+    ['Engines and boosters', ['old_sparrow', 'sparrow', 'swift', 'old_kestrel', 'kestrel', 'titan', 'heron', 'wren', 'condor', 'srb_s', 'srb_l']],
+  ];
+  const catHtml = groups.map(([g, ids]) => `<h4>${g}</h4>${ids.map((p) => cat[PART_ORDER.indexOf(p)]).join('')}`).join('');
+  // Stack list with stage headers
+  const ps = G.partStages(draft.parts);
+  const nStages = di.stages.length;
+  let stackHtml = '';
+  let lastStage = -1;
+  draft.parts.forEach((x, i) => {
+    const d = PARTS[x.p];
+    if (ps[i] !== lastStage) { lastStage = ps[i]; stackHtml += `<div class="stagehdr">Stage ${ps[i] + 1}${ps[i] === nStages - 1 && nStages > 1 ? ' (top)' : ps[i] === 0 ? ' (fires first)' : ''}</div>`; }
+    const nTxt = d.multi ? (d.kind === 'srb' ? `${x.n * 2}×` : `${x.n}×`) : '';
+    stackHtml += `<div class="sp ${i === draft.sel ? 'sel' : ''} ${d.kind === 'decoupler' ? 'dec' : ''}" data-act="d-sel" data-v="${i}"><span>${d.icon}</span><span class="nm">${nTxt} ${d.name}</span>
+      ${d.multi ? `<button data-act="d-n" data-v="${i}" data-d="-1">−</button><button data-act="d-n" data-v="${i}" data-d="1">+</button>` : ''}
+      <button data-act="d-move" data-v="${i}" data-d="-1">▲</button><button data-act="d-move" data-v="${i}" data-d="1">▼</button><button data-act="d-del" data-v="${i}">✕</button></div>`;
+  });
+  if (!draft.parts.length) stackHtml = '<p class="dim">Empty. Add parts from the list: start with a nose or core at the top, then tanks, then an engine. New parts go below the selected one.</p>';
+  // Stats
+  const stats: string[] = [];
+  stats.push(`<div class="stagerow"><b>Whole rocket</b><span>Mass</span><span>${di.mass.toFixed(2)} t</span><span>Δv (vacuum)</span><span>${(di.dvVac / 1000).toFixed(2)} km/s</span><span>Δv (with air)</span><span>${(di.dvAscent / 1000).toFixed(2)} km/s</span><span>Launch TWR</span><span class="${di.info[0] && di.info[0].twr < 1 ? 'bad' : 'good'}">${di.info[0] ? di.info[0].twr.toFixed(2) : '-'}</span></div>`);
+  di.info.forEach((x, i) => stats.push(`<div class="stagerow"><b>Stage ${i + 1}${i === 0 ? ' (first)' : ''}</b><span>Δv</span><span>${(x.dvVac / 1000).toFixed(2)} km/s</span><span>TWR${i === 0 ? ' (sea level)' : ' (vacuum, Earth g)'}</span><span class="${x.twr < (i === 0 ? 1 : 0.5) && x.thrust > 0 ? 'bad' : ''}">${x.thrust > 0 ? x.twr.toFixed(2) : 'no engine'}</span><span>Burn time</span><span>${Math.round(x.burn)} s</span><span>Mass</span><span>${(x.m0 / 1000).toFixed(1)} → ${(x.m1 / 1000).toFixed(1)} t</span></div>`));
+  // Mission planner
+  const lat = SITES[st.type].lat;
+  const rotGain = (EARTH.rotV * (Math.cos((lat * Math.PI) / 180) - Math.cos((40 * Math.PI) / 180)));
+  const leo = 9150 - rotGain;
+  const plan: [string, number][] = [['🌌 Space (100 km)', 2300], ['🛰️ Low orbit', leo], ['🌘 Moon flyby', leo + DV.tli], ['🌕 Lunar orbit', leo + DV.tli + DV.loi], ['🦵 Moon landing', leo + DV.tli + DV.loi + DV.landing]];
+  const have = draft.parts.some((x) => PARTS[x.p].guided) ? di.dvAscent : Math.min(di.dvAscent, 99999);
+  stats.push(`<h4>Mission planner <span class="dim">(Δv needed from ${esc(st.name)})</span></h4>`);
+  for (const [lbl, need] of plan) {
+    const f = Math.min(1, have / need);
+    stats.push(`<div class="plan"><div class="lbl"><span>${lbl}</span><span>${(need / 1000).toFixed(1)} km/s ${have >= need ? '✅' : ''}</span></div><div class="track"><div class="fill ${have < need ? 'short' : ''}" style="width:${f * 100}%"></div></div></div>`);
+  }
+  if (!draft.parts.some((x) => PARTS[x.p].guided)) stats.push('<p class="dim">No probe core or capsule: it can only fly straight up.</p>');
+  if (di.legs) {
+    const top = di.info[di.info.length - 1];
+    if (top) stats.push(`<p class="dim">Top stage lunar TWR: <b>${((top.thrust / (top.m0 * 1.62)) || 0).toFixed(2)}</b> (needs 1.15+ to land)</p>`);
+  }
+  stats.push(`<h4>Cost</h4><p>${costText(di.cost) || '-'}<br><span class="dim">${di.hours} work-hours to assemble</span><br><span class="dim">Fuel per launch: ${costText(di.prop) || 'none'}</span></p>`);
+  const pad = G.blds(st, 'pad')[0];
+  if (pad && di.mass > PAD_MAX[pad.level]) stats.push(`<p class="bad">Too heavy for this pad (${PAD_MAX[pad.level]} t).</p>`);
+  if (di.problems.length) stats.push(`<ul class="problems">${di.problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>`);
+  if (di.locked.length) stats.push(`<p class="bad">Not researched: ${di.locked.map((p) => PARTS[p].name).join(', ')}</p>`);
+  const orderWhy = G.orderWhy(s!, st.id, draft.parts);
+  const examples = EXAMPLES.filter((e) => e.parts.every((x) => G.knows(s!, PARTS[x.p].tech)));
+  $('designer').innerHTML = `<header><h2>🏭 Assembly Hall</h2><input id="d-name" value="${esc(draft.name)}" maxlength="40">
+    <select id="d-load"><option value="">Load design…</option>${s!.designs.map((d) => `<option value="d${d.id}">${esc(d.name)}</option>`).join('')}${examples.length ? `<optgroup label="Examples">${examples.map((e, i) => `<option value="e${i}">${esc(e.name)}</option>`).join('')}</optgroup>` : ''}</select>
+    <button class="btn small ghost" data-act="d-new">New</button><button class="btn small ghost" data-act="d-save">💾 Save</button>
+    <span class="grow"></span><span class="dim" style="font-size:.85rem">${esc(orderWhy)}</span>
+    <button class="btn small" data-act="d-order" ${orderWhy ? 'disabled' : ''}>🔨 Build (${costText(di.cost) || '-'})</button><button class="x" data-act="d-close">✕</button></header>
+    <div class="tabs2">${(['parts', 'rocket', 'stats'] as const).map((t) => `<button class="${draft.tab === t ? 'on' : ''}" data-act="d-tab" data-v="${t}">${{ parts: '🧩 Parts', rocket: '🚀 Rocket', stats: '📊 Numbers' }[t]}</button>`).join('')}</div>
+    <div class="dz catalog ${draft.tab === 'parts' ? 'show' : ''}">${catHtml}</div>
+    <div class="dz ${draft.tab === 'rocket' ? 'show' : ''}"><div class="stackwrap"><canvas id="rocket-cv"></canvas><div class="stack">${stackHtml}</div></div></div>
+    <div class="dz stats ${draft.tab === 'stats' ? 'show' : ''}">${stats.join('')}</div>`;
+  $<HTMLInputElement>('d-name').addEventListener('input', (e) => { draft.name = (e.target as HTMLInputElement).value; });
+  $<HTMLSelectElement>('d-load').addEventListener('change', (e) => {
+    const v = (e.target as HTMLSelectElement).value;
+    if (v.startsWith('d')) { const d = s!.designs.find((x) => x.id === Number(v.slice(1))); if (d) draft = { ...draft, name: d.name, parts: d.parts.map((x) => ({ ...x })), id: d.id, sel: -1 }; }
+    if (v.startsWith('e')) { const ex = examples[Number(v.slice(1))]; draft = { ...draft, name: ex.name, parts: ex.parts.map((x) => ({ ...x })), id: undefined, sel: -1 }; }
+    renderDesigner();
+  });
+  drawDesignerRocket();
+}
+function partLine(p: PartId): string {
+  const d = PARTS[p];
+  const bits: string[] = [`${d.kind === 'tank' || d.kind === 'srb' ? `${d.wet} t full` : `${d.mass} t`}`];
+  if (d.thrust) bits.push(`${d.thrust} kN`, `Isp ${d.ispSL}/${d.ispVac}`);
+  if (d.rel && d.rel < 0.9) bits.push(`${Math.round(d.rel * 100)}% reliable`);
+  if (d.seats) bits.push(`${d.seats} seats`);
+  bits.push(costText(d.cost));
+  return bits.join(' · ');
+}
+function drawDesignerRocket() {
+  const cv = document.getElementById('rocket-cv') as HTMLCanvasElement | null;
+  if (!cv) return;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (!w || !h) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = w * dpr; cv.height = h * dpr;
+  const c = cv.getContext('2d')!;
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, w, h);
+  if (!draft.parts.length) return;
+  const sz = rocketSize(draft.parts);
+  const k = Math.min((h - 60) / (sz.h + 2), (w - 30) / (sz.w + 1), 60);
+  c.fillStyle = '#3a3f4a'; c.fillRect(0, h - 22, w, 22);
+  drawRocket(c, draft.parts, w / 2, h - 22, k, { highlight: draft.sel });
+  // human for scale
+  c.fillStyle = '#ffb347'; c.fillRect(w - 18, h - 22 - 1.8 * k, Math.max(1, 0.4 * k), 1.8 * k);
+  c.fillStyle = '#9aa6c4'; c.font = '10px system-ui'; c.textAlign = 'right'; c.fillText(`${sz.h.toFixed(0)} m tall`, w - 6, 14);
+}
+function designerAct(act: string, el: HTMLElement) {
+  const i = Number(el.dataset.v);
+  switch (act) {
+    case 'd-add': {
+      const p = el.dataset.v as PartId;
+      if (!G.knows(s!, PARTS[p].tech)) { toast(`Needs research: ${PARTS[p].tech}`); return; }
+      const at = draft.sel >= 0 ? draft.sel + 1 : draft.parts.length;
+      draft.parts.splice(at, 0, { p, n: 1 });
+      draft.sel = at;
+      sfx('click');
+      break;
+    }
+    case 'd-sel': draft.sel = draft.sel === i ? -1 : i; break;
+    case 'd-n': { const x = draft.parts[i]; x.n = Math.max(1, Math.min(9, x.n + Number(el.dataset.d))); break; }
+    case 'd-move': { const j = i + Number(el.dataset.d); if (j < 0 || j >= draft.parts.length) return; [draft.parts[i], draft.parts[j]] = [draft.parts[j], draft.parts[i]]; draft.sel = j; break; }
+    case 'd-del': draft.parts.splice(i, 1); draft.sel = Math.min(draft.sel, draft.parts.length - 1); break;
+    case 'd-new': draft = { name: 'New rocket', parts: [], sel: -1, tab: 'parts' }; break;
+    case 'd-save': draft.id = G.saveDesign(s!, draft.name || 'Rocket', draft.parts, draft.id); toast('Design saved.'); break;
+    case 'd-order': {
+      const err = G.orderRocket(s!, s!.cur, draft.name || 'Rocket', draft.parts);
+      if (err) { toast(err); return; }
+      draft.id = G.saveDesign(s!, draft.name || 'Rocket', draft.parts, draft.id);
+      toast(`🔨 ${draft.name} is being assembled. Staff the Assembly Hall to build it.`);
+      sfx('place');
+      closeDesigner();
+      openSheet('rockets');
+      return;
+    }
+    case 'd-close': closeDesigner(); return;
+    case 'd-tab': draft.tab = el.dataset.v as Draft['tab']; break;
+  }
+  renderDesigner();
+}
+
+// ---------- launching ----------
+interface LDraft { rocketId: number; target: 'sub' | 'orbit'; crew: Set<number>; cargo: Cost; turn: G.Turn; altKm: number }
+let ld: LDraft | null = null;
+function openLaunch(rocketId: number) {
+  const r = s!.rockets.find((x) => x.id === rocketId);
+  if (!r) return;
+  const di = G.designInfo(s!, r.parts);
+  ld = { rocketId, target: di.guided ? 'orbit' : 'sub', crew: new Set(), cargo: {}, turn: 'normal', altKm: 150 };
+  modalOpen = true;
+  renderLaunch();
+}
+function renderLaunch() {
+  if (!ld) return;
+  const r = s!.rockets.find((x) => x.id === ld!.rocketId)!;
+  const st = G.site(s!, r.site);
+  const di = G.designInfo(s!, r.parts);
+  const opts: G.LaunchOpts = { target: ld.target, crew: [...ld.crew], cargo: ld.cargo, turn: ld.turn, altKm: ld.altKm };
+  const chk = G.launchCheck(s!, r.id, opts);
+  const w = WEATHER[st.weather];
+  const crewList = G.people(s!, st.id).filter((p) => G.healthy(s!, p) && (p.job.t === 'idle' || p.job.t === 'work'));
+  const load = G.cargoT(ld.cargo);
+  const html = `<h2><span class="big">🚀</span> Launch ${esc(r.name)}</h2>
+    <p class="dim">${di.mass.toFixed(1)} t · Δv ${(di.dvAscent / 1000).toFixed(2)} km/s · TWR ${di.info[0]?.twr.toFixed(2)} · from ${esc(st.name)} (${SITES[st.type].lat}° latitude)</p>
+    <div class="box">${w.icon} <b>${w.name}</b>: ${esc(w.about)}${G.hasSat(s!, 'weather') ? `<br><span class="dim">Forecast: ${WEATHER[st.wNext].icon} ${WEATHER[st.wNext].name} in ${Math.max(1, Math.round(st.wUntil - s!.t))}h</span>` : ''}</div>
+    <div class="field"><label>Mission</label><div class="opts">
+      <button class="${ld.target === 'sub' ? 'on' : ''}" data-act="l-target" data-v="sub">🌌 Straight up (suborbital)</button>
+      <button class="${ld.target === 'orbit' ? 'on' : ''}" data-act="l-target" data-v="orbit" ${di.guided ? '' : 'disabled'}>🛰️ Orbit</button></div></div>
+    ${ld.target === 'orbit' ? `<div class="field"><label>Orbit height</label><div class="opts">${[120, 150, 200, 300].map((a) => `<button class="${ld!.altKm === a ? 'on' : ''}" data-act="l-alt" data-v="${a}">${a} km</button>`).join('')}</div></div>
+    <div class="field"><label>Ascent profile</label><div class="opts">${(Object.keys(G.TURNS) as G.Turn[]).map((t) => `<button class="${ld!.turn === t ? 'on' : ''}" data-act="l-turn" data-v="${t}" title="${esc(G.TURNS[t].about)}">${G.TURNS[t].name}</button>`).join('')}</div><small class="dim">${esc(G.TURNS[ld.turn].about)}</small></div>` : ''}
+    ${di.seats ? `<div class="field"><label>Crew (${ld.crew.size}/${di.seats} seats)</label>${crewList.map((p) => `<label class="chk"><input type="checkbox" data-act="l-crew" data-v="${p.id}" ${ld!.crew.has(p.id) ? 'checked' : ''}> ${SPECS[p.spec].icon} ${esc(p.name)} <span class="dim">${p.spec !== 'none' ? SPECS[p.spec].name : ''}</span></label>`).join('') || '<p class="dim">Nobody is free.</p>'}</div>` : ''}
+    ${di.cargoCap ? `<div class="field"><label>Cargo (${load.toFixed(1)}/${di.cargoCap} t)</label>${(['food', 'metal', 'electronics', 'water', 'lox', 'lh2', 'scrap'] as Res[]).map((rr) => `<div class="row" style="margin:3px 0"><span style="width:180px">${RES[rr].icon} ${RES[rr].name} <span class="dim">${RES_MASS[rr] * 1000} kg</span></span><input type="number" min="0" value="${ld!.cargo[rr] ?? 0}" data-lcargo="${rr}" style="width:80px"> <span class="dim">have ${fmt(st.res[rr])}</span></div>`).join('')}</div>` : ''}
+    <p class="dim">Fuel: ${(Object.entries(chk.prop) as [Res, number][]).map(([rr, n]) => `<span class="${st.res[rr] >= n ? '' : 'bad'}">${RES[rr].icon}${fmt(n)}</span>`).join(' ') || 'none'}</p>
+    ${chk.errors.length ? `<ul class="errs">${chk.errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}
+    ${chk.warnings.length ? `<ul class="warns">${chk.warnings.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}
+    <div class="actions"><button class="btn ghost" data-act="l-cancel">Cancel</button><button class="btn" data-act="l-go" ${chk.errors.length ? 'disabled' : ''}>${w.launchRisk > 0 ? '⚠️ Launch anyway' : '🚀 Launch'}</button></div>`;
+  showCard(html);
+  $('card').querySelectorAll<HTMLInputElement>('[data-lcargo]').forEach((inp) => inp.addEventListener('change', () => { ld!.cargo[inp.dataset.lcargo as Res] = Math.max(0, Number(inp.value) || 0); renderLaunch(); }));
+}
+function doLaunch() {
+  if (!ld) return;
+  const r = s!.rockets.find((x) => x.id === ld!.rocketId)!;
+  const st = G.site(s!, r.site);
+  const parts = r.parts.map((x) => ({ ...x }));
+  const a = G.beginLaunch(s!, r.id, { target: ld.target, crew: [...ld.crew], cargo: ld.cargo, turn: ld.turn, altKm: ld.altKm });
+  if (typeof a === 'string') { toast(a); return; }
+  ld = null;
+  closeCard();
+  closeSheet();
+  flight = { a, parts, siteType: st.type, launchT: s!.t, speed: 1, endAt: 0, logN: 0 };
+  R.resetFlight();
+  $('hud').hidden = false;
+  document.querySelector('.top')!.setAttribute('hidden', '');
+  $('dock').hidden = true;
+  $('resbar').hidden = true;
+  $('goal').hidden = true;
+  modalOpen = true;
+}
+function flightFrame(dt: number) {
+  const f = flight!;
+  const a = f.a;
+  if (a.mode !== 'done') {
+    const prevStage = a.stage;
+    const prevLog = a.log.length;
+    stepAscent(a, dt * f.speed);
+    if (a.stage !== prevStage) sfx('stage');
+    for (let i = prevLog; i < a.log.length; i++) if (a.log[i].kind === 'fail') sfx('bad');
+    engine(a.thrusting ? 0.4 + 0.6 * Math.max(0, 1 - altitude(a) / 60_000) : 0);
+    if ((a.mode as string) === 'done') { f.endAt = performance.now() + 1400; engine(0); if (a.end === 'breakup') sfx('boom'); }
+  }
+  R.drawFlight(a, f.parts, f.siteType, f.launchT, view.now);
+  hud();
+  if (a.mode === 'done' && performance.now() > f.endAt) {
+    const rep = G.endLaunch(s!, a);
+    s!.reports = s!.reports.filter((x) => x !== rep);
+    endFlightView();
+    showReport(rep);
+  }
+}
+function hud() {
+  const a = flight!.a;
+  const alt = altitude(a);
+  const o = orbitOf(a.x, a.y, a.vx, a.vy, EARTH);
+  const t = Math.floor(a.t);
+  const km = (m: number) => (Number.isFinite(m) ? `${(m / 1000).toFixed(1)} km` : '∞');
+  const log = a.log.slice(-5).map((l) => `<div class="${l.kind ?? ''}">T+${Math.floor(l.t)}s ${esc(l.text)}</div>`).join('');
+  $('hud').innerHTML = `<div class="tele"><span>Time</span><span>T+${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}</span>
+    <span>Altitude</span><span>${km(alt)}</span><span>${alt < 30_000 ? 'Speed (over ground)' : 'Speed (orbital)'}</span><span>${Math.round(alt < 30_000 ? surfaceSpeed(a) : speed(a))} m/s</span>
+    <span>Apoapsis</span><span>${o.ap > 0 ? km(o.ap) : '-'}</span><span>Periapsis</span><span>${o.pe > -EARTH.radius * 0.95 ? km(o.pe) : '-'}</span>
+    <span>Stage</span><span>${a.stage + 1}/${a.cfg.stages.length}</span><span>Throttle</span><span>${a.thrusting ? Math.round(a.throttle * 100) + '%' : 'off'}</span>
+    <span>Air pressure (Q)</span><span class="${a.q > a.cfg.qLimit * 0.75 ? 'bad' : ''}">${(a.q / 1000).toFixed(1)} kPa</span><span>Δv used</span><span>${(a.dvUsed / 1000).toFixed(2)} km/s</span></div>
+    <div class="hudlog">${log}</div>
+    <div class="hudctl">${[1, 4, 16, 64].map((v) => `<button class="${flight!.speed === v ? 'on' : ''}" data-act="f-speed" data-v="${v}">${v}×</button>`).join('')}<button data-act="f-skip">⏭ Skip</button></div>`;
+}
+function surfaceSpeed(a: Ascent) {
+  const omega = (EARTH.rotV * Math.cos((a.cfg.lat * Math.PI) / 180)) / EARTH.radius;
+  return Math.hypot(a.vx - omega * a.y, a.vy + omega * a.x);
+}
+function endFlightView() {
+  flight = null;
+  engine(0);
+  $('hud').hidden = true;
+  document.querySelector('.top')!.removeAttribute('hidden');
+  $('dock').hidden = false;
+  $('resbar').hidden = false;
+  modalOpen = false;
+  view.mode = 'site';
+  refreshUi(true);
+}
+
+// ---------- space ----------
+function enterSpace() {
+  view.mode = 'space';
+  view.sel = null;
+  if (s!.vessels.length && !s!.vessels.some((v) => v.id === view.spaceSel)) view.spaceSel = s!.vessels[0].id;
+  openSheet('space');
+}
+function leaveSpace() { view.mode = 'site'; if (sheet === 'space') closeSheet(); refreshUi(true); }
+function spaceSheet(): [string, string] {
+  const out: string[] = [];
+  out.push(`<p class="dim">Ships in orbit stay there until you act. Time warp (top bar) speeds up long trips.</p>`);
+  if (!s!.vessels.length) out.push('<p>No ships in space. Launch something with a probe core or capsule to orbit.</p>');
+  for (const v of s!.vessels) {
+    const dv = G.vesselDv(v);
+    const sel = v.id === view.spaceSel;
+    const where = v.loc === 'leo' ? '🌍 Low Earth orbit' : v.loc === 'llo' ? '🌕 Lunar orbit' : `➡️ To the Moon: arriving in ${Math.max(0, Math.ceil(v.t1 - s!.t))}h`;
+    const live = G.liveParts(v);
+    out.push(`<div class="box" style="${sel ? 'border-color:var(--accent)' : ''}" data-act="v-sel" data-v="${v.id}"><b>🚀 ${esc(v.name)}</b><br><span class="dim">${where} · Δv ${(dv / 1000).toFixed(2)} km/s${v.crew.length ? ` · crew: ${v.crew.map((id) => esc(G.survivor(s!, id).name)).join(', ')}` : ''}</span><br><small class="dim">${live.map((x) => PARTS[x.p].icon).join(' ')}${Object.keys(v.cargo).length ? ` · cargo ${costText(v.cargo)}` : ''}</small>`);
+    if (sel) {
+      const acts: string[] = [];
+      if (v.loc === 'leo') {
+        const tw = G.transferWhy(s!, v);
+        acts.push(`<button class="btn small" data-act="v-transfer" data-v="${v.id}" ${tw.why ? 'disabled' : ''}>🌕 Go to the Moon (${(DV.tli / 1000).toFixed(2)} km/s)</button>${tw.why ? `<br><small class="bad">${esc(tw.why)}</small>` : tw.warn ? `<br><small class="warn">${esc(tw.warn)}</small>` : ''}`);
+      }
+      if (v.loc === 'llo') acts.push(`<button class="btn small" data-act="v-land" data-v="${v.id}">🦵 Land…</button>`);
+      if (G.vesselHas(v, 'capsule') && v.loc !== 'transfer') {
+        const why = G.returnWhy(s!, v);
+        acts.push(`<button class="btn small ghost" data-act="v-return" data-v="${v.id}" ${why ? 'disabled' : ''}>🪂 Return to Earth</button>${why ? `<br><small class="bad">${esc(why)}</small>` : ''}`);
+      }
+      if (!v.crew.length && v.loc === 'leo') acts.push(`<button class="btn small ghost" data-act="v-deorbit" data-v="${v.id}">🔥 Deorbit</button>`);
+      out.push(`<div style="margin-top:8px;display:flex;flex-direction:column;gap:6px;align-items:flex-start">${acts.join('')}</div>`);
+    }
+    out.push('</div>');
+  }
+  if (s!.sats.length) out.push(`<h3>Satellites</h3>${s!.sats.map((x) => `<div class="dim">${x.kind === 'weather' ? '🌦️' : x.kind === 'comms' ? '📶' : '🔭'} ${x.name}</div>`).join('')}`);
+  const cols = s!.sites.filter((x) => x.body === 'moon');
+  if (cols.length) out.push(`<h3>Moon colonies</h3>${cols.map((c) => `<button class="btn small ghost" data-act="site" data-v="${c.id}">${SITES[c.type].icon} ${esc(c.name)} (${G.people(s!, c.id).length})</button>`).join(' ')}`);
+  return ['🌍 Space', out.join('')];
+}
+function landDialog(vId: number) {
+  const v = s!.vessels.find((x) => x.id === vId);
+  if (!v) return;
+  modalOpen = true;
+  const rows = (['mare', 'pole'] as const).map((t) => {
+    const d = SITES[t];
+    const { errors, hard } = G.landCheck(s!, v, t);
+    const colony = s!.sites.find((x) => x.type === t);
+    return `<div class="box"><b>${d.icon} ${d.name}</b>${colony ? ' <span class="good">(colony)</span>' : ''}<br><span class="dim">${esc(d.about)} ${esc(d.perks)}</span><br><span class="dim">Needs ${(G.LAND_DV[t] / 1000).toFixed(2)} km/s and lunar TWR ${G.LAND_TWR[t]}. Has ${(G.vesselDv(v) / 1000).toFixed(2)} km/s, TWR ${G.landingTwr(v).toFixed(2)}.</span>
+      ${errors.length ? `<ul class="errs">${errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>` : '<p class="good">Ready to land.</p>'}${hard.length ? `<p class="bad">${esc(hard[0])}</p>` : ''}
+      <button class="btn small ${errors.length ? 'bad' : ''}" data-act="v-land-go" data-v="${v.id}" data-t="${t}" ${hard.length ? 'disabled' : ''}>${errors.length ? 'Try anyway' : 'Land here'}</button></div>`;
+  });
+  showCard(`<h2><span class="big">🦵</span> Land ${esc(v.name)}</h2>${rows.join('')}<div class="actions"><button class="btn ghost" data-act="card-close">Cancel</button></div>`);
+}
+function doLand(vId: number, t: 'mare' | 'pole') {
+  const v = s!.vessels.find((x) => x.id === vId);
+  if (!v) return;
+  const st = G.vesselStages(v);
+  const top = st.length - 1;
+  const ps = G.partStages(v.parts);
+  // The landing is flown by whatever is left: draw the live parts.
+  const parts = v.parts.filter((_, i) => ps[i] >= Math.min(v.stage, top));
+  const r = G.land(s!, vId, t);
+  closeCard();
+  if (typeof r === 'string') { toast(r); return; }
+  s!.reports = s!.reports.filter((x) => x !== r);
+  closeSheet();
+  landing = { parts, type: t, t0: performance.now(), ok: r.good, rep: r };
+  modalOpen = true;
+  document.querySelector('.top')!.setAttribute('hidden', '');
+  $('dock').hidden = true;
+  engine(0.5);
+}
+function landingFrame() {
+  const L = landing!;
+  const f = Math.min(1, (performance.now() - L.t0) / 5000);
+  R.drawLanding(L.parts, L.type, f, L.ok, view.now);
+  if (f > 0.8) engine(0);
+  if (!L.ok && f > 0.82 && f < 0.84) sfx('boom');
+  if (f >= 1) {
+    landing = null;
+    document.querySelector('.top')!.removeAttribute('hidden');
+    $('dock').hidden = false;
+    modalOpen = false;
+    const col = s!.sites.find((x) => x.type === L.type && x.body === 'moon');
+    if (L.ok && col) { s!.cur = col.id; view.mode = 'site'; centreOnCamp(); }
+    else view.mode = 'space';
+    showReport(L.rep);
+    refreshUi(true);
+  }
+}
+
+// ---------- cards and reports ----------
+function showCard(html: string, cls = '') {
+  $('card').className = `card ${cls}`;
+  $('card').innerHTML = html;
+  $('overlay').hidden = false;
+  modalOpen = true;
+}
+function closeCard() {
+  $('overlay').hidden = true;
+  modalOpen = !$('designer').hidden || !!flight || !!landing;
+  ld = null;
+}
+function showReport(r: G.Report) {
+  sfx(r.good ? 'good' : 'bad');
+  const log = r.log?.length ? `<details><summary class="dim">Flight log</summary><div class="flightlog">${r.log.map((l) => `<div class="${l.kind ?? ''}">T+${Math.floor(l.t)}s ${esc(l.text)}</div>`).join('')}</div></details>` : '';
+  showCard(`<h2><span class="big">${r.icon}</span>${esc(r.title)}</h2><ul>${r.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>${log}<div class="actions"><button class="btn" data-act="card-close">OK</button></div>`, r.good ? 'good' : 'bad');
+}
+
+// ---------- clicks ----------
+document.addEventListener('click', (e) => {
+  const el = (e.target as HTMLElement).closest('[data-act]') as HTMLElement | null;
+  if (!el || !s && !['card-close'].includes(el.dataset.act!)) return;
+  const act = el.dataset.act!;
+  const v = el.dataset.v ?? '';
+  if (act.startsWith('d-')) { designerAct(act, el); return; }
+  if (el.tagName === 'INPUT' && act !== 'exp-team' && act !== 'exp-gear' && act !== 'l-crew') return;
+  let err = '';
+  switch (act) {
+    case 'sheet':
+      if (sheet === v) closeSheet(); else { if (view.mode === 'space' && v !== 'space') leaveSpace(); openSheet(v as SheetKind); }
+      break;
+    case 'close': closeSheet(); if (view.mode === 'space') leaveSpace(); break;
+    case 'space': if (view.mode === 'space') leaveSpace(); else enterSpace(); break;
+    case 'site': s!.cur = Number(v); view.mode = 'site'; view.sel = null; if (sheet === 'space' || sheet === 'bld') closeSheet(); centreOnCamp(); refreshUi(true); break;
+    case 'speed': speedIdx = Number(v); refreshUi(false); break;
+    case 'build-pick': {
+      const k = v as BKind;
+      err = G.buildWhy(s!, G.curSite(s!), k);
+      if (!err) { buildKind = k; closeSheet(); showBuildBar(); }
+      break;
+    }
+    case 'build-cancel': cancelBuild(); break;
+    case 'assign': err = G.assign(s!, Number(v), Number(el.dataset.d) as 1 | -1); sfx('click'); break;
+    case 'free': { const p = G.survivor(s!, Number(v)); p.job = { t: 'idle' }; break; }
+    case 'demolish': G.demolish(s!, Number(v)); closeSheet(); break;
+    case 'upgrade': err = G.upgrade(s!, s!.cur, Number(v)); break;
+    case 'recruit': err = G.recruit(s!, s!.cur); if (!err) toast('📡 Calling out on the radio…'); break;
+    case 'research': err = G.startResearch(s!, v as TechId); if (!err) sfx('click'); break;
+    case 'exp-zone': expDraft.zone = v; break;
+    case 'exp-team': { const id = Number(v); if (expDraft.team.has(id)) expDraft.team.delete(id); else if (expDraft.team.size < 4) expDraft.team.add(id); break; }
+    case 'exp-gear': { const g = v as Gear; if (expDraft.gear.has(g)) expDraft.gear.delete(g); else expDraft.gear.add(g); break; }
+    case 'craft': err = G.craftGear(s!, s!.cur, v as Gear); if (!err) sfx('build'); break;
+    case 'exp-send':
+      err = G.sendExpedition(s!, s!.cur, expDraft.zone, [...expDraft.team], [...expDraft.gear]);
+      if (!err) { toast(`🧭 The team heads for the ${ZONES[expDraft.zone].name}.`); expDraft.team.clear(); expDraft.gear.clear(); sfx('place'); }
+      break;
+    case 'found': {
+      const st = G.curSite(s!);
+      const avail = G.people(s!, st.id).filter((p) => G.healthy(s!, p) && (p.job.t === 'idle' || p.job.t === 'work'));
+      err = G.foundSite(s!, st.id, v as SiteType, avail.slice(0, 2).map((p) => p.id));
+      break;
+    }
+    case 'supplies': suppliesDialog(Number(v)); break;
+    case 'designer': openDesigner(); break;
+    case 'launch': openLaunch(Number(v)); break;
+    case 'scrap': if (confirm('Scrap this rocket? You get some materials back.')) G.scrapRocket(s!, Number(v)); break;
+    case 'l-target': ld!.target = v as 'sub' | 'orbit'; renderLaunch(); return;
+    case 'l-alt': ld!.altKm = Number(v); renderLaunch(); return;
+    case 'l-turn': ld!.turn = v as G.Turn; renderLaunch(); return;
+    case 'l-crew': { const id = Number(v); if (ld!.crew.has(id)) ld!.crew.delete(id); else ld!.crew.add(id); renderLaunch(); return; }
+    case 'l-cancel': closeCard(); return;
+    case 'l-go': doLaunch(); return;
+    case 'f-speed': flight!.speed = Number(v); return;
+    case 'f-skip': if (flight) { runToEnd(flight.a); flight.endAt = performance.now() + 300; engine(0); } return;
+    case 'v-sel': view.spaceSel = Number(v); break;
+    case 'v-transfer': err = G.transfer(s!, Number(v)); if (!err) sfx('good'); break;
+    case 'v-return': err = G.returnHome(s!, Number(v)); break;
+    case 'v-deorbit': if (confirm('Deorbit this ship? It will burn up.')) G.deorbit(s!, Number(v)); break;
+    case 'v-land': landDialog(Number(v)); return;
+    case 'v-land-go': doLand(Number(v), el.dataset.t as 'mare' | 'pole'); return;
+    case 'card-close': closeCard(); return;
+    case 'save': G.save(s!); toast('💾 Saved.'); break;
+    case 'mute': setMuted(!isMuted()); break;
+    case 'how': closeSheet(); showCard(`<h2>❓ How to play</h2>${$('how').innerHTML}<div class="actions"><button class="btn" data-act="card-close">OK</button></div>`); return;
+    case 'quit': G.save(s!); s = null; closeSheet(); showMenu(); return;
+  }
+  if (err) { toast(err); sfx('bad'); }
+  if (sheet) { htmlCache.delete('sheet-body'); renderSheet(); }
+  refreshUi(false);
+});
+$('goal').addEventListener('click', () => { goalMin = !goalMin; refreshUi(false); });
+
+function showBuildBar() {
+  const d = BUILDINGS[buildKind!];
+  const bar = $('buildbar');
+  bar.hidden = false;
+  bar.innerHTML = `<span>${d.icon} Tap the ground to place the <b>${d.name}</b> (${costText(d.cost) || 'free'})</span><button class="btn small ghost" data-act="build-cancel">Cancel</button>`;
+}
+function cancelBuild() { buildKind = null; view.ghost = null; $('buildbar').hidden = true; }
+
+// ---------- canvas input ----------
+let drag: { x: number; y: number; cam: number; moved: boolean; id: number } | null = null;
+canvas.addEventListener('pointerdown', (e) => {
+  unlock();
+  drag = { x: e.clientX, y: e.clientY, cam: view.camX, moved: false, id: e.pointerId };
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (!s || flight || landing) return;
+  if (drag && drag.id === e.pointerId) {
+    const dx = e.clientX - drag.x;
+    if (Math.abs(dx) > 6 || Math.abs(e.clientY - drag.y) > 6) drag.moved = true;
+    if (drag.moved && view.mode === 'site') { view.camX = drag.cam - dx; clampCam(); }
+  }
+  if (buildKind && view.mode === 'site') updateGhost(e.clientX, e.clientY);
+});
+canvas.addEventListener('pointerup', (e) => {
+  if (!s || !drag || flight || landing) { drag = null; return; }
+  const tap = !drag.moved;
+  drag = null;
+  if (!tap) return;
+  if (view.mode === 'space') {
+    const h = hits.find((x) => x.kind === 'vessel' && Math.hypot(x.x - e.clientX, x.y - e.clientY) < x.r);
+    if (h) { view.spaceSel = h.id; openSheet('space'); }
+    return;
+  }
+  const st = G.curSite(s);
+  if (buildKind) {
+    updateGhost(e.clientX, e.clientY);
+    if (view.ghost?.ok) {
+      const err = G.placeBuilding(s, st.id, buildKind, view.ghost.x);
+      if (err) { toast(err); sfx('bad'); }
+      else {
+        sfx('place');
+        const k = buildKind;
+        if (G.buildWhy(s, st, k)) cancelBuild();
+        if (!G.idlePeople(s, st.id).length) toast('Nobody is free, so it will build slowly. Take someone off a job to speed it up.');
+      }
+    } else toast('No room there.');
+    return;
+  }
+  const hit = R.hitSite(st, view, e.clientX, e.clientY);
+  if (hit.bld !== null) { view.sel = hit.bld; openSheet('bld'); sfx('click'); }
+  else if (sheet === 'bld') closeSheet();
+});
+function updateGhost(px: number, py: number) {
+  const st = G.curSite(s!);
+  const hit = R.hitSite(st, view, px, py);
+  const size = BUILDINGS[buildKind!].size;
+  const x = hit.slot - Math.floor((size - 1) / 2);
+  view.ghost = { kind: buildKind!, x, ok: G.placeOk(st, buildKind!, x) };
+}
+canvas.addEventListener('wheel', (e) => {
+  if (view.mode !== 'site') return;
+  view.camX += (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY);
+  clampCam();
+  e.preventDefault();
+}, { passive: false });
+window.addEventListener('keydown', (e) => {
+  if (!s || (e.target as HTMLElement).tagName === 'INPUT') return;
+  if (e.key === 'Escape') {
+    if (buildKind) cancelBuild();
+    else if (!$('overlay').hidden && !flight) closeCard();
+    else if (!$('designer').hidden) closeDesigner();
+    else if (sheet) closeSheet();
+    else if (view.mode === 'space') leaveSpace();
+  }
+  if (flight || modalOpen) return;
+  if (e.key === ' ') { speedIdx = speedIdx === 0 ? 1 : 0; e.preventDefault(); refreshUi(false); }
+  if (e.key >= '1' && e.key <= '5') { speedIdx = Number(e.key); refreshUi(false); }
+  if (e.key === 'b') openSheet('build');
+  if (e.key === 'r') openSheet('research');
+  if (e.key === 'ArrowLeft') { view.camX -= 80; clampCam(); }
+  if (e.key === 'ArrowRight') { view.camX += 80; clampCam(); }
+});
+
+showMenu();
+layout();
+// Development only: a handle for testing from the console. Not in production builds.
+if (import.meta.env.DEV) (window as unknown as { __ascent: unknown }).__ascent = { get s() { return s; }, G };

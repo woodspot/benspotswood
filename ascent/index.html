@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f1c" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Ascent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Ascent</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/src/ascent/style.css" />
+</head>
+<body>
+  <section id="menu" class="menu">
+    <a class="back" href="/">⬅ Games</a>
+    <h1>Ascent</h1>
+    <p class="sub">Civilisation has fallen. Rebuild just enough of it to leave.</p>
+    <div class="menu-btns">
+      <button id="m-continue" class="btn" hidden>▶ Continue</button>
+      <button id="m-new" class="btn">🏕️ New game</button>
+      <button id="m-how" class="btn ghost">❓ How to play</button>
+    </div>
+    <div id="how" class="how" hidden>
+      <h3>🏕️ Survive and rebuild</h3>
+      <ul>
+        <li>Tap a building to put survivors to work with <b>+</b>. Anyone without a job builds whatever you have placed.</li>
+        <li>Every survivor eats 2 🥕 a day. Keep the <b>Greenhouse</b> staffed and the <b>Hand Generator</b> pedalling.</li>
+        <li>Send teams from the <b>Salvage Yard</b> into the ruins. Deeper ruins pay better, but things go wrong: injuries, lost gear, people trapped.</li>
+        <li>Build a <b>Radio Beacon</b> and more housing to recruit survivors.</li>
+      </ul>
+      <h3>🚀 Rocket science</h3>
+      <ul>
+        <li>Design rockets in the <b>Assembly Hall</b>. Stack parts top to bottom, and use <b>decouplers</b> to make stages.</li>
+        <li><b>TWR</b> (thrust ÷ weight) must be above 1 to lift off. <b>Δv</b> is how much the rocket can change its speed: Δv = Isp × g₀ × ln(full mass ÷ empty mass).</li>
+        <li>Space (100 km) takes about 2 km/s. Orbit takes about 9.2 km/s. From orbit: 3.15 km/s to reach the Moon, 0.85 to stop, and 1.73 to land.</li>
+        <li>Satellites, cargo and habitats need a <b>fairing</b>. A crew needs an <b>escape tower</b> to be safe.</li>
+        <li>Failures cost the rocket, but always teach you something (+research).</li>
+      </ul>
+      <h3>⌨️ Controls</h3>
+      <ul>
+        <li>Drag or scroll to look around. Space pauses, and 1–5 set the speed.</li>
+        <li>Use the 🌍 Space map to send ships to the Moon.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="game" class="game" hidden>
+    <canvas id="view"></canvas>
+    <div class="top">
+      <div id="sites" class="sites"></div>
+      <div class="grow"></div>
+      <div id="pills" class="pills"></div>
+    </div>
+    <div id="resbar" class="resbar"></div>
+    <div id="goal" class="goal"></div>
+    <div id="msgs" class="msgs"></div>
+    <div id="buildbar" class="buildbar" hidden></div>
+    <nav class="dock" id="dock">
+      <button data-act="sheet" data-v="build">🏗️<span>Build</span></button>
+      <button data-act="sheet" data-v="research">🔬<span>Research</span></button>
+      <button data-act="sheet" data-v="people">👥<span>People</span></button>
+      <button data-act="sheet" data-v="rockets">🚀<span>Rockets</span></button>
+      <button data-act="space">🌍<span>Space</span></button>
+      <button data-act="sheet" data-v="log">📜<span>Log</span></button>
+      <button data-act="sheet" data-v="menu">☰<span>Menu</span></button>
+    </nav>
+    <aside id="sheet" class="sheet" hidden>
+      <header><h2 id="sheet-title"></h2><button class="x" data-act="close">✕</button></header>
+      <div id="sheet-body" class="sheet-body"></div>
+    </aside>
+    <div id="hud" class="hud" hidden></div>
+  </section>
+
+  <div id="overlay" class="overlay" hidden><div id="card" class="card"></div></div>
+  <div id="designer" class="designer" hidden></div>
+
+  <script type="module" src="/src/ascent/main.ts"></script>
+</body>
+</html>

@@ -26,6 +26,7 @@ export default defineConfig({
         dentist: resolve(import.meta.dirname, 'dentist/index.html'),
         jellysiege: resolve(import.meta.dirname, 'jellysiege/index.html'),
         nova: resolve(import.meta.dirname, 'nova/index.html'),
+        ascent: resolve(import.meta.dirname, 'ascent/index.html'),
       },
     },
   },
