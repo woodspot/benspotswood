@@ -4,7 +4,7 @@
 Milestones M1–M5 and much of M6 are built and playable at `/ascent/`:
 - **Earth base:** survivors, housing and a Radio Beacon, a Landfill Mine, production chains, power (pedal, wind, solar, batteries, fuel, reactor), day/night, weather, research in three eras, goals, saving.
 - **Expeditions:** five ruin zones (the Old Spaceport is hidden until found), gear, risks (injury, lost gear, people trapped, toxic leaks, storms) and lucky finds.
-- **Assembly Hall:** a part-stacking designer with live per-stage Δv, TWR and burn times, a mission planner, costs and fuel, and six example designs (Firefly, Lark, Ember, Selene, Ark, Mule).
+- **Assembly Hall:** a part-stacking designer with live per-stage Δv, TWR and burn times, a mission planner, costs and fuel, and six example designs (Firefly, Lark, Ember, Selene, Ark, Mule). Each engine and tank shows its fuel; missing or mismatched parts turn red as you build, with one-tap fixes. Failed launches explain what to change and can open a suggested design. Metric or US units.
 - **Flight:** a real 2D ascent with drag, gravity, Earth's spin, staging, max-Q, engine failures (salvaged engines fail more often), weather risk, an escape tower, and a post-flight report.
 - **Space:** an Earth–Moon map, satellites (weather, comms, survey), transfers, lunar orbit, landings at two sites, and returning crews home.
 - **Moon:** habitats, lunar industry, the two-week lunar night, micrometeorites, comms links, and the "8 colonists" goal that finishes the era.

@@ -1,7 +1,7 @@
 // Ascent: menus, panels, the rocket designer, flights and the game loop.
 import {
   BKind, BUILDINGS, BUILD_ORDER, Cost, GEAR, GOALS, Gear, PAD_UPGRADE, PARTS, PART_ORDER, PartId, RES, RES_LIST, RES_MASS, Res, SITES, SPECS,
-  SiteType, TECHS, TechId, WEATHER, ZONES, costText, fmt,
+  SiteType, TECH, TECHS, TechId, WEATHER, ZONES, costText, fmt,
 } from './data';
 import { Ascent, DV, DesignPart, EARTH, LFUELS, FUEL_NAME, MARS_DV, MOON_DIST, PLANETS, Planet, WINDOW_HALF_H, abortAscent, altitude, giveControl, orbitOf, runToEnd, speed, stageNow, stepAscent, takeControl } from './physics';
 import { EXAMPLES } from './designs';
@@ -13,6 +13,8 @@ import {
 import * as G from './sim';
 import { State, touchOk } from './sim';
 import { engine, isMuted, setMuted, sfx, unlock } from './sound';
+import { getUnits, loc, setUnits } from './units';
+import { Issue, checkDesign, fixIndex, fixParts, fuelTag, partNeeds } from './checks';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('view');
@@ -111,7 +113,7 @@ window.addEventListener('resize', layout);
 function toast(text: string) {
   const el = document.createElement('div');
   el.className = 'msg';
-  el.textContent = text;
+  el.textContent = loc(text);
   $('msgs').prepend(el);
   while ($('msgs').children.length > 4) $('msgs').lastElementChild!.remove();
   setTimeout(() => el.remove(), 5200);
@@ -211,7 +213,7 @@ const htmlCache = new Map<string, string>();
 function setHtml(id: string, html: string) {
   if (htmlCache.get(id) === html) return;
   htmlCache.set(id, html);
-  $(id).innerHTML = html;
+  $(id).innerHTML = loc(html);
 }
 
 // ---------- sheets ----------
@@ -247,7 +249,7 @@ function renderSheet() {
   $('sheet-title').textContent = title;
   if (htmlCache.get('sheet-body') !== html) {
     htmlCache.set('sheet-body', html);
-    body.innerHTML = html;
+    body.innerHTML = loc(html);
     body.scrollTop = scroll;
   }
 }
@@ -373,6 +375,7 @@ function logSheet(): [string, string] {
 function menuSheet(): [string, string] {
   if (s!.flags.sandbox) return ['🧪 Sandbox', `<div class="list">
     <button class="btn ghost" data-act="mute">${isMuted() ? '🔇 Sound off' : '🔊 Sound on'}</button>
+    <button class="btn ghost" data-act="units">📏 Units: ${getUnits() === 'us' ? 'US (miles, mph, feet)' : 'Metric (km, m/s)'}</button>
     <button class="btn ghost" data-act="how">❓ How to play</button>
     <button class="btn ghost" data-act="sandbox-new">🧪 Start a fresh sandbox</button>
     <button class="btn ghost" data-act="quit">🏠 Save and quit to menu</button></div>
@@ -380,6 +383,7 @@ function menuSheet(): [string, string] {
   return ['☰ Menu', `<div class="list">
     <button class="btn ghost" data-act="save">💾 Save now</button>
     <button class="btn ghost" data-act="mute">${isMuted() ? '🔇 Sound off' : '🔊 Sound on'}</button>
+    <button class="btn ghost" data-act="units">📏 Units: ${getUnits() === 'us' ? 'US (miles, mph, feet)' : 'Metric (km, m/s)'}</button>
     <button class="btn ghost" data-act="how">❓ How to play</button>
     <button class="btn ghost" data-act="quit">🏠 Save and quit to menu</button>
     </div><h3>Progress</h3><p class="dim">Day ${G.dayOf(s!.t)} · ${s!.stats.launches} launches (${s!.stats.failures} failed) · ${s!.stats.expeditions} expeditions · ${s!.sats.length} satellites · ${s!.survivors.length} people</p>
@@ -506,11 +510,19 @@ function renderDesigner() {
   const onCeres = st.body === 'ceres';
   const gName = onMars ? 'Mars' : onCeres ? 'Ceres' : 'Moon';
   const di = onMoon ? G.designInfo(s!, draft.parts, G.BODY_G[st.body], false) : G.designInfo(s!, draft.parts);
-  const cat = PART_ORDER.map((p) => {
+  const known = (p: PartId) => G.knows(s!, PARTS[p].tech);
+  const issues = checkDesign(draft.parts, st.body === 'earth', known);
+  const twrNeed = onMars ? 1.3 : onMoon ? 1.1 : 1;
+  const liftBad = di.info[0] && di.info[0].thrust > 0 && di.info[0].twr < twrNeed;
+  const nBad = issues.filter((x) => x.level === 'bad').length + (liftBad ? 1 : 0);
+  const needed = fixParts(issues);
+  const partBtn = (p: PartId) => {
     const d = PARTS[p];
-    const locked = !G.knows(s!, d.tech);
-    return `<button class="part ${locked ? 'off' : ''}" data-act="d-add" data-v="${p}" title="${esc(d.about)}"><span class="ic">${locked ? '🔒' : d.icon}</span><span><b>${d.name}</b><small>${partLine(p)}</small></span></button>`;
-  });
+    const locked = !known(p);
+    const need = needed.has(p) && !locked;
+    return `<button class="part ${locked ? 'off' : ''} ${need ? 'need' : ''}" data-act="d-add" data-v="${p}" title="${esc(d.about)}"><span class="ic">${locked ? '🔒' : d.icon}</span><span><b>${d.name}${need ? ' <em class="needtag">needed</em>' : ''}</b><small>${partLine(p)}</small><small class="nd">${esc(partNeeds(p))}</small></span></button>`;
+  };
+  const cat = PART_ORDER.map(partBtn);
   const groups: [string, PartId[]][] = [
     ['Noses, payloads and crew', ['sounding', 'probe', 'capsule', 'science', 'rtg', 'sat_weather', 'sat_comms', 'sat_survey', 'cargo', 'habitat']],
     ['Station modules', ['station_core', 'hab_ring', 'depot_tank']],
@@ -518,7 +530,9 @@ function renderDesigner() {
     ['Tanks', ['kero_xs', 'kero_s', 'kero_m', 'kero_l', 'hl_m', 'hl_l', 'hl_xl', 'ml_m', 'ml_l', 'lh2_m', 'lh2_l']],
     ['Engines and boosters', ['old_sparrow', 'sparrow', 'swift', 'old_kestrel', 'kestrel', 'titan', 'heron', 'wren', 'condor', 'osprey', 'osprey_vac', 'lantern', 'srb_s', 'srb_l']],
   ];
-  const catHtml = groups.map(([g, ids]) => `<h4>${g}</h4>${ids.map((p) => cat[PART_ORDER.indexOf(p)]).join('')}`).join('');
+  const needList = [...needed].filter(known);
+  const catHtml = (needList.length ? `<h4 class="needhdr">✚ Your rocket needs one of these</h4>${needList.map(partBtn).join('')}` : '')
+    + groups.map(([g, ids]) => `<h4>${g}</h4>${ids.map((p) => cat[PART_ORDER.indexOf(p)]).join('')}`).join('');
   // Stack list with stage headers
   const ps = G.partStages(draft.parts);
   const nStages = di.stages.length;
@@ -528,10 +542,20 @@ function renderDesigner() {
     const d = PARTS[x.p];
     if (ps[i] !== lastStage) { lastStage = ps[i]; stackHtml += `<div class="stagehdr">Stage ${ps[i] + 1}${ps[i] === nStages - 1 && nStages > 1 ? ' (top)' : ps[i] === 0 ? ' (fires first)' : ''}</div>`; }
     const nTxt = d.multi ? (d.kind === 'srb' ? `${x.n * 2}×` : `${x.n}×`) : '';
-    stackHtml += `<div class="sp ${i === draft.sel ? 'sel' : ''} ${d.kind === 'decoupler' ? 'dec' : ''}" data-act="d-sel" data-v="${i}"><span>${d.icon}</span><span class="nm">${nTxt} ${d.name}</span>
+    const mine = issues.filter((y) => y.at === i);
+    const lvl = mine.some((y) => y.level === 'bad') ? 'bad' : mine.length ? 'warn' : '';
+    stackHtml += `<div class="sp ${i === draft.sel ? 'sel' : ''} ${d.kind === 'decoupler' ? 'dec' : ''} ${lvl}" data-act="d-sel" data-v="${i}"><span>${d.icon}</span><span class="nm">${nTxt} ${d.name}${d.fuel ? ` ${fuelTag(d.fuel)}` : ''}</span>
       ${d.multi ? `<button data-act="d-n" data-v="${i}" data-d="-1">−</button><button data-act="d-n" data-v="${i}" data-d="1">+</button>` : ''}
       <button data-act="d-move" data-v="${i}" data-d="-1">▲</button><button data-act="d-move" data-v="${i}" data-d="1">▼</button><button data-act="d-del" data-v="${i}">✕</button></div>`;
+    stackHtml += mine.map(issueHtml).join('');
   });
+  if (draft.parts.length) {
+    const sum: string[] = [];
+    if (liftBad) sum.push(`<li class="bad">Too heavy to lift off: thrust-to-weight ${di.info[0].twr.toFixed(2)}, needs to be above ${twrNeed}. Add engines or boosters to the bottom stage, or use smaller tanks.</li>`);
+    const warns = issues.filter((x) => x.level === 'warn').length;
+    stackHtml = (nBad ? `<div class="dsum bad">⚠️ <b>${nBad} thing${nBad > 1 ? 's' : ''} missing or wrong</b>: see the red parts below.${sum.length ? `<ul>${sum.join('')}</ul>` : ''}</div>`
+      : `<div class="dsum good">✅ Everything is connected${warns ? `, with ${warns} tip${warns > 1 ? 's' : ''} in yellow` : ''}.</div>`) + stackHtml;
+  }
   if (!draft.parts.length) stackHtml = '<p class="dim">Empty. Add parts from the list: start with a nose or core at the top, then tanks, then an engine. New parts go below the selected one.</p>';
   // Stats
   const stats: string[] = [];
@@ -570,15 +594,15 @@ function renderDesigner() {
   if (di.locked.length) stats.push(`<p class="bad">Not researched: ${di.locked.map((p) => PARTS[p].name).join(', ')}</p>`);
   const orderWhy = G.orderWhy(s!, st.id, draft.parts);
   const examples = EXAMPLES.filter((e) => !!e.moon === (st.body === 'moon') && !!e.mars === onMars && !!e.ceres === onCeres && e.parts.every((x) => G.knows(s!, PARTS[x.p].tech)));
-  $('designer').innerHTML = `<header><h2>🏭 Assembly Hall</h2><input id="d-name" value="${esc(draft.name)}" maxlength="40">
+  $('designer').innerHTML = loc(`<header><h2>🏭 Assembly Hall</h2><input id="d-name" value="${esc(draft.name)}" maxlength="40">
     <select id="d-load"><option value="">Load design…</option>${s!.designs.map((d) => `<option value="d${d.id}">${esc(d.name)}</option>`).join('')}${examples.length ? `<optgroup label="Examples">${examples.map((e, i) => `<option value="e${i}">${esc(e.name)}</option>`).join('')}</optgroup>` : ''}</select>
     <button class="btn small ghost" data-act="d-new">New</button><button class="btn small ghost" data-act="d-save">💾 Save</button>
     <span class="grow"></span><span class="dim" style="font-size:.85rem">${esc(orderWhy)}</span>
-    <button class="btn small" data-act="d-order" ${orderWhy ? 'disabled' : ''}>🔨 Build (${costText(di.cost) || '-'})</button><button class="x" data-act="d-close">✕</button></header>
-    <div class="tabs2">${(['parts', 'rocket', 'stats'] as const).map((t) => `<button class="${draft.tab === t ? 'on' : ''}" data-act="d-tab" data-v="${t}">${{ parts: '🧩 Parts', rocket: '🚀 Rocket', stats: '📊 Numbers' }[t]}</button>`).join('')}</div>
+    ${nBad && !orderWhy ? `<span class="bad" style="font-size:.85rem">⚠️ ${nBad} problem${nBad > 1 ? 's' : ''}</span>` : ''}<button class="btn small" data-act="d-order" ${orderWhy ? 'disabled' : ''}>🔨 Build (${costText(di.cost) || '-'})</button><button class="x" data-act="d-close">✕</button></header>
+    <div class="tabs2">${(['parts', 'rocket', 'stats'] as const).map((t) => `<button class="${draft.tab === t ? 'on' : ''}" data-act="d-tab" data-v="${t}">${{ parts: '🧩 Parts', rocket: `🚀 Rocket${nBad ? ` <span class="badge">${nBad}</span>` : ''}`, stats: '📊 Numbers' }[t]}</button>`).join('')}</div>
     <div class="dz catalog ${draft.tab === 'parts' ? 'show' : ''}">${catHtml}</div>
     <div class="dz ${draft.tab === 'rocket' ? 'show' : ''}"><div class="stackwrap"><canvas id="rocket-cv"></canvas><div class="stack">${stackHtml}</div></div></div>
-    <div class="dz stats ${draft.tab === 'stats' ? 'show' : ''}">${stats.join('')}</div>`;
+    <div class="dz stats ${draft.tab === 'stats' ? 'show' : ''}">${stats.join('')}</div>`);
   $<HTMLInputElement>('d-name').addEventListener('input', (e) => { draft.name = (e.target as HTMLInputElement).value; });
   $<HTMLSelectElement>('d-load').addEventListener('change', (e) => {
     const v = (e.target as HTMLSelectElement).value;
@@ -588,9 +612,16 @@ function renderDesigner() {
   });
   drawDesignerRocket();
 }
+function issueHtml(x: Issue): string {
+  const fixes = (x.fix ?? []).map((p) => {
+    const locked = !G.knows(s!, PARTS[p].tech);
+    return `<button class="btn small ${locked ? 'ghost' : ''}" data-act="d-fix" data-v="${p}" data-i="${x.at ?? -1}" ${locked ? `disabled title="Needs research: ${esc(TECH[PARTS[p].tech!]?.name ?? '')}"` : ''}>${locked ? '🔒' : '+'} ${PARTS[p].icon} ${PARTS[p].name}</button>`;
+  }).join('');
+  return `<div class="iss ${x.level}">${x.level === 'bad' ? '⛔' : '💡'} ${esc(x.text)}${fixes ? `<div class="fixes">${fixes}</div>` : ''}</div>`;
+}
 function partLine(p: PartId): string {
   const d = PARTS[p];
-  const bits: string[] = [`${d.kind === 'tank' || d.kind === 'srb' ? `${d.wet} t full` : `${d.mass} t`}`];
+  const bits: string[] = [`${d.fuel ? fuelTag(d.fuel) + ' ' : ''}${d.kind === 'tank' || d.kind === 'srb' ? `${d.wet} t full` : `${d.mass} t`}`];
   if (d.thrust) bits.push(`${d.thrust} kN`, `Isp ${d.ispSL}/${d.ispVac}`);
   if (d.rel && d.rel < 0.9) bits.push(`${Math.round(d.rel * 100)}% reliable`);
   if (d.seats) bits.push(`${d.seats} seats`);
@@ -614,7 +645,7 @@ function drawDesignerRocket() {
   drawRocket(c, draft.parts, w / 2, h - 22, k, { highlight: draft.sel });
   // human for scale
   c.fillStyle = '#ffb347'; c.fillRect(w - 18, h - 22 - 1.8 * k, Math.max(1, 0.4 * k), 1.8 * k);
-  c.fillStyle = '#9aa6c4'; c.font = '10px system-ui'; c.textAlign = 'right'; c.fillText(`${sz.h.toFixed(0)} m tall`, w - 6, 14);
+  c.fillStyle = '#9aa6c4'; c.font = '10px system-ui'; c.textAlign = 'right'; c.fillText(loc(`${sz.h.toFixed(0)} m tall`), w - 6, 14);
 }
 function designerAct(act: string, el: HTMLElement) {
   const i = Number(el.dataset.v);
@@ -626,6 +657,17 @@ function designerAct(act: string, el: HTMLElement) {
       draft.parts.splice(at, 0, { p, n: 1 });
       draft.sel = at;
       sfx('click');
+      break;
+    }
+    case 'd-fix': {
+      const p = el.dataset.v as PartId;
+      if (!G.knows(s!, PARTS[p].tech)) return;
+      const at = fixIndex(draft.parts, Number(el.dataset.i), p);
+      draft.parts.splice(at, 0, { p, n: 1 });
+      draft.sel = at;
+      draft.tab = 'rocket';
+      sfx('click');
+      toast(`Added a ${PARTS[p].name}.`);
       break;
     }
     case 'd-sel': draft.sel = draft.sel === i ? -1 : i; break;
@@ -764,15 +806,15 @@ function hud() {
   const o = orbitOf(a.x, a.y, a.vx, a.vy, EARTH);
   const t = Math.floor(a.t);
   const km = (m: number) => (Number.isFinite(m) ? `${(m / 1000).toFixed(1)} km` : '∞');
-  $('tele').innerHTML = `<span>Time</span><span>T+${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}</span>
+  $('tele').innerHTML = loc(`span>Time</span><span>T+${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}</span>
     <span>Altitude</span><span>${km(alt)}</span><span>${alt < 30_000 ? 'Speed (over ground)' : 'Speed (orbital)'}</span><span>${Math.round(alt < 30_000 ? surfaceSpeed(a) : speed(a))} m/s</span>
     <span>Apoapsis</span><span>${o.ap > 0 ? km(o.ap) : '-'}</span><span>Periapsis</span><span class="${o.pe > EARTH.atmoTop ? 'good' : ''}">${o.pe > -EARTH.radius * 0.95 ? km(o.pe) : '-'}</span>
     <span>Pitch</span><span>${deg(a.pitch)}°${a.pitch < 0.05 ? ' (up)' : Math.abs(a.pitch - Math.PI / 2) < 0.05 ? ' (flat)' : ''}</span>
     <span>Stage</span><span>${a.stage + 1}/${a.cfg.stages.length}</span><span>Throttle</span><span>${a.thrusting ? Math.round(a.throttle * 100) + '%' : 'off'}</span>
-    <span>Air pressure (Q)</span><span class="${a.q > a.cfg.qLimit * 0.75 ? 'bad' : ''}">${(a.q / 1000).toFixed(1)} kPa</span><span>Δv used</span><span>${(a.dvUsed / 1000).toFixed(2)} km/s</span>`;
+    <span>Air pressure (Q)</span><span class="${a.q > a.cfg.qLimit * 0.75 ? 'bad' : ''}">${(a.q / 1000).toFixed(1)} kPa</span><span>Δv used</span><span>${(a.dvUsed / 1000).toFixed(2)} km/s</span>`);
   if (a.log.length !== f.logN) {
     f.logN = a.log.length;
-    $('hudlog').innerHTML = a.log.slice(-5).map((l) => `<div class="${l.kind ?? ''}">T+${Math.floor(l.t)}s ${esc(l.text)}</div>`).join('');
+    $('hudlog').innerHTML = loc(a.log.slice(-5).map((l) => `<div class="${l.kind ?? ''}">T+${Math.floor(l.t)}s ${esc(l.text)}</div>`).join(''));
   }
   // The buttons are only rebuilt when something about them changes, so a tap is never lost mid-press.
   const done = a.mode === 'done';
@@ -798,7 +840,7 @@ function hud() {
       : o.ap >= a.cfg.targetAlt && alt < o.ap - 8000 ? `Apoapsis ${(o.ap / 1000).toFixed(0)} km is enough: cut the engines, coast up, then burn flat (90°) near the top.`
       : o.ap >= a.cfg.targetAlt ? 'Near the top: burn flat (90°) to lift the periapsis above 70 km.'
       : `Gravity turn: about ${deg(autoPitch(a))}° here. Cut when the apoapsis reaches ${(a.cfg.targetAlt / 1000).toFixed(0)} km.`;
-    $('pmid').innerHTML = `<b>${deg(a.manual.pitch)}°</b><small>${esc(hint)}</small>`;
+    $('pmid').innerHTML = loc(`<b>${deg(a.manual.pitch)}°</b><small>${esc(hint)}</small>`);
     $('pthr').textContent = `${Math.round(a.manual.throttle * 100)}%`;
   }
 }
@@ -1065,12 +1107,12 @@ function flyHud(F: Fly, f: FS) {
   const m = craftMass(F.craft), thr = craftThrust(F.craft);
   const marks = flyMarks(F, f);
   const lo = marks.find((x) => x.text.startsWith('Low')), hi = marks.find((x) => x.text.startsWith('High'));
-  $('tele').innerHTML = `<span>Near</span><span>${SB[f.ref].icon} ${bodyName(f.ref)}</span><span>Height</span><span>${distText(alt)}</span>
+  $('tele').innerHTML = loc(`span>Near</span><span>${SB[f.ref].icon} ${bodyName(f.ref)}</span><span>Height</span><span>${distText(alt)}</span>
     ${low ? `<span>Falling / sideways</span><span>${Math.round(-sp.vert)} / ${Math.round(Math.abs(sp.horiz))} m/s</span>` : `<span>Speed</span><span>${Math.round(speedOf(f)).toLocaleString()} m/s</span>`}
     <span>Low point</span><span class="${k.pe > Math.max(SB[f.ref].atmoTop, 0) ? 'good' : 'bad'}">${lo ? lo.text.slice(4) : k.pe < 0 ? 'underground' : distText(k.pe)}</span><span>High point</span><span>${hi ? hi.text.slice(5) : k.bound ? distText(k.ap) : 'escaping'}</span>
     <span>Δv left</span><span>${(craftDv(F.craft) / 1000).toFixed(2)} km/s</span><span>TWR ${SB[f.ref].icon}</span><span>${thr > 0 && f.ref !== 'sun' ? (thr / (m * (SB[f.ref].mu / SB[f.ref].radius ** 2))).toFixed(2) : '-'}</span>
-    <span>Throttle</span><span>${F.ctl.throttle > 0 ? Math.round(F.ctl.throttle * 100) + '%' : 'off'}</span><span>Time</span><span>${G.clock(s!.t)}</span>`;
-  if (F.logs.length !== F.logN) { F.logN = F.logs.length; $('hudlog').innerHTML = F.logs.slice(-4).map((l) => `<div class="${l.kind ?? ''}">${esc(l.text)}</div>`).join(''); }
+    <span>Throttle</span><span>${F.ctl.throttle > 0 ? Math.round(F.ctl.throttle * 100) + '%' : 'off'}</span><span>Time</span><span>${G.clock(s!.t)}</span>`);
+  if (F.logs.length !== F.logN) { F.logN = F.logs.length; $('hudlog').innerHTML = loc(F.logs.slice(-4).map((l) => `<div class="${l.kind ?? ''}">${esc(l.text)}</div>`).join('')); }
   const hasAir = SB[f.ref].rho0 > 0 && alt < SB[f.ref].atmoTop;
   const key = [F.warp, F.ctl.hold, !!F.ctl.node, F.auto, F.craft.stage < F.craft.stages.length - 1, hasAir && F.craft.chutes > 0 && !F.craft.chuteOpen, F.target, f.ref, F.viewRef].join();
   if (key !== F.ctlKey) {
@@ -1096,7 +1138,7 @@ function flyHud(F: Fly, f: FS) {
     hint = `<b>🎯 ${esc(n.label)}</b>: ${fmt(Math.round(rem))} m/s ${F.burning || f.t >= start ? '<b class="good">burning</b>' : `in ${durText(start - f.t)}`} (about ${durText(burnTime(F.craft, rem) / 3600)} long). ${F.auto ? '🤖 The autopilot is flying it.' : 'Hold 🎯 Burn and fire when the time comes, or let the autopilot do it.'}`;
     if (rem > craftDv(F.craft) + 1) hint += `<br><small class="bad">Not enough Δv for this burn: ${(craftDv(F.craft) / 1000).toFixed(2)} km/s left.</small>`;
   } else hint = esc(hint);
-  if ($('fhint').dataset.h !== hint) { $('fhint').dataset.h = hint; $('fhint').innerHTML = hint; }
+  if ($('fhint').dataset.h !== hint) { $('fhint').dataset.h = hint; $('fhint').innerHTML = loc(hint); }
 }
 /** Warp to whatever happens next: the planned burn, a new sphere of influence, the low or high point, the ground. */
 function flyNext(F: Fly, f: FS) {
@@ -1265,7 +1307,7 @@ function spaceSheet(): [string, string] {
         for (const p of G.reachable(s!)) {
           const P = PLANETS[p];
           const mw = G.toPlanetWhy(s!, v, p);
-          acts.push(`<button class="btn small" data-act="v-planet" data-v="${v.id}" data-k="${p}" ${mw.why ? 'disabled' : ''}>${P.icon} Go to ${P.name} (${(P.depart / 1000).toFixed(2)} km/s, then ${(G.captureDv(v, p) / 1000).toFixed(2)} to stop · ${Math.round(P.transferH / 24)} days)</button>${mw.why ? `<br><small class="bad">${esc(mw.why)}</small>` : mw.warn ? `<br><small class="warn">${esc(mw.warn)}</small>` : ''}`);
+          acts.push(`<button class="btn small" data-act="v-planet" data-v="${v.id}" data-k="${p}" ${mw.why ? 'disabled' : ''}>${P.icon} Go to ${P.name} (${(P.depart / 1000).toFixed(2)} km/s, then ${(G.captureDv(v, p) / 1000).toFixed(2)} km/s to stop · ${Math.round(P.transferH / 24)} days)</button>${mw.why ? `<br><small class="bad">${esc(mw.why)}</small>` : mw.warn ? `<br><small class="warn">${esc(mw.warn)}</small>` : ''}`);
         }
       }
       if (v.loc === 'transfer' && s!.flags.sandbox) acts.push(`<button class="btn small ghost" data-act="v-skip" data-v="${v.id}">⏩ Arrive now (sandbox)</button>`);
@@ -1387,7 +1429,7 @@ function landingFrame() {
 // ---------- cards and reports ----------
 function showCard(html: string, cls = '') {
   $('card').className = `card ${cls}`;
-  $('card').innerHTML = html;
+  $('card').innerHTML = loc(html);
   $('overlay').hidden = false;
   modalOpen = true;
 }
@@ -1396,11 +1438,17 @@ function closeCard() {
   modalOpen = !$('designer').hidden || !!flight || !!landing || !!fly;
   ld = null;
 }
+let lastReport: G.Report | null = null;
 function showReport(r: G.Report) {
   sfx(r.good ? 'good' : 'bad');
   const log = r.log?.length ? `<details><summary class="dim">Flight log</summary><div class="flightlog">${r.log.map((l) => `<div class="${l.kind ?? ''}">T+${Math.floor(l.t)}s ${esc(l.text)}</div>`).join('')}</div></details>` : '';
   const canFly = r.fly !== undefined && s?.vessels.some((x) => x.id === r.fly);
-  showCard(`<h2><span class="big">${r.icon}</span>${esc(r.title)}</h2><ul>${r.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>${log}<div class="actions">${canFly ? `<button class="btn" data-act="fly" data-v="${r.fly}">🕹️ Fly it</button><button class="btn ghost" data-act="card-close">Later</button>` : '<button class="btn" data-act="card-close">OK</button>'}</div>`, r.good ? 'good' : 'bad');
+  const again = r.relaunch !== undefined && s?.rockets.some((x) => x.id === r.relaunch && x.done);
+  lastReport = r;
+  const tips = r.tips?.length ? `<div class="tips"><b>💡 How to fix it</b><ul>${r.tips.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></div>` : '';
+  const btns = canFly ? `<button class="btn" data-act="fly" data-v="${r.fly}">🕹️ Fly it</button><button class="btn ghost" data-act="card-close">Later</button>`
+    : `${r.fix ? '<button class="btn" data-act="try-fix">🔧 Open the suggested design</button>' : ''}${again ? `<button class="btn ${r.fix ? 'ghost' : ''}" data-act="relaunch" data-v="${r.relaunch}">🔁 Launch again</button>` : ''}<button class="btn ghost" data-act="card-close">OK</button>`;
+  showCard(`<h2><span class="big">${r.icon}</span>${esc(r.title)}</h2><ul>${r.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>${tips}${log}<div class="actions">${btns}</div>`, r.good ? 'good' : 'bad');
 }
 
 // ---------- clicks ----------
@@ -1452,6 +1500,8 @@ document.addEventListener('click', (e) => {
     case 'supplies': suppliesDialog(Number(v)); break;
     case 'designer': openDesigner(); break;
     case 'launch': openLaunch(Number(v)); break;
+    case 'relaunch': closeCard(); if (s!.rockets.some((x) => x.id === Number(v))) openLaunch(Number(v)); break;
+    case 'try-fix': if (lastReport?.fix) { const fx = lastReport.fix; closeCard(); openDesigner(fx.parts, `${fx.name} Mk II`); toast(`Suggested: ${fx.changes.join(', ')}`); } break;
     case 'scrap': if (confirm('Scrap this rocket? You get some materials back.')) G.scrapRocket(s!, Number(v)); break;
     case 'l-target': ld!.target = v as 'sub' | 'orbit'; renderLaunch(); return;
     case 'l-alt': ld!.altKm = Number(v); renderLaunch(); return;
@@ -1493,6 +1543,7 @@ document.addEventListener('click', (e) => {
     case 'card-close': closeCard(); return;
     case 'save': G.save(s!); toast('💾 Saved.'); break;
     case 'mute': setMuted(!isMuted()); break;
+    case 'units': setUnits(getUnits() === 'us' ? 'metric' : 'us'); htmlCache.clear(); toast(getUnits() === 'us' ? '📏 US units: miles, feet, mph and tons.' : '📏 Metric units: km, m/s and tonnes.'); break;
     case 'how': closeSheet(); showCard(`<h2>❓ How to play</h2>${$('how').innerHTML}<div class="actions"><button class="btn" data-act="card-close">OK</button></div>`); return;
     case 'quit': G.save(s!); s = null; closeSheet(); showMenu(); return;
   }

@@ -1,4 +1,5 @@
 // Ascent: drawing. The base in side view, rockets from their parts, the flight, the Earth–Moon map and landings.
+import { loc, scaleBar } from './units';
 import { BKind, BUILDINGS, PARTS, PartId, SITES, SiteType, Spec } from './data';
 import { Ascent, DesignPart, EARTH, MOON_DIST, MOON_PERIOD_H, PLANETS, Planet, altitude, orbitOf } from './physics';
 import { AU, BODIES, BodyId, FS, Node, Prediction, SB, airDensity, altOf, children, relPos } from './space';
@@ -1367,9 +1368,10 @@ export class Renderer {
       const x = X(m.x + a.x), y = Y(m.y + a.y);
       c.fillStyle = m.color; c.beginPath(); c.arc(x, y, 3.5, 0, TAU); c.fill();
       c.fillStyle = 'rgba(0,0,0,.55)';
-      const tw = c.measureText(m.text).width;
+      const txt = loc(m.text);
+      const tw = c.measureText(txt).width;
       c.fillRect(x + 6, y - 9, tw + 6, 15);
-      c.fillStyle = m.color; c.fillText(m.text, x + 9, y + 2);
+      c.fillStyle = m.color; c.fillText(txt, x + 9, y + 2);
     }
     // The planned burn.
     if (o.nodePos && (o.nodePos.ref === view)) {
@@ -1398,11 +1400,12 @@ export class Renderer {
       c.beginPath(); c.arc(sx, sy, 12, 0, TAU); c.stroke(); c.lineWidth = 1;
     }
     // A scale bar.
-    const bar = this.niceLen(110 / scale);
+    const sb = 110 / scale >= 1e9 ? null : scaleBar(110 / scale);
+    const bar = sb ? sb.m : this.niceLen(110 / scale);
     c.strokeStyle = 'rgba(255,255,255,.5)'; c.fillStyle = 'rgba(255,255,255,.6)'; c.font = '10px system-ui'; c.textAlign = 'left';
     const by = bot - 6, bx = 12;
     c.beginPath(); c.moveTo(bx, by); c.lineTo(bx + bar * scale, by); c.moveTo(bx, by - 4); c.lineTo(bx, by + 4); c.moveTo(bx + bar * scale, by - 4); c.lineTo(bx + bar * scale, by + 4); c.stroke();
-    c.fillText(bar >= 1e9 ? `${(bar / AU).toFixed(2)} AU` : bar >= 1000 ? `${Math.round(bar / 1000).toLocaleString()} km` : `${Math.round(bar)} m`, bx, by - 7);
+    c.fillText(sb ? sb.label : `${(bar / AU).toFixed(2)} AU`, bx, by - 7);
     return { scale };
   }
   niceLen(m: number): number {

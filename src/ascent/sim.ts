@@ -1,7 +1,7 @@
 // Ascent: the whole game state and its rules. Pure (seeded RNG, no DOM), so it can be saved, tested and,
 // one day, run on a server.
 import {
-  BDef, BKind, BUILDINGS, Cost, GEAR, GOALS, Gear, NAMES, PAD_MAX, PAD_UPGRADE, PARTS, PROP_SPLIT, PartId, RES, RES_LIST, RES_MASS, Res,
+  BDef, BKind, BUILDINGS, Cost, GEAR, GOALS, Gear, NAMES, PAD_MAX, PAD_UPGRADE, PARTS, PART_ORDER, PROP_SPLIT, PartId, RES, RES_LIST, RES_MASS, Res,
   SITES, SPECS, SiteType, Spec, TECH, TECHS, TechId, WEATHER, Weather, ZONES, costText, whereOk, whereText,
 } from './data';
 import {
@@ -10,6 +10,7 @@ import {
   cloneStates, dvLeft, freshStates, massFrom, newAscent, spendDv, toStages,
 } from './physics';
 import { BodyId, Craft, FS, SB, advance, airVel, circularFs, kepOf, lowOrbitOf } from './space';
+import { checkDesign } from './checks';
 
 export const SAVE_VERSION = 1;
 /** Game hours per real second at 1×. */
@@ -68,7 +69,8 @@ export interface Station {
 export type SatKind = 'weather' | 'comms' | 'survey';
 export interface Sat { id: number; kind: SatKind; name: string; phase: number; alt: number }
 export interface Convoy { id: number; from: number; to: number | null; type?: SiteType; team: number[]; cargo: Cost; start: number; end: number }
-export interface Report { title: string; icon: string; lines: string[]; good: boolean; log?: { t: number; text: string; kind?: string }[]; /** Offer to fly this ship. */ fly?: number }
+export interface Report { title: string; icon: string; lines: string[]; good: boolean; log?: { t: number; text: string; kind?: string }[]; /** Offer to fly this ship. */ fly?: number;
+  /** Advice after a failure, a design that might work, and a rocket ready to try again. */ tips?: string[]; fix?: { parts: DesignPart[]; changes: string[]; name: string }; relaunch?: number }
 export interface LogLine { t: number; text: string; kind: 'good' | 'bad' | 'info' }
 export interface FlightMeta {
   rocket: Rocket; site: number; target: 'sub' | 'orbit'; crew: number[]; cargo: Cost; targetAlt: number; guided: boolean; escape: boolean; name: string;
@@ -657,19 +659,19 @@ export function launchCheck(s: State, rocketId: number, o: LaunchOpts): { errors
   if (st.body === 'moon') {
     if (!knows(s, 'lunarlaunch')) errors.push('Research 🌕 Lunar Launch first');
     if (o.target !== 'orbit') errors.push('From the Moon, rockets fly to lunar orbit');
-    if (di.dvVac < DV.ascentMoon) errors.push(`Lunar orbit takes ${(DV.ascentMoon / 1000).toFixed(2)} km/s: this has ${(di.dvVac / 1000).toFixed(2)}`);
+    if (di.dvVac < DV.ascentMoon) errors.push(`Lunar orbit takes ${(DV.ascentMoon / 1000).toFixed(2)} km/s: this has ${(di.dvVac / 1000).toFixed(2)} km/s`);
     if (di.info[0] && di.info[0].twr < 1.1) errors.push(`Lunar TWR ${di.info[0].twr.toFixed(2)}: needs 1.1 to climb away`);
   }
   if (st.body === 'mars') {
     if (!knows(s, 'marsind')) errors.push('Research 🏗️ Mars Industry first');
     if (o.target !== 'orbit') errors.push('From Mars, rockets fly to Mars orbit');
-    if (di.dvVac < MARS_DV.ascent) errors.push(`Mars orbit takes ${(MARS_DV.ascent / 1000).toFixed(2)} km/s: this has ${(di.dvVac / 1000).toFixed(2)}`);
+    if (di.dvVac < MARS_DV.ascent) errors.push(`Mars orbit takes ${(MARS_DV.ascent / 1000).toFixed(2)} km/s: this has ${(di.dvVac / 1000).toFixed(2)} km/s`);
     if (di.info[0] && di.info[0].twr < 1.3) errors.push(`Mars TWR ${di.info[0].twr.toFixed(2)}: needs 1.3 to climb away`);
   }
   if (st.body === 'ceres') {
     if (!knows(s, 'asteroids')) errors.push('Research ☄️ Asteroid Mining first');
     if (o.target !== 'orbit') errors.push('From Ceres, rockets fly to Ceres orbit');
-    if (di.dvVac < PLANETS.ceres.ascent) errors.push(`Ceres orbit takes ${(PLANETS.ceres.ascent / 1000).toFixed(2)} km/s: this has ${(di.dvVac / 1000).toFixed(2)}`);
+    if (di.dvVac < PLANETS.ceres.ascent) errors.push(`Ceres orbit takes ${(PLANETS.ceres.ascent / 1000).toFixed(2)} km/s: this has ${(di.dvVac / 1000).toFixed(2)} km/s`);
     if (di.info[0] && di.info[0].twr < 1.1) errors.push(`Ceres TWR ${di.info[0].twr.toFixed(2)}: needs 1.1 to climb away`);
   }
   if (st.body === 'earth' && di.stages[0]?.engines.some((e) => e.key === 'lantern')) errors.push('Nuclear engines may not fire in Earth\'s air: put the Lantern on an upper stage');
@@ -690,7 +692,7 @@ export function launchCheck(s: State, rocketId: number, o: LaunchOpts): { errors
   if (o.crew.length && !di.escape) warnings.push('No escape tower: if the rocket breaks up, the crew will not survive.');
   if (di.seats && !o.crew.length) warnings.push('The capsule is flying empty.');
   if (!moon && di.unprotected.length) warnings.push(`${di.unprotected.join(', ')} without a fairing will be torn off by the air.`);
-  if (!moon && o.target === 'orbit' && di.dvAscent < 8900) warnings.push(`About ${(di.dvAscent / 1000).toFixed(1)} km/s of Δv: orbit usually takes about 9.2.`);
+  if (!moon && o.target === 'orbit' && di.dvAscent < 8900) warnings.push(`About ${(di.dvAscent / 1000).toFixed(1)} km/s of Δv: orbit usually takes about 9.2 km/s.`);
   const w = WEATHER[st.weather];
   if (!airless(st.body) && w.launchRisk > 0) warnings.push(`${w.icon} ${w.name}: ${Math.round(w.launchRisk * 100)}% chance the weather destroys the rocket.`);
   const salv = r.parts.filter((x) => PARTS[x.p].salvaged);
@@ -794,7 +796,7 @@ export function endLaunch(s: State, a: Ascent): Report {
     lines.push(`${good ? '✅' : '❌'} ${a.reason}`);
     if (f.target === 'orbit') {
       const st0 = a.cfg.stages;
-      lines.push(`Ran out of fuel before orbit. It used ${(a.dvUsed / 1000).toFixed(2)} km/s; reaching orbit takes about 9.2. Add another stage or bigger tanks.`);
+      lines.push(`Ran out of fuel before orbit, after ${(a.dvUsed / 1000).toFixed(2)} km/s.`);
       void st0;
     }
     if (di.science && a.maxAlt > 50_000) {
@@ -826,6 +828,18 @@ export function endLaunch(s: State, a: Ascent): Report {
     }
   }
   const failed = !good;
+  let tips: ReturnType<typeof launchTips> | undefined;
+  let relaunch: number | undefined;
+  if (failed && a.end !== 'escape') {
+    const crewLost = crew.length > 0 && a.end === 'breakup' && !f.escape;
+    tips = launchTips(s, a, f.rocket.parts, f.target, crewLost, padMax(st));
+    if (s.flags.sandbox && a.end !== 'nolift') {
+      const r2: Rocket = { ...f.rocket, id: newId(s), parts: f.rocket.parts.map((x) => ({ ...x })), prog: f.rocket.need, done: true };
+      s.rockets.push(r2);
+      relaunch = r2.id;
+      lines.push(`🧪 Sandbox: a fresh ${f.name} is back on the pad, ready to try again.`);
+    } else if (a.end === 'nolift') relaunch = s.rockets[s.rockets.length - 1]?.id;
+  }
   if (failed) {
     s.stats.failures++;
     const n = 4 + Math.round(di.mass / 10);
@@ -836,11 +850,145 @@ export function endLaunch(s: State, a: Ascent): Report {
   if (rp > 0) { addResearch(s, rp); if (!failed) lines.push(`🔬 +${rp} research.`); }
   const failedEngines = a.log.filter((l) => l.kind === 'fail' && l.text.startsWith('Engine'));
   if (failedEngines.length && di.stages.some((x) => x.engines.some((e) => PARTS[e.key as PartId].salvaged))) lines.push('Salvaged engines are cheap, but fail often. New ones are far more reliable.');
-  const rep: Report = { title: good ? `${f.name}: success` : `${f.name}: ${a.end === 'nolift' ? 'scrubbed' : 'failed'}`, icon: good ? '🚀' : '💥', lines, good, log: a.log, fly: flyId };
+  const rep: Report = {
+    title: good ? `${f.name}: success` : `${f.name}: ${a.end === 'nolift' ? 'scrubbed' : 'failed'}`, icon: good ? '🚀' : '💥', lines, good, log: a.log, fly: flyId,
+    tips: tips?.tips.length ? tips.tips : undefined, fix: tips?.fix ? { ...tips.fix, name: f.name } : undefined, relaunch,
+  };
   s.reports.push(rep);
   say(s, rep.title, good ? 'good' : 'bad', false);
   checkGoals(s);
   return rep;
+}
+
+// ---------- after a failure: what to change ----------
+/** Δv a design should have (with air) for each target from Earth, with a little to spare. */
+export const GOAL_DV = { sub: 2600, orbit: 9400 };
+const pname = (p: PartId) => PARTS[p].name.replace(/ \(.*\)$/, '');
+
+/** Small changes to a design that try to reach `goalDv`: more tanks, more engines, boosters, or a new upper stage.
+ *  Returns the improved design and what changed, or null if nothing helps. */
+export function improveDesign(s: State | null, parts: DesignPart[], goalDv: number, maxMass = Infinity): { parts: DesignPart[]; changes: string[]; dv: number } | null {
+  const known = (p: PartId) => !s || knows(s, PARTS[p].tech);
+  const score = (ps: DesignPart[]) => {
+    const di = designInfo(s, ps);
+    if (!di.info.length) return { v: -1e9, dv: 0, ok: false };
+    let pen = 0;
+    if (di.info[0].twr < 1.25) pen += (1.25 - di.info[0].twr) * 20_000;
+    di.info.forEach((x, i) => {
+      if (i > 0 && x.thrust > 0 && x.twr < 0.55) pen += (0.55 - x.twr) * 8_000;
+    });
+    if (di.mass > maxMass) pen += (di.mass - maxMass) * 200;
+    di.problems.forEach((p) => { if (p.includes('but no') || p.includes('with no')) pen += 3000; });
+    return { v: Math.min(di.dvAscent, goalDv) - pen + di.dvAscent * 0.001 - di.mass * 0.5, dv: di.dvAscent, ok: pen === 0 && di.dvAscent >= goalDv };
+  };
+  const options = (ps: DesignPart[]): DesignPart[][] => {
+    const out: DesignPart[][] = [];
+    const copy = () => ps.map((y) => ({ ...y }));
+    ps.forEach((x, i) => {
+      const k = PARTS[x.p].kind;
+      if ((k === 'tank' || k === 'engine' || k === 'srb') && x.n < 9) { const c = copy(); c[i].n++; out.push(c); }
+      // A bigger tank of the same fuel.
+      if (k === 'tank') {
+        const bigger = PART_ORDER.filter((p) => PARTS[p].kind === 'tank' && PARTS[p].fuel === PARTS[x.p].fuel && PARTS[p].wet! > PARTS[x.p].wet! && known(p));
+        if (bigger.length) { const c = copy(); c[i] = { p: bigger[0], n: x.n }; out.push(c); }
+      }
+    });
+    const stg = partStages(ps);
+    if (known('srb_s') && !ps.some((x, j) => stg[j] === 0 && PARTS[x.p].kind === 'srb')) out.push([...copy(), { p: 'srb_s', n: 1 }]);
+    // A new upper stage, between the payload and the rest.
+    const k = ps.findIndex((x) => ['tank', 'engine', 'srb'].includes(PARTS[x.p].kind));
+    if (k >= 0 && ps.length < 30) {
+      const eng = (['heron', 'swift', 'sparrow'] as PartId[]).find(known);
+      if (eng) {
+        const fuel = PARTS[eng].fuel;
+        const tank = PART_ORDER.filter((p) => PARTS[p].kind === 'tank' && PARTS[p].fuel === fuel && known(p) && PARTS[p].wet! <= 10).pop();
+        if (tank) out.push([...ps.slice(0, k).map((y) => ({ ...y })), { p: tank, n: 1 }, { p: eng, n: 1 }, { p: 'decoupler', n: 1 }, ...ps.slice(k).map((y) => ({ ...y }))]);
+      }
+    }
+    return out;
+  };
+  let cur = parts.map((x) => ({ ...x }));
+  let best = score(cur);
+  const start = best;
+  for (let step = 0; step < 16 && !best.ok; step++) {
+    let pick: { ps: DesignPart[]; sc: ReturnType<typeof score> } | null = null;
+    for (const ps of options(cur)) {
+      const sc = score(ps);
+      if (!pick || sc.v > pick.sc.v) pick = { ps, sc };
+    }
+    if (!pick || pick.sc.v <= best.v + 1) break;
+    cur = pick.ps; best = pick.sc;
+  }
+  if (!best.ok && best.dv < start.dv + 300) return null;
+  // Describe the difference by part counts.
+  const count = (ps: DesignPart[]) => {
+    const m = new Map<PartId, number>();
+    ps.forEach((x) => m.set(x.p, (m.get(x.p) ?? 0) + (PARTS[x.p].kind === 'srb' ? x.n * 2 : x.n)));
+    return m;
+  };
+  const a = count(parts), b = count(cur);
+  const changes: string[] = [];
+  for (const [p, n] of b) { const d = n - (a.get(p) ?? 0); if (d > 0) changes.push(`+${d} ${pname(p)}`); }
+  for (const [p, n] of a) { const d = n - (b.get(p) ?? 0); if (d > 0) changes.push(`−${d} ${pname(p)}`); }
+  return changes.length ? { parts: cur, changes, dv: best.dv } : null;
+}
+
+/** Plain advice after a launch went wrong, and possibly a better design to try. */
+export function launchTips(s: State | null, a: Ascent, parts: DesignPart[], target: 'sub' | 'orbit', crewLost: boolean, maxMass = Infinity): { tips: string[]; fix?: { parts: DesignPart[]; changes: string[] } } {
+  const tips: string[] = [];
+  const di = designInfo(s, parts);
+  const r = a.reason ?? '';
+  const known = (p: PartId) => !s || knows(s, PARTS[p].tech);
+  const goal = GOAL_DV[target];
+  let wantDv = 0;
+  for (const x of checkDesign(parts, true, known)) if (x.level === 'bad') tips.push(`Fix in the designer: ${x.text}`);
+  if (r.includes('tore the payload')) {
+    tips.push('Put a Fairing directly below the satellite, cargo or habitat. It shields them from the air on the way up.');
+  } else if (r.includes('could not hold its height')) {
+    const weak = di.info.map((x, i) => ({ x, i })).filter((y) => y.i > 0 && y.x.thrust > 0 && y.x.twr < 0.6);
+    tips.push(weak.length
+      ? `Stage ${weak[0].i + 1} is too weak for its weight (thrust-to-weight ${weak[0].x.twr.toFixed(2)}; aim for 0.6 or more). Add another engine to it, or carry less.`
+      : 'Keep climbing for longer before turning flat.');
+    tips.push('The Gentle turn (chosen when you launch) climbs higher before tipping over: it helps weak upper stages.');
+    wantDv = goal;
+  } else if (r.includes('max-Q')) {
+    tips.push('It pushed too hard in the thick, low air. Boosters can\'t throttle down, so use fewer or smaller ones, or fewer first-stage engines.');
+    tips.push('The Gentle turn also helps: it climbs out of the thick air sooner.');
+  } else if (r.includes('Wind shear')) {
+    tips.push('Bad weather, not a bad rocket. Wait for clear skies; a Weather Satellite shows the forecast.');
+  } else if (r.includes('no engine that can fire')) {
+    tips.push('The bottom stage needs an engine with a matching fuel tank, or boosters.');
+  } else if (r.includes('Not enough thrust')) {
+    const st0 = di.info[0];
+    const eng = di.stages[0]?.engines[0];
+    if (st0 && eng) {
+      const per = (eng.thrust * eng.ispSL) / eng.ispVac;
+      const more = Math.max(1, Math.ceil((1.3 * st0.m0 * 9.81 - st0.thrust) / per));
+      tips.push(`Too heavy for its engines. Add about ${more} more ${pname(eng.key as PartId)} engine${more > 1 ? 's' : ''} to the bottom stage${known('srb_s') ? ', or a pair of Strap-on Boosters' : ''}, or carry less fuel.`);
+    } else tips.push('Too heavy for its engines: add engines or boosters to the bottom stage, or carry less fuel.');
+    wantDv = Math.min(goal, Math.max(GOAL_DV.sub, di.dvAscent));
+  } else if (a.end === 'suborbital' && target === 'orbit') {
+    const short = goal - di.dvAscent;
+    if (short > 0) tips.push(`It needs about ${(short / 1000).toFixed(1)} km/s more Δv to reach orbit (about ${(goal / 1000).toFixed(1)} km/s in all, counting the air). More fuel, or another stage, adds Δv.`);
+    if (di.stages.length < 2) tips.push('One stage almost never reaches orbit: the empty tanks are too heavy to carry all the way. Add a decoupler and an upper stage.');
+    if (!di.guided) tips.push('Orbit needs a Probe Core or Crew Capsule to steer.');
+    if (a.handFlown) tips.push('Flying by hand: start tipping east about 1 km up, follow the suggested pitch, and burn flat near the top to round out the orbit.');
+    wantDv = goal;
+  }
+  if (a.log.some((l) => l.kind === 'fail' && l.text.startsWith('Engine')) && parts.some((x) => PARTS[x.p].salvaged)) {
+    const swaps = [...new Set(parts.filter((x) => PARTS[x.p].salvaged).map((x) => (x.p === 'old_sparrow' ? 'Sparrow' : 'Kestrel')))];
+    tips.push(`An old salvaged engine failed. New ${swaps.join(' and ')} engines fail far less often.`);
+  }
+  if (crewLost) tips.push('Always fly crews with an Escape Tower above the capsule: it pulls them clear if the rocket breaks up.');
+  let fix: { parts: DesignPart[]; changes: string[] } | undefined;
+  if (wantDv > 0) {
+    const imp = improveDesign(s, parts, wantDv, maxMass);
+    if (imp) {
+      fix = { parts: imp.parts, changes: imp.changes };
+      tips.push(`Suggested change: ${imp.changes.join(', ')}. That gives about ${(imp.dv / 1000).toFixed(1)} km/s.`);
+    }
+  }
+  return { tips, fix };
 }
 
 function loseSurvivor(s: State, p: Survivor) {
@@ -876,7 +1024,7 @@ export function transferWhy(s: State, v: Vessel): { why: string; warn: string } 
   if (v.loc !== 'leo') return { why: 'Only from Earth orbit', warn: '' };
   if (!liveParts(v).some((x) => PARTS[x.p].guided)) return { why: 'Needs a Probe Core or Capsule', warn: '' };
   const dv = vesselDv(v);
-  if (dv < DV.tli) return { why: `Needs ${(DV.tli / 1000).toFixed(2)} km/s (has ${(dv / 1000).toFixed(2)})`, warn: '' };
+  if (dv < DV.tli) return { why: `Needs ${(DV.tli / 1000).toFixed(2)} km/s (has ${(dv / 1000).toFixed(2)} km/s)`, warn: '' };
   if (dv < DV.tli + DV.loi) {
     if (v.crew.length) return { why: `A crew needs enough Δv to stop at the Moon: ${((DV.tli + DV.loi) / 1000).toFixed(2)} km/s`, warn: '' };
     return { why: '', warn: 'Not enough Δv to stop at the Moon: it will fly past (still good science).' };
@@ -921,7 +1069,7 @@ export function returnWhy(s: State, v: Vessel): string {
   if (!vesselHas(v, 'capsule')) return 'Only a Crew Capsule can come home';
   if (moving(v)) return v.loc === 'free' ? 'In free flight: fly it into a low orbit first' : 'In transit';
   if (planetAt(v.loc)) return 'Fly back to Earth orbit first';
-  if (v.loc === 'llo' && vesselDv(v) < DV.tei) return `Needs ${(DV.tei / 1000).toFixed(2)} km/s to leave lunar orbit (has ${(vesselDv(v) / 1000).toFixed(2)})`;
+  if (v.loc === 'llo' && vesselDv(v) < DV.tei) return `Needs ${(DV.tei / 1000).toFixed(2)} km/s to leave lunar orbit (has ${(vesselDv(v) / 1000).toFixed(2)} km/s)`;
   void s;
   return '';
 }
@@ -980,7 +1128,7 @@ export function landCheck(s: State, v: Vessel, type: LandType): { errors: string
   if (mars && !shielded(v)) hard.push('No heat shield: it would burn up coming through the Martian air');
   if (mars && !vesselHas(v, 'chute') && !vesselHas(v, 'capsule')) errors.push('No parachute: the air is too thin to land on rockets alone from that speed');
   if (!vesselHas(v, 'legs')) errors.push('No landing legs: it will topple over');
-  if (dv < LAND_DV[type]) errors.push(`Needs ${(LAND_DV[type] / 1000).toFixed(2)} km/s to land (has ${(dv / 1000).toFixed(2)})`);
+  if (dv < LAND_DV[type]) errors.push(`Needs ${(LAND_DV[type] / 1000).toFixed(2)} km/s to land (has ${(dv / 1000).toFixed(2)} km/s)`);
   const twr = landingTwr(v, BODY_G[body]);
   if (twr < LAND_TWR[type]) errors.push(`${WORLD[body].adj} TWR ${twr.toFixed(2)}: needs ${LAND_TWR[type]} to slow down in time`);
   const colony = s.sites.find((x) => x.type === type);
@@ -1069,7 +1217,7 @@ const BODY_ORBIT: Partial<Record<BodyId, Orbit>> = { earth: 'leo', moon: 'llo', 
 export function craftOf(v: Vessel): Craft {
   const live = liveParts(v);
   const n = (k: string) => live.filter((x) => PARTS[x.p].kind === k).reduce((a, x) => a + x.n, 0);
-  return { stages: vesselStages(v), sts: v.sts, stage: v.stage, shield: shielded(v), chutes: n('chute'), chuteOpen: !!v.chuteOpen, legs: n('legs') > 0 };
+  return { stages: vesselStages(v), sts: v.sts, stage: v.stage, shield: shielded(v), chutes: n('chute') + n('capsule'), chuteOpen: !!v.chuteOpen, legs: n('legs') > 0 };
 }
 /** Copy what flying changed (staging, the parachutes) back onto the ship. */
 export function syncCraft(v: Vessel, c: Craft) { v.stage = c.stage; v.chuteOpen = c.chuteOpen; }
@@ -1299,7 +1447,7 @@ export function toEarthWhy(s: State, v: Vessel): string {
   if (v.loc !== 'llo') return 'Only from lunar orbit';
   if (!liveParts(v).some((x) => PARTS[x.p].guided)) return 'Needs a Probe Core or Capsule';
   const need = earthOrbitDv(v);
-  if (vesselDv(v) < need) return `Needs ${(need / 1000).toFixed(2)} km/s (has ${(vesselDv(v) / 1000).toFixed(2)})${vesselHas(v, 'heatshield') || vesselHas(v, 'capsule') ? '' : '. A Heat Shield would cut that to 0.95'}`;
+  if (vesselDv(v) < need) return `Needs ${(need / 1000).toFixed(2)} km/s (has ${(vesselDv(v) / 1000).toFixed(2)} km/s)${vesselHas(v, 'heatshield') || vesselHas(v, 'capsule') ? '' : '. A Heat Shield would cut that to 0.95'}`;
   void s;
   return '';
 }
@@ -1575,7 +1723,7 @@ export function toPlanetWhy(s: State, v: Vessel, p: Planet): { why: string; warn
   const w = planetWindow(p, s.t);
   if (!w.open && !s.flags.sandbox) return { why: `No launch window: the next opens in ${Math.ceil(w.hours / 24)} days`, warn: '' };
   const dv = vesselDv(v);
-  if (dv < d.depart) return { why: `Needs ${(d.depart / 1000).toFixed(2)} km/s (has ${(dv / 1000).toFixed(2)}). Refuel at a station first?`, warn: '' };
+  if (dv < d.depart) return { why: `Needs ${(d.depart / 1000).toFixed(2)} km/s (has ${(dv / 1000).toFixed(2)} km/s). Refuel at a station first?`, warn: '' };
   const stop = d.depart + captureDv(v, p);
   if (dv < stop) {
     if (v.crew.length) return { why: `A crew needs enough Δv to stop at ${d.name}: ${(stop / 1000).toFixed(2)} km/s${d.aero !== null && !aerocaptures(v) ? ' (a Heat Shield cuts that a lot)' : ''}`, warn: '' };
@@ -1641,7 +1789,7 @@ export function fromPlanetWhy(s: State, v: Vessel): string {
   const w = planetWindow(p, s.t, true);
   if (!w.open && !s.flags.sandbox) return `No window home: the next opens in ${Math.ceil(w.hours / 24)} days`;
   const need = d.tei + earthCaptureDv(v, p);
-  if (vesselDv(v) < need) return `Needs ${(need / 1000).toFixed(2)} km/s to leave ${d.name} and stop at Earth (has ${(vesselDv(v) / 1000).toFixed(2)})${aerocaptures(v) ? '' : '. A Heat Shield would cut the stop at Earth to 0.1'}`;
+  if (vesselDv(v) < need) return `Needs ${(need / 1000).toFixed(2)} km/s to leave ${d.name} and stop at Earth (has ${(vesselDv(v) / 1000).toFixed(2)} km/s)${aerocaptures(v) ? '' : '. A Heat Shield would cut the stop at Earth to 0.1'}`;
   return '';
 }
 export const fromMarsWhy = fromPlanetWhy;
