@@ -3,10 +3,11 @@ import { PARTS, PartId } from './data';
 
 export const G0 = 9.80665;
 
-export interface Body { id: 'earth' | 'moon' | 'mars'; radius: number; mu: number; rho0: number; H: number; atmoTop: number; rotV: number; g: number }
+export interface Body { id: 'earth' | 'moon' | 'mars' | 'ceres'; radius: number; mu: number; rho0: number; H: number; atmoTop: number; rotV: number; g: number }
 export const EARTH: Body = { id: 'earth', radius: 6_371_000, mu: 3.986004e14, rho0: 1.225, H: 7_200, atmoTop: 70_000, rotV: 465.1, g: 9.81 };
 export const MOON: Body = { id: 'moon', radius: 1_737_400, mu: 4.9048e12, rho0: 0, H: 1, atmoTop: 0, rotV: 4.6, g: 1.62 };
 export const MARS: Body = { id: 'mars', radius: 3_389_500, mu: 4.2828e13, rho0: 0.02, H: 11_100, atmoTop: 50_000, rotV: 241, g: 3.71 };
+export const CERES: Body = { id: 'ceres', radius: 469_700, mu: 6.26e10, rho0: 0, H: 1, atmoTop: 0, rotV: 90, g: 0.28 };
 export const MOON_DIST = 384_400_000;
 export const MOON_PERIOD_H = 655.7;
 
@@ -24,12 +25,34 @@ export const MARS_TRANSFER_H = 6216;
 /** How long each launch window stays open, either side of the best day. */
 export const WINDOW_HALF_H = 480;
 
+/** Worlds beyond the Moon, reached by Hohmann transfers in launch windows. */
+export type Planet = 'mars' | 'ceres' | 'jupiter';
+export interface PlanetDef {
+  id: Planet; name: string; icon: string; color: string;
+  /** Orbit: hours per year and distance from the Sun (AU). */ yearH: number; au: number;
+  /** One-way trip, hours. */ transferH: number;
+  /** How far the planet is ahead of Earth (degrees) on the best day to leave, and on the best day to come home. w0: a best day out. */
+  outDeg: number; backDeg: number; w0: number;
+  /** Δv (m/s). depart: from low Earth orbit. capture: braking into orbit on engines. aero: what aerocapture costs (null: no air).
+   *  land and ascent: orbit to the surface and back (0: no surface). tei: leaving for Earth. earthCapture: braking at Earth with no shield. */
+  depart: number; capture: number; aero: number | null; land: number; ascent: number; tei: number; earthCapture: number;
+  /** The low orbit ships park in. */ orbit: 'lmo' | 'lco' | 'ljo';
+  g: number; tech: 'interplanetary' | 'asteroids' | 'outer'; canReturn: boolean;
+}
+export const PLANETS: Record<Planet, PlanetDef> = {
+  mars: { id: 'mars', name: 'Mars', icon: '🔴', color: '#c1440e', yearH: MARS_YEAR_H, au: 1.524, transferH: MARS_TRANSFER_H, outDeg: 44, backDeg: 75, w0: 4000, ...MARS_DV, depart: MARS_DV.tmi, orbit: 'lmo', g: 3.71, tech: 'interplanetary', canReturn: true },
+  ceres: { id: 'ceres', name: 'Ceres', icon: '☄️', color: '#9a958c', yearH: 40_330, au: 2.77, transferH: 11_340, outDeg: 79, backDeg: -40, w0: 9000, depart: 4400, capture: 3700, aero: null, land: 380, ascent: 380, tei: 3700, earthCapture: 4400, orbit: 'lco', g: 0.28, tech: 'asteroids', canReturn: true },
+  jupiter: { id: 'jupiter', name: 'Jupiter', icon: '🟠', color: '#d8a26a', yearH: 103_960, au: 5.2, transferH: 23_930, outDeg: 97, backDeg: -97, w0: 7000, depart: 6300, capture: 1600, aero: null, land: 0, ascent: 0, tei: 0, earthCapture: 0, orbit: 'ljo', g: 24.8, tech: 'outer', canReturn: false },
+};
+export const PLANET_LIST = Object.keys(PLANETS) as Planet[];
+
 // ---------- a rocket, as physics sees it ----------
-export type LFuel = 'kero' | 'hydrolox' | 'methalox';
-export const LFUELS: LFuel[] = ['kero', 'hydrolox', 'methalox'];
-export const FUEL_NAME: Record<LFuel, string> = { kero: 'kerosene', hydrolox: 'hydrolox', methalox: 'methalox' };
-const noProp = (): Record<LFuel, number> => ({ kero: 0, hydrolox: 0, methalox: 0 });
-const sumProp = (p: Record<LFuel, number>) => p.kero + p.hydrolox + (p.methalox ?? 0);
+/** lh2: pure liquid hydrogen, for nuclear engines. */
+export type LFuel = 'kero' | 'hydrolox' | 'methalox' | 'lh2';
+export const LFUELS: LFuel[] = ['kero', 'hydrolox', 'methalox', 'lh2'];
+export const FUEL_NAME: Record<LFuel, string> = { kero: 'kerosene', hydrolox: 'hydrolox', methalox: 'methalox', lh2: 'hydrogen' };
+export const noProp = (): Record<LFuel, number> => ({ kero: 0, hydrolox: 0, methalox: 0, lh2: 0 });
+const sumProp = (p: Record<LFuel, number>) => p.kero + p.hydrolox + (p.methalox ?? 0) + (p.lh2 ?? 0);
 export interface PEngine { key: string; thrust: number; ispSL: number; ispVac: number; fuel: LFuel; n: number; rel: number }
 export interface PSrb { key: string; thrust: number; ispSL: number; ispVac: number; prop: number; dry: number; n: number }
 export interface PStage { dry: number; prop: Record<LFuel, number>; engines: PEngine[]; srbs: PSrb[] }

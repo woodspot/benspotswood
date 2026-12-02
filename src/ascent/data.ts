@@ -57,9 +57,10 @@ export type TechId =
   | 'guidance' | 'kerolox' | 'solar' | 'fuelgen' | 'solids' | 'satellites' | 'pad2' | 'crew' | 'convoys'
   | 'electrolysis' | 'hydrolox' | 'heavy' | 'landers' | 'habitats' | 'lunarind' | 'reactor'
   | 'lunarlaunch' | 'aerobrake' | 'stations' | 'depots'
-  | 'interplanetary' | 'methalox' | 'marsind';
+  | 'interplanetary' | 'methalox' | 'marsind'
+  | 'nuclear' | 'asteroids' | 'outer';
 
-export interface TechDef { id: TechId; name: string; icon: string; era: 1 | 2 | 3 | 4 | 5; cost: number; req: TechId[]; about: string }
+export interface TechDef { id: TechId; name: string; icon: string; era: 1 | 2 | 3 | 4 | 5 | 6; cost: number; req: TechId[]; about: string }
 export const TECHS: TechDef[] = [
   { id: 'workshop', name: 'Electronics Workshop', icon: '💾', era: 1, cost: 25, req: [], about: 'Make electronics from scrap. Landfill Mines for steady scrap. Rad suits for dangerous ruins.' },
   { id: 'oil', name: 'Oil & Refining', icon: '🛢️', era: 1, cost: 30, req: [], about: 'Oil Derrick and Refinery for kerosene. Trucks for expeditions.' },
@@ -90,6 +91,9 @@ export const TECHS: TechDef[] = [
   { id: 'interplanetary', name: 'Interplanetary Flight', icon: '🔴', era: 5, cost: 260, req: ['stations', 'aerobrake'], about: 'Transfers to Mars in its launch windows, aerocapture, and landing through the thin Martian air with a heat shield and parachutes.' },
   { id: 'methalox', name: 'Methalox', icon: '💨', era: 5, cost: 240, req: ['interplanetary', 'hydrolox'], about: 'Osprey engines and methane tanks. On Mars, a Sabatier Plant turns CO₂ and water into methane and oxygen.' },
   { id: 'marsind', name: 'Mars Industry', icon: '🏗️', era: 5, cost: 220, req: ['methalox', 'lunarind'], about: 'Launch rockets from Mars. Hab domes, miners, smelters, fabs and hydroponics all work there too.' },
+  { id: 'nuclear', name: 'Nuclear Rockets', icon: '☢️', era: 6, cost: 300, req: ['marsind', 'reactor'], about: 'The Lantern: a reactor heats hydrogen and blasts it out the nozzle. Twice the efficiency of any chemical engine, but heavy and weak. Hydrogen tanks to feed it.' },
+  { id: 'asteroids', name: 'Asteroid Mining', icon: '☄️', era: 6, cost: 320, req: ['nuclear'], about: 'Transfers to Ceres, the biggest world in the asteroid belt. Land there, found a colony, and mine its metal-rich rock with an Ore Mill.' },
+  { id: 'outer', name: 'Outer Planets', icon: '🟠', era: 6, cost: 340, req: ['nuclear'], about: 'Transfers to Jupiter, and the RTG: a nuclear battery that powers probes where sunlight is too weak.' },
 ];
 export const TECH: Record<TechId, TechDef> = Object.fromEntries(TECHS.map((t) => [t.id, t])) as Record<TechId, TechDef>;
 
@@ -98,12 +102,13 @@ export type BKind =
   | 'shelter' | 'bunkhouse' | 'greenhouse' | 'well' | 'salvage' | 'smelter' | 'handgen' | 'lab' | 'beacon'
   | 'landfill' | 'workshop' | 'derrick' | 'refinery' | 'wind' | 'assembly' | 'pad' | 'airsep' | 'tracking'
   | 'solar' | 'battery' | 'fuelgen' | 'chem' | 'electrolysis'
-  | 'habitat' | 'habdome' | 'miner' | 'lsmelter' | 'icedrill' | 'hydroponics' | 'reactor' | 'fab' | 'sabatier';
+  | 'habitat' | 'habdome' | 'miner' | 'lsmelter' | 'icedrill' | 'hydroponics' | 'reactor' | 'fab' | 'sabatier' | 'oremill';
 
-/** both: anywhere. space: the Moon or Mars. */
-export type Where = 'earth' | 'moon' | 'mars' | 'space' | 'both';
-export const whereOk = (w: Where, body: 'earth' | 'moon' | 'mars') => w === 'both' || w === body || (w === 'space' && body !== 'earth');
-export const whereText: Record<Where, string> = { earth: 'Only on Earth', moon: 'Only on the Moon', mars: 'Only on Mars', space: 'Only on the Moon or Mars', both: '' };
+export type BodyId = 'earth' | 'moon' | 'mars' | 'ceres';
+/** both: anywhere. space: anywhere but Earth. */
+export type Where = BodyId | 'space' | 'both';
+export const whereOk = (w: Where, body: BodyId) => w === 'both' || w === body || (w === 'space' && body !== 'earth');
+export const whereText: Record<Where, string> = { earth: 'Only on Earth', moon: 'Only on the Moon', mars: 'Only on Mars', ceres: 'Only on Ceres', space: 'Only off Earth', both: '' };
 export interface BDef {
   kind: BKind; name: string; icon: string; about: string; size: number; cost: Cost; build: number; where: Where;
   tech?: TechId; workers?: number; housing?: number;
@@ -146,15 +151,16 @@ export const BUILDINGS: Record<BKind, BDef> = {
   habdome: { kind: 'habdome', name: 'Hab Dome', icon: '🏡', about: 'Room for 6, built from lunar metal.', size: 2, cost: { metal: 70, electronics: 10 }, build: 20, where: 'space', tech: 'lunarind', housing: 6 },
   miner: { kind: 'miner', name: 'Regolith Miner', icon: '⛏️', about: 'Scoops up regolith.', size: 1, cost: { metal: 20 }, build: 8, where: 'space', tech: 'lunarind', workers: 2, draw: 3, makes: { regolith: 1 } },
   lsmelter: { kind: 'lsmelter', name: 'Regolith Smelter', icon: '🔥', about: 'Regolith into metal, with oxygen as a bonus.', size: 2, cost: { metal: 30, electronics: 5 }, build: 12, where: 'space', tech: 'lunarind', workers: 2, draw: 6, uses: { regolith: 1 }, makes: { metal: 0.25, lox: 0.3 } },
-  icedrill: { kind: 'icedrill', name: 'Ice Drill', icon: '🧊', about: 'Mines water ice. Only at the lunar poles, or on Mars.', size: 1, cost: { metal: 25, electronics: 5 }, build: 10, where: 'space', tech: 'lunarind', workers: 2, draw: 4, makes: { water: 0.7 } },
+  icedrill: { kind: 'icedrill', name: 'Ice Drill', icon: '🧊', about: 'Mines water ice. Only at the lunar poles, on Mars or on Ceres.', size: 1, cost: { metal: 25, electronics: 5 }, build: 10, where: 'space', tech: 'lunarind', workers: 2, draw: 4, makes: { water: 0.7 } },
   hydroponics: { kind: 'hydroponics', name: 'Hydroponics', icon: '🥬', about: 'Grows food from water and light.', size: 2, cost: { metal: 30, electronics: 5 }, build: 10, where: 'space', tech: 'lunarind', workers: 2, draw: 3, uses: { water: 0.05 }, makes: { food: 0.3 } },
   reactor: { kind: 'reactor', name: 'Fission Reactor', icon: '☢️', about: '40 ⚡, day and night.', size: 2, cost: { metal: 120, electronics: 40 }, build: 30, where: 'both', tech: 'reactor', power: 40 },
   sabatier: { kind: 'sabatier', name: 'Sabatier Plant', icon: '💨', about: 'Pulls CO₂ from the Martian air and reacts it with hydrogen split from water: methane and oxygen for rockets.', size: 2, cost: { metal: 70, electronics: 20 }, build: 20, where: 'mars', tech: 'methalox', workers: 2, draw: 12, uses: { water: 1.2 }, makes: { methane: 0.3, lox: 1.05 } },
+  oremill: { kind: 'oremill', name: 'Ore Mill', icon: '⚙️', about: 'Crushes Ceres rock, rich in iron and nickel, straight into metal. Far faster than a smelter.', size: 2, cost: { metal: 50, electronics: 15 }, build: 16, where: 'ceres', tech: 'asteroids', workers: 3, draw: 6, uses: { regolith: 1 }, makes: { metal: 0.9, electronics: 0.04 } },
   fab: { kind: 'fab', name: 'Silicon Fab', icon: '💾', about: 'Grows silicon from regolith into electronics. Slow and power hungry.', size: 2, cost: { metal: 60, electronics: 10 }, build: 20, where: 'space', tech: 'lunarlaunch', workers: 2, draw: 8, uses: { regolith: 1.5 }, makes: { electronics: 0.12 } },
 };
 export const BUILD_ORDER: BKind[] = [
   'shelter', 'bunkhouse', 'habdome', 'greenhouse', 'hydroponics', 'well', 'icedrill', 'handgen', 'wind', 'solar', 'battery', 'fuelgen', 'reactor',
-  'salvage', 'beacon', 'landfill', 'smelter', 'workshop', 'fab', 'lab', 'miner', 'lsmelter', 'derrick', 'refinery', 'chem', 'airsep', 'electrolysis', 'sabatier',
+  'salvage', 'beacon', 'landfill', 'smelter', 'workshop', 'fab', 'lab', 'miner', 'lsmelter', 'derrick', 'refinery', 'chem', 'airsep', 'electrolysis', 'sabatier', 'oremill',
   'assembly', 'pad', 'tracking',
 ];
 /** Launch pad limits by level (tonnes). */
@@ -193,9 +199,9 @@ export const WEATHER: Record<Weather, { name: string; icon: string; solar: numbe
 };
 
 // ---------- sites ----------
-export type SiteType = 'home' | 'equator' | 'polar' | 'desert' | 'mare' | 'pole' | 'mars';
+export type SiteType = 'home' | 'equator' | 'polar' | 'desert' | 'mare' | 'pole' | 'mars' | 'ceres';
 export interface SiteDef {
-  type: SiteType; name: string; icon: string; body: 'earth' | 'moon' | 'mars'; lat: number; width: number;
+  type: SiteType; name: string; icon: string; body: BodyId; lat: number; width: number;
   weather: Partial<Record<Weather, number>>; zones: string[];
   food: number; water: number; solar: number; powerUse: number; about: string; perks: string;
 }
@@ -206,23 +212,25 @@ export const SITES: Record<SiteType, SiteDef> = {
   desert: { type: 'desert', name: 'Dry Lake', icon: '🏜️', body: 'earth', lat: 28, width: 26, weather: { clear: 70, cloudy: 5, windy: 10, storm: 15 }, zones: ['solarfarm'], food: 0.8, water: 0.3, solar: 1.35, powerUse: 1, about: 'A flat dry lakebed under clear skies.', perks: 'Clear skies: few weather holds, strong sun. Little water.' },
   mare: { type: 'mare', name: 'Tranquil Base', icon: '🌕', body: 'moon', lat: 1, width: 24, weather: {}, zones: [], food: 1, water: 0, solar: 1, powerUse: 1, about: 'A flat, safe lunar sea.', perks: 'Easy landings. Rich regolith. Two-week nights.' },
   pole: { type: 'pole', name: 'Shackleton Rim', icon: '❄️', body: 'moon', lat: 89, width: 20, weather: {}, zones: [], food: 1, water: 1, solar: 1, powerUse: 1, about: 'A crater rim at the south pole.', perks: 'Water ice! Near-constant sunlight. Harder landing.' },
+  ceres: { type: 'ceres', name: 'Occator Camp', icon: '☄️', body: 'ceres', lat: 20, width: 24, weather: {}, zones: [], food: 1, water: 1, solar: 0.13, powerUse: 1, about: 'Beside the bright salt flats of a crater on Ceres, out in the asteroid belt.', perks: 'Ice and metal-rich rock everywhere. Gravity 3% of Earth: rockets climb to orbit for 0.38 km/s. Sunlight is weak: bring a reactor.' },
   mars: { type: 'mars', name: 'Arcadia Base', icon: '🔴', body: 'mars', lat: 46, width: 26, weather: { clear: 78, storm: 22 }, zones: [], food: 1, water: 1, solar: 0.45, powerUse: 1, about: 'An icy plain on Mars.', perks: 'Ice under the dust and CO₂ in the air: make methane fuel. Weak sunlight and dust storms. Days of 24.6 hours.' },
 };
 
 // ---------- rocket parts ----------
-export type PartKind = 'core' | 'capsule' | 'sat' | 'science' | 'tank' | 'engine' | 'srb' | 'decoupler' | 'fairing' | 'chute' | 'escape' | 'legs' | 'cargo' | 'habitat' | 'station' | 'stationmod' | 'heatshield';
+export type PartKind = 'core' | 'capsule' | 'sat' | 'science' | 'tank' | 'engine' | 'srb' | 'decoupler' | 'fairing' | 'chute' | 'escape' | 'legs' | 'cargo' | 'habitat' | 'station' | 'stationmod' | 'heatshield' | 'power';
 export type PartId =
   | 'sounding' | 'probe' | 'capsule' | 'science' | 'sat_weather' | 'sat_comms' | 'sat_survey' | 'cargo' | 'habitat'
   | 'kero_xs' | 'kero_s' | 'kero_m' | 'kero_l' | 'hl_m' | 'hl_l' | 'hl_xl'
   | 'old_sparrow' | 'sparrow' | 'swift' | 'kestrel' | 'old_kestrel' | 'titan' | 'heron' | 'condor' | 'wren'
   | 'srb_s' | 'srb_l' | 'decoupler' | 'fairing' | 'chute' | 'escape' | 'legs'
   | 'station_core' | 'hab_ring' | 'depot_tank' | 'heatshield'
-  | 'ml_m' | 'ml_l' | 'osprey' | 'osprey_vac';
+  | 'ml_m' | 'ml_l' | 'osprey' | 'osprey_vac'
+  | 'lh2_m' | 'lh2_l' | 'lantern' | 'rtg';
 export interface PartDef {
   id: PartId; name: string; icon: string; kind: PartKind; about: string;
   /** Dry mass, tonnes. */ mass: number;
   /** Full mass, tonnes (tanks and boosters). */ wet?: number;
-  fuel?: 'kero' | 'hydrolox' | 'methalox' | 'solid';
+  fuel?: 'kero' | 'hydrolox' | 'methalox' | 'lh2' | 'solid';
   /** Vacuum thrust, kN. */ thrust?: number; ispSL?: number; ispVac?: number; rel?: number;
   seats?: number; guided?: boolean; aero?: boolean; cap?: number; diam: number; color: string;
   /** Station modules: crew room and depot fuel capacity (t). */ room?: number; depot?: number;
@@ -258,6 +266,10 @@ export const PARTS: Record<PartId, PartDef> = {
   ml_l: { id: 'ml_l', name: 'Big Methalox Tank', icon: '🟤', kind: 'tank', about: '40 t of methane and LOX.', mass: 2.6, wet: 40, fuel: 'methalox', diam: 4.5, color: '#c9cfd8', multi: true, cost: { metal: 70 }, tech: 'methalox' },
   osprey: { id: 'osprey', name: 'Osprey', icon: '🔥', kind: 'engine', about: 'A strong, reliable methalox engine. Good in air and in space.', mass: 1.6, fuel: 'methalox', thrust: 1100, ispSL: 330, ispVac: 355, rel: 0.98, diam: 1.6, color: '#b6bcc6', multi: true, cost: { metal: 45, electronics: 15 }, tech: 'methalox' },
   osprey_vac: { id: 'osprey_vac', name: 'Osprey Vacuum', icon: '🔥', kind: 'engine', about: 'Methalox with a big nozzle: for space and the thin Martian air.', mass: 1.9, fuel: 'methalox', thrust: 1200, ispSL: 200, ispVac: 378, rel: 0.98, diam: 2.4, color: '#c3c9d3', multi: true, cost: { metal: 55, electronics: 20 }, tech: 'methalox' },
+  lh2_m: { id: 'lh2_m', name: 'Hydrogen Tank', icon: '❄️', kind: 'tank', about: '6 t of liquid hydrogen, for nuclear engines. Very bulky: big, heavy tanks.', mass: 1.1, wet: 6, fuel: 'lh2', diam: 3.5, color: '#e9f1f8', multi: true, cost: { metal: 35, electronics: 4 }, tech: 'nuclear' },
+  lh2_l: { id: 'lh2_l', name: 'Big Hydrogen Tank', icon: '❄️', kind: 'tank', about: '24 t of liquid hydrogen.', mass: 3.6, wet: 24, fuel: 'lh2', diam: 5, color: '#e9f1f8', multi: true, cost: { metal: 90, electronics: 8 }, tech: 'nuclear' },
+  lantern: { id: 'lantern', name: 'Lantern (nuclear)', icon: '☢️', kind: 'engine', about: 'Nuclear thermal engine. Isp 900 s: twice any chemical engine, but heavy and weak. Burns pure hydrogen. Not allowed to fire in Earth\'s air.', mass: 5, fuel: 'lh2', thrust: 250, ispSL: 320, ispVac: 900, rel: 0.97, diam: 2.4, color: '#9fb0a2', multi: true, cost: { metal: 120, electronics: 50 }, tech: 'nuclear' },
+  rtg: { id: 'rtg', name: 'RTG', icon: '🔋', kind: 'power', about: 'A nuclear battery: decades of power with no sunlight. Probes need one to work out at Jupiter.', mass: 0.1, diam: 0.6, color: '#7d858f', cost: { metal: 10, electronics: 20 }, tech: 'outer' },
   srb_s: { id: 'srb_s', name: 'Strap-on Booster', icon: '🧨', kind: 'srb', about: 'Solid booster, mounted in pairs. Full power until empty, then drops away. Cannot be throttled.', mass: 1.2, wet: 8, fuel: 'solid', thrust: 520, ispSL: 225, ispVac: 250, rel: 0.99, diam: 1.2, color: '#e7e2d6', multi: true, cost: { metal: 15, solid: 7 }, tech: 'solids' },
   srb_l: { id: 'srb_l', name: 'Big Booster', icon: '🧨', kind: 'srb', about: 'Heavy solid booster, mounted in pairs.', mass: 5, wet: 45, fuel: 'solid', thrust: 3100, ispSL: 235, ispVac: 262, rel: 0.99, diam: 2.5, color: '#e7e2d6', multi: true, cost: { metal: 40, solid: 40 }, tech: 'heavy' },
   decoupler: { id: 'decoupler', name: 'Decoupler', icon: '✂️', kind: 'decoupler', about: 'Splits the rocket into stages. Everything below drops off when its fuel runs out.', mass: 0.08, diam: 1.2, color: '#5d6675', cost: { metal: 3 }, tech: 'rocketry' },
@@ -271,15 +283,16 @@ export const PARTS: Record<PartId, PartDef> = {
   depot_tank: { id: 'depot_tank', name: 'Depot Tank', icon: '⛽', kind: 'stationmod', about: 'A station module: stores 150 t of fuel in orbit. Needs a fairing.', mass: 7, diam: 4, color: '#f0c27a', depot: 150, cost: { metal: 140, electronics: 15 }, tech: 'depots' },
 };
 export const PART_ORDER: PartId[] = [
-  'sounding', 'probe', 'capsule', 'science', 'sat_weather', 'sat_comms', 'sat_survey', 'cargo', 'habitat',
+  'sounding', 'probe', 'capsule', 'science', 'rtg', 'sat_weather', 'sat_comms', 'sat_survey', 'cargo', 'habitat',
   'station_core', 'hab_ring', 'depot_tank',
   'fairing', 'chute', 'escape', 'legs', 'heatshield', 'decoupler',
-  'kero_xs', 'kero_s', 'kero_m', 'kero_l', 'hl_m', 'hl_l', 'hl_xl', 'ml_m', 'ml_l',
-  'old_sparrow', 'sparrow', 'swift', 'old_kestrel', 'kestrel', 'titan', 'heron', 'wren', 'condor', 'osprey', 'osprey_vac', 'srb_s', 'srb_l',
+  'kero_xs', 'kero_s', 'kero_m', 'kero_l', 'hl_m', 'hl_l', 'hl_xl', 'ml_m', 'ml_l', 'lh2_m', 'lh2_l',
+  'old_sparrow', 'sparrow', 'swift', 'old_kestrel', 'kestrel', 'titan', 'heron', 'wren', 'condor', 'osprey', 'osprey_vac', 'lantern', 'srb_s', 'srb_l',
 ];
 
 /** Fuel split for a tonne of propellant. */
-export const PROP_SPLIT: Record<'kero' | 'hydrolox' | 'methalox', Cost> = {
+export const PROP_SPLIT: Record<'kero' | 'hydrolox' | 'methalox' | 'lh2', Cost> = {
+  lh2: { lh2: 1 },
   methalox: { methane: 0.22, lox: 0.78 },
   kero: { kerosene: 0.28, lox: 0.72 },
   hydrolox: { lh2: 0.15, lox: 0.85 },
@@ -308,4 +321,7 @@ export const GOALS: Goal[] = [
   { id: 'marscolony', text: 'Found a colony on Mars', hint: 'Land a Habitat Module with a crew. Ice Drills and a Sabatier Plant make water, methane and oxygen.', reward: 150 },
   { id: 'marslaunch', text: 'Launch a rocket from Mars', hint: 'Research Mars Industry. An Assembly Hall and a Launch Pad on Mars, and methalox from the Sabatier Plant: 4.1 km/s to Mars orbit.', reward: 150 },
   { id: 'marsreturn', text: 'Bring someone home from Mars', hint: 'From Mars orbit, in a return window: 2.1 km/s towards Earth. A capsule aerobrakes into Earth orbit, then splashes down.', reward: 200 },
+  { id: 'ceresorbit', text: 'Put a ship in orbit around Ceres', hint: 'Research Asteroid Mining. In a Ceres window: 4.4 km/s from Earth orbit, then 3.7 km/s to stop, with no air to help. That is a job for the Lantern nuclear engine (see the Prospector example).', reward: 200 },
+  { id: 'cerescolony', text: 'Found a colony on Ceres', hint: 'Land a Habitat Module with a crew: only 0.38 km/s in the weak gravity. Ore Mills make metal fast; bring a reactor, as sunlight is weak.', reward: 220 },
+  { id: 'jupiter', text: 'Put a probe in orbit around Jupiter', hint: 'Research Outer Planets. A probe with an RTG, 6.3 km/s from Earth orbit in a Jupiter window and 1.6 km/s to stop: nearly three years out. See the Lodestar example.', reward: 250 },
 ];

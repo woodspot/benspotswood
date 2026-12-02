@@ -5,8 +5,8 @@ import {
   SITES, SPECS, SiteType, Spec, TECH, TECHS, TechId, WEATHER, Weather, ZONES, costText, whereOk, whereText,
 } from './data';
 import {
-  Ascent, AscentCfg, DV, DesignPart, EARTH, Failure, LFUELS, LFuel, MARS, MARS_DV, MARS_TRANSFER_H, MARS_YEAR_H, MOON, PStage, StageInfo, StageState,
-  TRANSFER_H, WINDOW_HALF_H, YEAR_H, activeThrust, analyze,
+  Ascent, AscentCfg, CERES, DV, DesignPart, EARTH, Failure, LFUELS, LFuel, MARS, MARS_DV, MOON, PLANETS, PStage, Planet, StageInfo, StageState,
+  TRANSFER_H, WINDOW_HALF_H, YEAR_H, activeThrust, analyze, noProp,
   cloneStates, dvLeft, freshStates, massFrom, newAscent, spendDv, toStages,
 } from './physics';
 
@@ -30,19 +30,28 @@ export interface Site {
 export interface Expedition { id: number; site: number; zone: string; team: number[]; gear: Gear[]; start: number; end: number; stormed?: boolean }
 export interface Design { id: number; name: string; parts: DesignPart[] }
 export interface Rocket { id: number; name: string; parts: DesignPart[]; site: number; prog: number; need: number; done: boolean }
-export type Body = 'earth' | 'moon' | 'mars';
-export type VLoc = 'leo' | 'transfer' | 'llo' | 'lmo';
+export type Body = 'earth' | 'moon' | 'mars' | 'ceres';
+/** Low orbits: Earth, the Moon, Mars, Ceres and Jupiter. */
+export type VLoc = 'leo' | 'transfer' | 'llo' | 'lmo' | 'lco' | 'ljo';
 export interface Vessel {
   id: number; name: string; parts: DesignPart[]; stage: number; sts: StageState[]; loc: VLoc; t0: number; t1: number;
   crew: number[]; cargo: Cost; home: number; phase: number;
-  /** Transfers: 'out' is Earth orbit to the Moon, 'in' is lunar orbit back to Earth orbit. */
+  /** Transfers: 'out' is Earth orbit to the Moon, 'in' is lunar orbit back to Earth orbit. 'tomars' and 'frommars' are the
+   *  trips out to a planet and back home from one: the planet is dest (Mars when missing, as in older saves). */
   dir?: 'out' | 'in' | 'tomars' | 'frommars';
+  dest?: Planet;
   /** Launched from the Moon: its fuel counts as Moon-made. */
   moonMade?: boolean;
-  /** Has come back from Mars (for the goal). */
+  /** Has come back from Mars, or Ceres (for goals and reports). */
   fromMars?: boolean;
+  fromCeres?: boolean;
 }
-export type Orbit = 'leo' | 'llo' | 'lmo';
+export type Orbit = Exclude<VLoc, 'transfer'>;
+export const ORBIT_NAME: Record<Orbit, string> = { leo: '🌍 Low Earth orbit', llo: '🌕 Lunar orbit', lmo: '🔴 Mars orbit', lco: '☄️ Ceres orbit', ljo: '🟠 Jupiter orbit' };
+/** The planet a low orbit circles, if it is not Earth or the Moon. */
+export const planetAt = (loc: VLoc): Planet | null => (loc === 'lmo' ? 'mars' : loc === 'lco' ? 'ceres' : loc === 'ljo' ? 'jupiter' : null);
+/** No air: no weather, and the sky is black. */
+export const airless = (b: Body) => b === 'moon' || b === 'ceres';
 export interface Station {
   id: number; name: string; loc: Orbit; mods: Partial<Record<PartId, number>>; crew: number[];
   /** Fuel in the depot, tonnes of propellant (already mixed). */
@@ -66,7 +75,7 @@ export interface State {
   landers: { site: SiteType; name: string }[];
   goals: string[]; log: LogLine[]; reports: Report[]; toasts: string[];
   flags: Record<string, boolean>; science: Record<string, number>;
-  stats: { launches: number; failures: number; expeditions: number; recruits: number; lost: number; moonFuel?: number; refuels?: number; moonLaunches?: number; marsLaunches?: number };
+  stats: { launches: number; failures: number; expeditions: number; recruits: number; lost: number; moonFuel?: number; refuels?: number; moonLaunches?: number; marsLaunches?: number; ceresLaunches?: number };
   flight: FlightMeta | null; won: boolean;
 }
 
@@ -143,7 +152,7 @@ export function makeSite(s: State, type: SiteType, t: number): Site {
     weather: 'clear', wUntil: t + 10, wNext: 'cloudy', morale: 1, battery: 0, zones: {}, founded: t, pMade: 0, pUsed: 0, flow: {},
   };
   for (const z of d.zones) st.zones[z] = 1;
-  if (d.body !== 'moon') st.wNext = weighted(s, d.weather);
+  if (!airless(d.body)) st.wNext = weighted(s, d.weather);
   return st;
 }
 
@@ -174,7 +183,7 @@ export function buildWhy(s: State, st: Site, kind: BKind): string {
   const d = BUILDINGS[kind];
   if (!knows(s, d.tech)) return `Needs research: ${TECH[d.tech!].name}`;
   if (!whereOk(d.where, st.body)) return whereText[d.where];
-  if (kind === 'icedrill' && st.type !== 'pole' && st.body !== 'mars') return 'Only at the lunar poles, or on Mars';
+  if (kind === 'icedrill' && st.type !== 'pole' && st.body !== 'mars' && st.body !== 'ceres') return 'Only at the lunar poles, on Mars or on Ceres';
   if (kind === 'habitat') return 'Landed from Earth';
   if (d.unique && st.bld.some((b) => b.kind === kind)) return 'Only one per site';
   return missing(st, d.cost);
@@ -232,7 +241,7 @@ export function upgrade(s: State, siteId: number, bId: number): string {
   return '';
 }
 /** Pads are rated by weight, so in lower gravity they hold more mass. */
-export const BODY_G: Record<Body, number> = { earth: 9.81, moon: MOON.g, mars: MARS.g };
+export const BODY_G: Record<Body, number> = { earth: 9.81, moon: MOON.g, mars: MARS.g, ceres: CERES.g };
 export const padMax = (st: Site) => { const p = blds(st, 'pad')[0]; return p ? Math.round(PAD_MAX[p.level] * 9.81 / BODY_G[st.body]) : 0; };
 
 const specBonus = (kind: BKind, sp: Spec) =>
@@ -648,6 +657,13 @@ export function launchCheck(s: State, rocketId: number, o: LaunchOpts): { errors
     if (di.dvVac < MARS_DV.ascent) errors.push(`Mars orbit takes ${(MARS_DV.ascent / 1000).toFixed(2)} km/s: this has ${(di.dvVac / 1000).toFixed(2)}`);
     if (di.info[0] && di.info[0].twr < 1.3) errors.push(`Mars TWR ${di.info[0].twr.toFixed(2)}: needs 1.3 to climb away`);
   }
+  if (st.body === 'ceres') {
+    if (!knows(s, 'asteroids')) errors.push('Research ☄️ Asteroid Mining first');
+    if (o.target !== 'orbit') errors.push('From Ceres, rockets fly to Ceres orbit');
+    if (di.dvVac < PLANETS.ceres.ascent) errors.push(`Ceres orbit takes ${(PLANETS.ceres.ascent / 1000).toFixed(2)} km/s: this has ${(di.dvVac / 1000).toFixed(2)}`);
+    if (di.info[0] && di.info[0].twr < 1.1) errors.push(`Ceres TWR ${di.info[0].twr.toFixed(2)}: needs 1.1 to climb away`);
+  }
+  if (st.body === 'earth' && di.stages[0]?.engines.some((e) => e.key === 'lantern')) errors.push('Nuclear engines may not fire in Earth\'s air: put the Lantern on an upper stage');
   const prop: Cost = { ...di.prop };
   const m = missing(st, addCost(prop, o.cargo));
   if (m) errors.push(`Fuel and cargo: ${m}`);
@@ -667,7 +683,7 @@ export function launchCheck(s: State, rocketId: number, o: LaunchOpts): { errors
   if (!moon && di.unprotected.length) warnings.push(`${di.unprotected.join(', ')} without a fairing will be torn off by the air.`);
   if (!moon && o.target === 'orbit' && di.dvAscent < 8900) warnings.push(`About ${(di.dvAscent / 1000).toFixed(1)} km/s of Δv: orbit usually takes about 9.2.`);
   const w = WEATHER[st.weather];
-  if (st.body !== 'moon' && w.launchRisk > 0) warnings.push(`${w.icon} ${w.name}: ${Math.round(w.launchRisk * 100)}% chance the weather destroys the rocket.`);
+  if (!airless(st.body) && w.launchRisk > 0) warnings.push(`${w.icon} ${w.name}: ${Math.round(w.launchRisk * 100)}% chance the weather destroys the rocket.`);
   const salv = r.parts.filter((x) => PARTS[x.p].salvaged);
   if (salv.length) warnings.push('Salvaged engines are unreliable.');
   di.problems.filter((p) => !p.includes('fairing')).forEach((p) => warnings.push(p));
@@ -893,7 +909,7 @@ function arriveMoon(s: State, v: Vessel) {
 export function returnWhy(s: State, v: Vessel): string {
   if (!vesselHas(v, 'capsule')) return 'Only a Crew Capsule can come home';
   if (v.loc === 'transfer') return 'In transit';
-  if (v.loc === 'lmo') return 'Fly back to Earth orbit first';
+  if (planetAt(v.loc)) return 'Fly back to Earth orbit first';
   if (v.loc === 'llo' && vesselDv(v) < DV.tei) return `Needs ${(DV.tei / 1000).toFixed(2)} km/s to leave lunar orbit (has ${(vesselDv(v) / 1000).toFixed(2)})`;
   void s;
   return '';
@@ -912,6 +928,7 @@ export function returnHome(s: State, vId: number): string {
   if (crew.some((p) => p.spec === 'pilot')) rp = Math.round(rp * 1.5);
   if (crew.length) s.flags.crewReturned = true;
   if (crew.length && v.fromMars) { s.flags.marsReturn = true; rp += 80; lines.push('🔴 Home from Mars! The first people ever to make the round trip.'); }
+  if (crew.length && v.fromCeres) { s.flags.ceresReturn = true; rp += 120; lines.push('☄️ Home from the asteroid belt!'); }
   addResearch(s, rp);
   lines.push(`🔬 +${rp} research.`);
   s.vessels = s.vessels.filter((x) => x !== v);
@@ -923,14 +940,18 @@ export function deorbit(s: State, vId: number) {
   const v = s.vessels.find((x) => x.id === vId);
   if (!v || v.crew.length) return;
   s.vessels = s.vessels.filter((x) => x !== v);
-  say(s, v.loc === 'leo' ? `${v.name} was deorbited.` : `${v.name} was sent to crash into the ${v.loc === 'lmo' ? 'Martian desert' : 'Moon'}.`);
+  say(s, v.loc === 'leo' ? `${v.name} was deorbited.` : v.loc === 'ljo' ? `${v.name} dived into the clouds of Jupiter, sending data to the end.` : `${v.name} was sent to crash into ${{ llo: 'the Moon', lmo: 'the Martian desert', lco: 'Ceres' }[v.loc as 'llo']}.`);
 }
 const HAB_STOCK: Cost = { food: 80, water: 40, metal: 60, electronics: 15 };
 const mul = (c: Cost, k: number): Cost => Object.fromEntries(Object.entries(c).map(([r, n]) => [r, (n ?? 0) * k]));
-export type LandType = 'mare' | 'pole' | 'mars';
-export const LAND_DV: Record<LandType, number> = { mare: DV.landing, pole: DV.landing + 120, mars: MARS_DV.land };
-export const LAND_TWR: Record<LandType, number> = { mare: 1.15, pole: 1.35, mars: 1.2 };
-export const landSites = (v: Vessel): LandType[] => (v.loc === 'llo' ? ['mare', 'pole'] : v.loc === 'lmo' ? ['mars'] : []);
+export type LandType = 'mare' | 'pole' | 'mars' | 'ceres';
+export const LAND_DV: Record<LandType, number> = { mare: DV.landing, pole: DV.landing + 120, mars: MARS_DV.land, ceres: PLANETS.ceres.land };
+export const LAND_TWR: Record<LandType, number> = { mare: 1.15, pole: 1.35, mars: 1.2, ceres: 1.3 };
+export const landSites = (v: Vessel): LandType[] => (v.loc === 'llo' ? ['mare', 'pole'] : v.loc === 'lmo' ? ['mars'] : v.loc === 'lco' ? ['ceres'] : []);
+const WORLD: Record<Body, { name: string; adj: string; icon: string }> = {
+  earth: { name: 'Earth', adj: 'Earth', icon: '🌍' }, moon: { name: 'the Moon', adj: 'Lunar', icon: '🌕' },
+  mars: { name: 'Mars', adj: 'Mars', icon: '🔴' }, ceres: { name: 'Ceres', adj: 'Ceres', icon: '☄️' },
+};
 /** A heat shield protects what it is under. A capsule has its own, but only shields itself. */
 export function shielded(v: Vessel): boolean {
   if (vesselHas(v, 'heatshield')) return true;
@@ -939,14 +960,15 @@ export function shielded(v: Vessel): boolean {
 export function landCheck(s: State, v: Vessel, type: LandType): { errors: string[]; hard: string[] } {
   const errors: string[] = [], hard: string[] = [];
   const mars = type === 'mars';
-  if (!landSites(v).includes(type)) return { errors: [mars ? 'Must be in Mars orbit' : 'Must be in lunar orbit'], hard };
+  const body = SITES[type].body;
+  if (!landSites(v).includes(type)) return { errors: [`Must be in ${body === 'moon' ? 'lunar' : WORLD[body].name} orbit`], hard };
   const dv = vesselDv(v);
   if (mars && !shielded(v)) hard.push('No heat shield: it would burn up coming through the Martian air');
   if (mars && !vesselHas(v, 'chute') && !vesselHas(v, 'capsule')) errors.push('No parachute: the air is too thin to land on rockets alone from that speed');
   if (!vesselHas(v, 'legs')) errors.push('No landing legs: it will topple over');
   if (dv < LAND_DV[type]) errors.push(`Needs ${(LAND_DV[type] / 1000).toFixed(2)} km/s to land (has ${(dv / 1000).toFixed(2)})`);
-  const twr = landingTwr(v, mars ? MARS.g : MOON.g);
-  if (twr < LAND_TWR[type]) errors.push(`${mars ? 'Mars' : 'Lunar'} TWR ${twr.toFixed(2)}: needs ${LAND_TWR[type]} to slow down in time`);
+  const twr = landingTwr(v, BODY_G[body]);
+  if (twr < LAND_TWR[type]) errors.push(`${WORLD[body].adj} TWR ${twr.toFixed(2)}: needs ${LAND_TWR[type]} to slow down in time`);
   const colony = s.sites.find((x) => x.type === type);
   if (v.crew.length && !colony && !vesselHas(v, 'habitat')) hard.push('A crew can only land with a Habitat Module, or at an existing colony');
   if (v.crew.length && errors.length) hard.push('Too dangerous for a crew');
@@ -975,6 +997,10 @@ export function land(s: State, vId: number, type: LandType): Report | string {
     lines.push(`🔥 The heat shield glowed through the thin air, the parachutes opened, and the engines did the rest.`);
     lines.push(`🔴 Touchdown at ${sd.name}!`);
     if (!s.flags.marsLanding) { s.flags.marsLanding = true; rp += 60; lines.push('🎉 The first landing on Mars!'); }
+  } else if (type === 'ceres') {
+    lines.push('☄️ A gentle touchdown in a gravity so weak a jump would last half a minute.');
+    lines.push(`Down at ${sd.name}, beside the bright salt flats.`);
+    if (!s.flags.ceresLanding) { s.flags.ceresLanding = true; rp += 80; lines.push('🎉 The first landing in the asteroid belt!'); }
   } else {
     lines.push(`🌕 Touchdown at ${sd.name}!`);
     if (!s.flags.moonLanding) { s.flags.moonLanding = true; rp += 40; lines.push('🎉 The first landing on the Moon!'); }
@@ -999,7 +1025,7 @@ export function land(s: State, vId: number, type: LandType): Report | string {
     const ct = costText(v.cargo);
     if (ct) lines.push(`📦 Unloaded ${ct}.`);
     for (const id of v.crew) { const p = survivor(s, id); p.site = col.id; p.job = { t: 'idle' }; }
-    if (v.crew.length) lines.push(`${v.crew.map((id) => survivor(s, id).name).join(', ')} stepped onto the Moon.`);
+    if (v.crew.length) lines.push(`${v.crew.map((id) => survivor(s, id).name).join(', ')} stepped onto ${WORLD[sd.body].name}.`);
     if (hab && !knows(s, 'lunarind')) lines.push('Research ⛏️ Lunar Industry to build with regolith.');
     if (!hasSat(s, 'comms')) lines.push('📶 No comms satellite: the colony works at 60% until you launch one.');
     if (!hab && blds(col, 'pad').length && vesselHas(v, 'engine') && liveParts(v).some((x) => PARTS[x.p].guided)) {
@@ -1012,7 +1038,7 @@ export function land(s: State, vId: number, type: LandType): Report | string {
     if (Object.keys(v.cargo).length) lines.push('The cargo sits on the surface, waiting for a colony.');
   }
   if (rp) { addResearch(s, rp); lines.push(`🔬 +${rp} research.`); }
-  const rep: Report = { title: `${v.name} landed`, icon: type === 'mars' ? '🔴' : '🌕', good: true, lines };
+  const rep: Report = { title: `${v.name} landed`, icon: WORLD[sd.body].icon, good: true, lines };
   s.reports.push(rep);
   checkGoals(s);
   return rep;
@@ -1027,7 +1053,7 @@ export function surfaceLaunch(s: State, rocketId: number, o: LaunchOpts): Report
   if (chk.errors.length) return chk.errors[0];
   const r = s.rockets.find((x) => x.id === rocketId)!;
   const st = site(s, r.site);
-  const mars = st.body === 'mars';
+  const mars = st.body === 'mars', ceres = st.body === 'ceres';
   pay(st, addCost(chk.prop, o.cargo));
   s.rockets = s.rockets.filter((x) => x !== r);
   s.stats.launches++;
@@ -1043,14 +1069,14 @@ export function surfaceLaunch(s: State, rocketId: number, o: LaunchOpts): Report
     const rp = 6;
     addResearch(s, rp);
     for (const id of o.crew) { const p = survivor(s, id); p.job = { t: 'idle' }; }
-    const rep: Report = { title: `${r.name} failed`, icon: '💥', good: false, lines: [`💥 A ${failed} wrecked the climb.`, o.crew.length ? 'The crew aborted and came down safely, but the rocket is lost.' : `The rocket fell back onto the ${mars ? 'red dust' : 'regolith'}.`, `📝 Lessons learned: +${rp} research.`] };
+    const rep: Report = { title: `${r.name} failed`, icon: '💥', good: false, lines: [`💥 A ${failed} wrecked the climb.`, o.crew.length ? 'The crew aborted and came down safely, but the rocket is lost.' : `The rocket fell back onto the ${mars ? 'red dust' : ceres ? 'dark rock of Ceres' : 'regolith'}.`, `📝 Lessons learned: +${rp} research.`] };
     s.reports.push(rep);
     return rep;
   }
-  const climb = mars ? MARS_DV.ascent : DV.ascentMoon;
+  const climb = mars ? MARS_DV.ascent : ceres ? PLANETS.ceres.ascent : DV.ascentMoon;
   const stage = spendDv(stages, sts, 0, climb).stage;
   const v: Vessel = {
-    id: newId(s), name: r.name, parts: r.parts.map((x) => ({ ...x })), stage, sts, loc: mars ? 'lmo' : 'llo', t0: s.t, t1: s.t,
+    id: newId(s), name: r.name, parts: r.parts.map((x) => ({ ...x })), stage, sts, loc: mars ? 'lmo' : ceres ? 'lco' : 'llo', t0: s.t, t1: s.t,
     crew: [...o.crew], cargo: { ...o.cargo }, home: st.id, phase: rand(s) * Math.PI * 2, moonMade: !mars,
   };
   s.vessels.push(v);
@@ -1061,6 +1087,10 @@ export function surfaceLaunch(s: State, rocketId: number, o: LaunchOpts): Report
     if (!s.flags.marsLaunch) { s.flags.marsLaunch = true; rp += 50; lines.push('🎉 The first rocket ever launched from Mars!'); }
     lines.push(`🔴 ${r.name} climbed to Mars orbit using ${(climb / 1000).toFixed(2)} km/s. ${(dvLeft(stages, sts, stage) / 1000).toFixed(2)} km/s left.`);
     lines.push('Fuel made from Martian air and ice: the way home no longer has to be carried from Earth.');
+  } else if (ceres) {
+    s.stats.ceresLaunches = (s.stats.ceresLaunches ?? 0) + 1;
+    if (!s.flags.ceresLaunch) { s.flags.ceresLaunch = true; rp += 60; lines.push('🎉 The first rocket ever launched from the asteroid belt!'); }
+    lines.push(`☄️ ${r.name} rose to Ceres orbit on just ${(climb / 1000).toFixed(2)} km/s. ${(dvLeft(stages, sts, stage) / 1000).toFixed(2)} km/s left.`);
   } else {
     s.stats.moonLaunches = (s.stats.moonLaunches ?? 0) + 1;
     if (!s.flags.moonLaunch) { s.flags.moonLaunch = true; rp += 30; lines.push('🎉 The first rocket ever launched from the Moon!'); }
@@ -1068,7 +1098,7 @@ export function surfaceLaunch(s: State, rocketId: number, o: LaunchOpts): Report
     lines.push('No air to push through and one sixth of the gravity: this is why fuel made on the Moon is so valuable.');
   }
   if (rp) { addResearch(s, rp); lines.push(`🔬 +${rp} research.`); }
-  const rep: Report = { title: `${r.name} is in ${mars ? 'Mars' : 'lunar'} orbit`, icon: mars ? '🔴' : '🌕', good: true, lines };
+  const rep: Report = { title: `${r.name} is in ${mars ? 'Mars' : ceres ? 'Ceres' : 'lunar'} orbit`, icon: WORLD[st.body].icon, good: true, lines };
   s.reports.push(rep);
   checkGoals(s);
   return rep;
@@ -1103,18 +1133,20 @@ export function toEarthOrbit(s: State, vId: number): string {
 function arriveEarth(s: State, v: Vessel) {
   const aero = vesselHas(v, 'heatshield') || vesselHas(v, 'capsule');
   const st = vesselStages(v);
-  const fromMars = v.dir === 'frommars';
-  const need = aero ? 100 : fromMars ? MARS_DV.earthCapture : DV.tli;
+  const from = v.dir === 'frommars' ? v.dest ?? 'mars' : null;
+  const need = aero ? 100 : from ? PLANETS[from].earthCapture : DV.tli;
   if (dvLeft(st, v.sts, v.stage) < need - 1) {
     s.vessels = s.vessels.filter((x) => x !== v);
     for (const id of v.crew) loseSurvivor(s, survivor(s, id));
     s.reports.push({ title: `${v.name} flew past Earth`, icon: '🌘', good: false, lines: [`It needed ${(need / 1000).toFixed(2)} km/s to stop and did not have it.`, 'It sailed on into deep space.'] });
     return;
   }
-  if (fromMars) v.fromMars = true;
+  if (from === 'mars') v.fromMars = true;
+  if (from === 'ceres') v.fromCeres = true;
   v.stage = spendDv(st, v.sts, v.stage, need).stage;
   v.loc = 'leo';
   v.dir = undefined;
+  v.dest = undefined;
   v.t0 = s.t;
   s.reports.push({ title: `${v.name} is in Earth orbit`, icon: '🌍', good: true, lines: [aero ? '🔥 It skimmed the upper air, glowing, and slowed into low Earth orbit.' : 'A long braking burn put it into low Earth orbit.', `${(dvLeft(st, v.sts, v.stage) / 1000).toFixed(2)} km/s of Δv left.`] });
 }
@@ -1148,7 +1180,7 @@ export function deployStation(s: State, vId: number): string {
   let stn = stationAt(s, loc);
   const fresh = !stn;
   if (!stn) {
-    stn = { id: newId(s), name: { leo: 'Haven Station', llo: 'Selene Gateway', lmo: 'Ares Station' }[loc], loc, mods: {}, crew: [], fuel: { kero: 0, hydrolox: 0, methalox: 0 }, food: 0, phase: rand(s) * Math.PI * 2 };
+    stn = { id: newId(s), name: { leo: 'Haven Station', llo: 'Selene Gateway', lmo: 'Ares Station', lco: 'Piazzi Station', ljo: 'Galileo Station' }[loc], loc, mods: {}, crew: [], fuel: noProp(), food: 0, phase: rand(s) * Math.PI * 2 };
     s.stations.push(stn);
   }
   const ps = partStages(v.parts);
@@ -1160,7 +1192,7 @@ export function deployStation(s: State, vId: number): string {
   v.parts = kept;
   // Food brought along goes into the station's stores.
   if (v.cargo.food) { stn.food += v.cargo.food; delete v.cargo.food; }
-  const lines = [fresh ? `🛰️ ${stn.name} is open, in ${{ leo: 'low Earth orbit', llo: 'lunar orbit', lmo: 'Mars orbit' }[loc]}!` : `🔧 New modules attached to ${stn.name}.`];
+  const lines = [fresh ? `🛰️ ${stn.name} is open, in ${{ leo: 'low Earth orbit', llo: 'lunar orbit', lmo: 'Mars orbit', lco: 'Ceres orbit', ljo: 'orbit around Jupiter' }[loc]}!` : `🔧 New modules attached to ${stn.name}.`];
   lines.push(`Room for ${stationRoom(stn)} crew. Depot: ${Math.round(stationDepot(stn))} t of fuel.`);
   // Crew aboard move in, if there is room.
   const room = stationRoom(stn) - stn.crew.length;
@@ -1171,7 +1203,7 @@ export function deployStation(s: State, vId: number): string {
   // What is left of the ship: keep it if it can still steer or carries crew, otherwise it is just a spent stage.
   if (!v.crew.length && !liveParts(v).some((x) => PARTS[x.p].guided)) {
     s.vessels = s.vessels.filter((x) => x !== v);
-    lines.push(loc === 'leo' ? 'The empty carrier stage was sent to burn up.' : 'The empty carrier stage was sent to crash into the Moon.');
+    lines.push(loc === 'leo' ? 'The empty carrier stage was sent to burn up.' : 'The empty carrier stage was sent off to crash.');
   } else {
     // Mass changed: rebuild the stage state, keeping the fuel that was left.
     const st2 = toStages(v.parts, cargoKg(v.cargo));
@@ -1188,7 +1220,7 @@ export function deployStation(s: State, vId: number): string {
 /** Fuel the ship's tanks could still take, by type (tonnes). */
 export function tankSpace(v: Vessel): Record<LFuel, number> {
   const st = vesselStages(v);
-  const out: Record<LFuel, number> = { kero: 0, hydrolox: 0, methalox: 0 };
+  const out: Record<LFuel, number> = noProp();
   for (let i = v.stage; i < st.length; i++) for (const f of LFUELS) out[f] += Math.max(0, st[i].prop[f] - (v.sts[i].prop[f] ?? 0)) / 1000;
   return out;
 }
@@ -1319,99 +1351,131 @@ function stationTick(s: State, stn: Station, dt: number) {
   if (stn.food >= eat) s.flags[`hungry${stn.id}`] = false;
 }
 
-// ---------- Mars ----------
-/** Hours between Mars launch windows (the synodic period, about 26 months). */
-export const SYNODIC_H = 1 / (1 / YEAR_H - 1 / MARS_YEAR_H);
-/** The best day to leave for Mars in the first window. */
-const W0 = 4000;
-const OUT_PHASE = (44 * Math.PI) / 180;
-const BACK_PHASE = (75 * Math.PI) / 180;
-/** Where Mars is, ahead of Earth around the Sun (radians). */
-export const marsPhase = (t: number) => OUT_PHASE - (2 * Math.PI * (t - W0)) / SYNODIC_H;
+// ---------- the planets: Mars, Ceres, Jupiter ----------
+/** Hours between launch windows to a planet (its synodic period: about 26 months for Mars). */
+export const synodicH = (p: Planet) => 1 / (1 / YEAR_H - 1 / PLANETS[p].yearH);
+export const SYNODIC_H = synodicH('mars');
+const rad = (deg: number) => (deg * Math.PI) / 180;
+/** Where a planet is, ahead of Earth around the Sun (radians). */
+export const planetPhase = (p: Planet, t: number) => rad(PLANETS[p].outDeg) - (2 * Math.PI * (t - PLANETS[p].w0)) / synodicH(p);
 export const earthAngle = (t: number) => (2 * Math.PI * t) / YEAR_H;
-export const marsAngle = (t: number) => earthAngle(t) + marsPhase(t);
+export const planetAngle = (p: Planet, t: number) => earthAngle(t) + planetPhase(p, t);
+export const marsPhase = (t: number) => planetPhase('mars', t);
+export const marsAngle = (t: number) => planetAngle('mars', t);
 /** A launch window: whether it is open, and hours until it opens or closes. home: true for the way back. */
-export function marsWindow(t: number, home = false): { open: boolean; hours: number } {
-  const target = home ? BACK_PHASE : OUT_PHASE;
-  const toCentre = ((((marsPhase(t) - target) / (2 * Math.PI)) * SYNODIC_H) % SYNODIC_H + SYNODIC_H) % SYNODIC_H;
+export function planetWindow(p: Planet, t: number, home = false): { open: boolean; hours: number } {
+  const d = PLANETS[p], syn = synodicH(p);
+  const target = rad(home ? d.backDeg : d.outDeg);
+  const toCentre = ((((planetPhase(p, t) - target) / (2 * Math.PI)) * syn) % syn + syn) % syn;
   if (toCentre <= WINDOW_HALF_H) return { open: true, hours: toCentre + WINDOW_HALF_H };
-  if (toCentre >= SYNODIC_H - WINDOW_HALF_H) return { open: true, hours: WINDOW_HALF_H - (SYNODIC_H - toCentre) };
+  if (toCentre >= syn - WINDOW_HALF_H) return { open: true, hours: WINDOW_HALF_H - (syn - toCentre) };
   return { open: false, hours: toCentre - WINDOW_HALF_H };
 }
+export const marsWindow = (t: number, home = false) => planetWindow('mars', t, home);
 const aerocaptures = (v: Vessel) => vesselHas(v, 'heatshield') || vesselHas(v, 'capsule');
-export const marsCaptureDv = (v: Vessel) => (aerocaptures(v) ? MARS_DV.aero : MARS_DV.capture);
-export const earthCaptureDv = (v: Vessel) => (aerocaptures(v) ? 100 : MARS_DV.earthCapture);
-export function toMarsWhy(s: State, v: Vessel): { why: string; warn: string } {
+/** Braking into orbit: a heat shield makes it nearly free where there is air. */
+export const captureDv = (v: Vessel, p: Planet) => (PLANETS[p].aero !== null && aerocaptures(v) ? PLANETS[p].aero! : PLANETS[p].capture);
+export const marsCaptureDv = (v: Vessel) => captureDv(v, 'mars');
+export const earthCaptureDv = (v: Vessel, p: Planet = 'mars') => (aerocaptures(v) ? 100 : PLANETS[p].earthCapture);
+/** Planets the player can fly to now. */
+export const reachable = (s: State) => (Object.keys(PLANETS) as Planet[]).filter((p) => knows(s, PLANETS[p].tech));
+export function toPlanetWhy(s: State, v: Vessel, p: Planet): { why: string; warn: string } {
+  const d = PLANETS[p];
   if (v.loc !== 'leo') return { why: 'Only from low Earth orbit', warn: '' };
-  if (!knows(s, 'interplanetary')) return { why: 'Research 🔴 Interplanetary Flight first', warn: '' };
+  if (!knows(s, d.tech)) return { why: `Research ${TECH[d.tech].icon} ${TECH[d.tech].name} first`, warn: '' };
   if (!liveParts(v).some((x) => PARTS[x.p].guided)) return { why: 'Needs a Probe Core or Capsule', warn: '' };
-  const w = marsWindow(s.t);
+  if (p === 'jupiter' && !vesselHas(v, 'power')) return { why: 'Sunlight at Jupiter is 27 times weaker: a probe needs an RTG for power', warn: '' };
+  if (p === 'jupiter' && v.crew.length) return { why: 'Jupiter is too far, and its radiation too fierce, for a crew', warn: '' };
+  const w = planetWindow(p, s.t);
   if (!w.open && !s.flags.sandbox) return { why: `No launch window: the next opens in ${Math.ceil(w.hours / 24)} days`, warn: '' };
   const dv = vesselDv(v);
-  if (dv < MARS_DV.tmi) return { why: `Needs ${(MARS_DV.tmi / 1000).toFixed(2)} km/s (has ${(dv / 1000).toFixed(2)}). Refuel at a station first?`, warn: '' };
-  const stop = MARS_DV.tmi + marsCaptureDv(v);
+  if (dv < d.depart) return { why: `Needs ${(d.depart / 1000).toFixed(2)} km/s (has ${(dv / 1000).toFixed(2)}). Refuel at a station first?`, warn: '' };
+  const stop = d.depart + captureDv(v, p);
   if (dv < stop) {
-    if (v.crew.length) return { why: `A crew needs enough Δv to stop at Mars: ${(stop / 1000).toFixed(2)} km/s${aerocaptures(v) ? '' : ' (a Heat Shield cuts that a lot)'}`, warn: '' };
-    return { why: '', warn: `Not enough Δv to stop at Mars (${(stop / 1000).toFixed(2)} km/s): it will fly past, sending pictures.` };
+    if (v.crew.length) return { why: `A crew needs enough Δv to stop at ${d.name}: ${(stop / 1000).toFixed(2)} km/s${d.aero !== null && !aerocaptures(v) ? ' (a Heat Shield cuts that a lot)' : ''}`, warn: '' };
+    return { why: '', warn: `Not enough Δv to stop at ${d.name} (${(stop / 1000).toFixed(2)} km/s): it will fly past, sending pictures.` };
   }
   return { why: '', warn: w.open ? '' : 'Outside the window (sandbox): the trip is the same length anyway.' };
 }
-export function toMars(s: State, vId: number): string {
+export const toMarsWhy = (s: State, v: Vessel) => toPlanetWhy(s, v, 'mars');
+export function toPlanet(s: State, vId: number, p: Planet): string {
   const v = s.vessels.find((x) => x.id === vId);
   if (!v) return 'Gone';
-  const { why } = toMarsWhy(s, v);
+  const { why } = toPlanetWhy(s, v, p);
   if (why) return why;
-  v.stage = spendDv(vesselStages(v), v.sts, v.stage, MARS_DV.tmi).stage;
+  const d = PLANETS[p];
+  v.stage = spendDv(vesselStages(v), v.sts, v.stage, d.depart).stage;
   v.loc = 'transfer';
   v.dir = 'tomars';
+  v.dest = p;
   v.t0 = s.t;
-  v.t1 = s.t + MARS_TRANSFER_H;
-  say(s, `${v.name}: trans-Mars injection! ${Math.round(MARS_TRANSFER_H / 24)} days to Mars.`, 'good');
+  v.t1 = s.t + d.transferH;
+  say(s, `${v.name} is on its way to ${d.name}! ${Math.round(d.transferH / 24)} days.`, 'good');
   return '';
 }
-function arriveMars(s: State, v: Vessel) {
+export const toMars = (s: State, vId: number) => toPlanet(s, vId, 'mars');
+const ARRIVE_TEXT: Record<Planet, { aero: string; burn: string; flyby: string; first: string }> = {
+  mars: { aero: '🔥 It dipped into the thin Martian air, glowing, and slowed into orbit.', burn: 'A long braking burn put it into orbit around Mars.', flyby: 'It could not stop, so it swung past Mars, sending pictures of the red dust and the ice caps.', first: '' },
+  ceres: { aero: '', burn: 'A long braking burn matched speed with Ceres: a dark, cratered world dotted with bright salt.', flyby: 'It could not stop, so it raced past Ceres, sending pictures of its craters and bright salt flats.', first: '🎉 The first ship to reach the asteroid belt!' },
+  jupiter: { aero: '', burn: 'It skimmed past the cloud tops and burned hard to fall into a long, looping orbit around Jupiter.', flyby: 'It could not stop, so it swung past Jupiter, sending back storms, moons and lightning.', first: '🎉 The first ship to orbit a giant planet!' },
+};
+function arrivePlanet(s: State, v: Vessel) {
+  const p = v.dest ?? 'mars';
+  const d = PLANETS[p];
   const st = vesselStages(v);
-  const need = marsCaptureDv(v);
+  const need = captureDv(v, p);
+  const txt = ARRIVE_TEXT[p];
+  const flag = { mars: 'marsOrbit', ceres: 'ceresOrbit', jupiter: 'jupiterOrbit' }[p];
   if (dvLeft(st, v.sts, v.stage) >= need) {
+    const aero = d.aero !== null && aerocaptures(v);
     v.stage = spendDv(st, v.sts, v.stage, need).stage;
-    v.loc = 'lmo';
+    v.loc = d.orbit;
     v.dir = undefined;
     v.t0 = s.t;
     let rp = 0;
-    if (!s.flags.marsOrbit) { s.flags.marsOrbit = true; rp += 60; }
-    if (vesselHas(v, 'science')) rp += science(s, 'marsorbit', 60);
+    const first = !s.flags[flag];
+    if (first) { s.flags[flag] = true; rp += p === 'mars' ? 60 : p === 'ceres' ? 90 : 120; }
+    if (vesselHas(v, 'science')) rp += science(s, `${p}orbit`, p === 'mars' ? 60 : 100);
     if (rp) addResearch(s, rp);
-    s.reports.push({ title: `${v.name} is orbiting Mars`, icon: '🔴', good: true, lines: [aerocaptures(v) ? '🔥 It dipped into the thin Martian air, glowing, and slowed into orbit.' : 'A long braking burn put it into orbit around Mars.', `${(dvLeft(st, v.sts, v.stage) / 1000).toFixed(2)} km/s of Δv left.`, rp ? `🔬 +${rp} research.` : '', 'Open 🌍 Space to land, or wait for a window home.'].filter(Boolean) });
+    s.reports.push({ title: `${v.name} is orbiting ${d.name}`, icon: d.icon, good: true, lines: [aero ? txt.aero : txt.burn, first ? txt.first : '', `${(dvLeft(st, v.sts, v.stage) / 1000).toFixed(2)} km/s of Δv left.`, rp ? `🔬 +${rp} research.` : '', d.land ? `Open 🌍 Space to land${d.canReturn ? ', or wait for a window home' : ''}.` : ''].filter(Boolean) });
     checkGoals(s);
   } else {
-    const rp = science(s, 'marsflyby', 60);
+    const rp = science(s, `${p}flyby`, p === 'mars' ? 60 : 90);
     addResearch(s, rp);
-    s.reports.push({ title: `${v.name} flew past Mars`, icon: '🔴', good: true, lines: ['It could not stop, so it swung past Mars, sending pictures of the red dust and the ice caps.', `🔬 +${rp} research.`] });
+    s.reports.push({ title: `${v.name} flew past ${d.name}`, icon: d.icon, good: true, lines: [txt.flyby, `🔬 +${rp} research.`] });
     s.vessels = s.vessels.filter((x) => x !== v);
   }
 }
-export function fromMarsWhy(s: State, v: Vessel): string {
-  if (v.loc !== 'lmo') return 'Only from Mars orbit';
+export function fromPlanetWhy(s: State, v: Vessel): string {
+  const p = planetAt(v.loc);
+  if (!p) return 'Only from orbit around Mars or Ceres';
+  const d = PLANETS[p];
+  if (!d.canReturn) return `There is no way home from ${d.name}`;
   if (!liveParts(v).some((x) => PARTS[x.p].guided)) return 'Needs a Probe Core or Capsule';
-  const w = marsWindow(s.t, true);
+  const w = planetWindow(p, s.t, true);
   if (!w.open && !s.flags.sandbox) return `No window home: the next opens in ${Math.ceil(w.hours / 24)} days`;
-  const need = MARS_DV.tei + earthCaptureDv(v);
-  if (vesselDv(v) < need) return `Needs ${(need / 1000).toFixed(2)} km/s to leave Mars and stop at Earth (has ${(vesselDv(v) / 1000).toFixed(2)})`;
+  const need = d.tei + earthCaptureDv(v, p);
+  if (vesselDv(v) < need) return `Needs ${(need / 1000).toFixed(2)} km/s to leave ${d.name} and stop at Earth (has ${(vesselDv(v) / 1000).toFixed(2)})${aerocaptures(v) ? '' : '. A Heat Shield would cut the stop at Earth to 0.1'}`;
   return '';
 }
-export function fromMars(s: State, vId: number): string {
+export const fromMarsWhy = fromPlanetWhy;
+export function fromPlanet(s: State, vId: number): string {
   const v = s.vessels.find((x) => x.id === vId);
   if (!v) return 'Gone';
-  const why = fromMarsWhy(s, v);
+  const why = fromPlanetWhy(s, v);
   if (why) return why;
-  v.stage = spendDv(vesselStages(v), v.sts, v.stage, MARS_DV.tei).stage;
+  const p = planetAt(v.loc)!;
+  const d = PLANETS[p];
+  v.stage = spendDv(vesselStages(v), v.sts, v.stage, d.tei).stage;
   v.loc = 'transfer';
   v.dir = 'frommars';
+  v.dest = p;
   v.t0 = s.t;
-  v.t1 = s.t + MARS_TRANSFER_H;
-  say(s, `${v.name} left Mars for home. ${Math.round(MARS_TRANSFER_H / 24)} days to Earth.`, 'good');
+  v.t1 = s.t + d.transferH;
+  say(s, `${v.name} left ${d.name} for home. ${Math.round(d.transferH / 24)} days to Earth.`, 'good');
   return '';
 }
+export const fromMars = fromPlanet;
 
 // ---------- sandbox ----------
 /** Free building: every tech, endless resources, rockets built instantly, and pads on Earth, the Moon and Mars. */
@@ -1433,7 +1497,7 @@ export function newSandbox(seed = Date.now() % 1e9): State {
   home.bld = home.bld.filter((b) => b.kind !== 'handgen');
   kit(home, true);
   for (let i = 0; i < 9; i++) makeSurvivor(s, home.id, i < 3 ? 'pilot' : i < 5 ? 'engineer' : 'none');
-  for (const type of ['pole', 'mars'] as SiteType[]) {
+  for (const type of ['pole', 'mars', 'ceres'] as SiteType[]) {
     const st = makeSite(s, type, s.t);
     s.sites.push(st);
     kit(st, false);
@@ -1452,10 +1516,10 @@ export function skipTransit(s: State, vId: number): string {
   tick(s, 0.01);
   return '';
 }
-/** Sandbox only: jump the clock to the next Mars window (nothing else needs time to pass there). */
-export function skipToWindow(s: State, home = false): string {
+/** Sandbox only: jump the clock to the next window (nothing else needs time to pass there). */
+export function skipToWindow(s: State, home = false, p: Planet = 'mars'): string {
   if (!s.flags.sandbox) return 'Only in the sandbox';
-  const w = marsWindow(s.t, home);
+  const w = planetWindow(p, s.t, home);
   if (w.open) return 'The window is already open';
   const jump = w.hours + 1;
   for (const v of s.vessels) if (v.loc === 'transfer') { v.t0 += jump; v.t1 += jump; }
@@ -1470,12 +1534,13 @@ export function daylight(st: Site, t: number): number {
     return Math.max(0, Math.sin((2 * Math.PI * t) / 708));
   }
   if (st.body === 'mars') return Math.max(0, Math.sin(2 * Math.PI * (t / 24.6 - 0.25)));
+  if (st.body === 'ceres') return Math.max(0, Math.sin(2 * Math.PI * (t / 9.07 - 0.25)));
   return Math.max(0, Math.sin(2 * Math.PI * (t / 24 - 0.25)));
 }
 export const isMoonNight = (st: Site, t: number) => st.body === 'moon' && daylight(st, t) <= 0.02;
 
 function weatherTick(s: State, st: Site) {
-  if (st.body === 'moon' || s.t < st.wUntil) return;
+  if (airless(st.body) || s.t < st.wUntil) return;
   const was = st.weather;
   st.weather = st.wNext;
   st.wNext = weighted(s, SITES[st.type].weather);
@@ -1510,7 +1575,7 @@ function siteTick(s: State, st: Site, dt: number) {
     if (!b.done) return 0;
     const dmg = b.damagedUntil && b.damagedUntil > s.t ? 0.5 : 1;
     if (d.powerPerWorker) return (wk.get(b.id)?.length ?? 0) * d.powerPerWorker * moraleF;
-    if (d.solar) return d.power! * light * (st.body === 'moon' ? 1 : w.solar * sd.solar) * dmg;
+    if (d.solar) return d.power! * light * (airless(st.body) ? sd.solar : w.solar * sd.solar) * dmg;
     if (d.wind) return st.body === 'earth' ? d.power! * w.wind * dmg : 0;
     if (b.kind === 'fuelgen') return st.res.kerosene > 0.01 ? d.power! : 0;
     return d.power ?? 0;
@@ -1654,6 +1719,9 @@ export function goalDone(s: State, id: string): boolean {
     case 'marscolony': return s.sites.some((x) => x.body === 'mars');
     case 'marslaunch': return (s.stats.marsLaunches ?? 0) > 0;
     case 'marsreturn': return !!s.flags.marsReturn;
+    case 'ceresorbit': return !!s.flags.ceresOrbit;
+    case 'cerescolony': return s.sites.some((x) => x.body === 'ceres');
+    case 'jupiter': return !!s.flags.jupiterOrbit;
   }
   return false;
 }
@@ -1682,6 +1750,18 @@ export function checkGoals(s: State) {
         lines: [
           'People have been to Mars and come home again, on fuel made from Martian air and ice.',
           `From three survivors in the ruins to an interplanetary civilisation in ${dayOf(s.t)} days, with ${s.stats.launches} launches.`,
+          'Next: nuclear rockets, the asteroid belt and the outer planets. Era 6 research is open.',
+        ],
+      });
+    }
+    if (g.id === 'jupiter' && !s.flags.era6) {
+      s.flags.era6 = true;
+      s.reports.push({
+        title: 'The outer planets', icon: '🟠', good: true,
+        lines: [
+          'A probe circles Jupiter, its RTG glowing in the dark five times further from the Sun than home.',
+          s.sites.some((x) => x.body === 'ceres') ? 'People live and mine in the asteroid belt.' : 'Ceres and the asteroid belt are waiting for a colony.',
+          `From three survivors in the ruins to the outer solar system in ${dayOf(s.t)} days, with ${s.stats.launches} launches.`,
           'This is as far as the story goes for now. Your colonies keep running, and the sandbox (main menu) is there for free building.',
         ],
       });
@@ -1702,6 +1782,7 @@ export function checkGoals(s: State) {
 export const currentGoal = (s: State) => GOALS.find((g) => !s.goals.includes(g.id)) ?? null;
 
 // ---------- the clock ----------
+export const JUPITER_RP = 0.1;
 export function tick(s: State, dt: number) {
   if (s.flight) return;
   while (dt > 1e-9) {
@@ -1717,9 +1798,11 @@ export function tick(s: State, dt: number) {
       }
     }
     for (const c of [...s.convoys]) if (s.t >= c.end) { s.convoys = s.convoys.filter((x) => x !== c); arriveConvoy(s, c); }
-    for (const v of [...s.vessels]) if (v.loc === 'transfer' && s.t >= v.t1) { if (v.dir === 'in' || v.dir === 'frommars') arriveEarth(s, v); else if (v.dir === 'tomars') arriveMars(s, v); else arriveMoon(s, v); }
+    for (const v of [...s.vessels]) if (v.loc === 'transfer' && s.t >= v.t1) { if (v.dir === 'in' || v.dir === 'frommars') arriveEarth(s, v); else if (v.dir === 'tomars') arrivePlanet(s, v); else arriveMoon(s, v); }
     if (s.flags.sandbox) for (const st of s.sites) for (const r of RES_LIST) if (st.res[r] < 50000) st.res[r] = 99999;
     for (const stn of s.stations) stationTick(s, stn, d);
+    // A probe circling Jupiter with instruments keeps sending data home.
+    for (const v of s.vessels) if (v.loc === 'ljo' && vesselHas(v, 'science')) addResearch(s, JUPITER_RP * d);
     checkGoals(s);
   }
 }
@@ -1741,6 +1824,7 @@ export function load(store: Pick<Storage, 'getItem'> = localStorage, key = KEY):
     s.toasts = [];
     s.flight = null;
     s.stations ??= [];
+    for (const stn of s.stations) stn.fuel = { ...noProp(), ...stn.fuel };
     for (const p of s.survivors) if (p.job.t === 'flight') p.job = { t: 'idle' };
     return s;
   } catch {

@@ -156,7 +156,7 @@ describe('the sandbox', () => {
   it('has everything, builds instantly, and saves in its own slot', () => {
     const s = newSandbox(5);
     expect(s.known.length).toBe(TECHS.length);
-    expect(s.sites.map((x) => x.body)).toEqual(['earth', 'moon', 'mars']);
+    expect(s.sites.map((x) => x.body)).toEqual(['earth', 'moon', 'mars', 'ceres']);
     expect(orderRocket(s, s.cur, 'Ares', ARES)).toBe('');
     expect(s.rockets[0].done).toBe(true);
     const st = curSite(s);

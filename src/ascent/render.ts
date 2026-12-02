@@ -1,13 +1,13 @@
 // Ascent: drawing. The base in side view, rockets from their parts, the flight, the Earth–Moon map and landings.
 import { BKind, BUILDINGS, PARTS, PartId, SITES, SiteType, Spec } from './data';
-import { Ascent, DesignPart, EARTH, MARS_TRANSFER_H, MOON_PERIOD_H, altitude, orbitOf } from './physics';
-import { Site, State, Survivor, blds, daylight, healthy, people, workers, Vessel, liveParts, partStages, earthAngle, marsAngle, marsWindow } from './sim';
+import { Ascent, DesignPart, EARTH, MOON_PERIOD_H, PLANETS, Planet, altitude, orbitOf } from './physics';
+import { Site, State, Survivor, airless, blds, daylight, healthy, people, workers, Vessel, liveParts, partStages, earthAngle, planetAngle, planetAt, planetWindow, reachable } from './sim';
 
 export type Mode = 'site' | 'flight' | 'space' | 'landing';
 export interface View {
   mode: Mode; w: number; h: number; camX: number; sel: number | null; ghost: { kind: BKind; x: number; ok: boolean } | null;
   now: number; spaceSel: number | null; hidePeople?: boolean; padRight?: number;
-  /** Space map: the Sun, Earth and Mars instead of Earth and the Moon. */
+  /** Space map: the Sun and the planets instead of Earth and the Moon. */
   solar?: boolean;
 }
 export interface Hit { kind: 'vessel' | 'sat' | 'moon' | 'earth' | 'colony' | 'station'; id: number; x: number; y: number; r: number }
@@ -25,7 +25,7 @@ function mix(c1: string, c2: string, t: number): string {
 function hash(n: number) { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
 
 // ---------- rockets ----------
-const TANK_DENS: Record<string, number> = { kero: 0.85, hydrolox: 0.32, methalox: 0.75, solid: 0.6 };
+const TANK_DENS: Record<string, number> = { kero: 0.85, hydrolox: 0.32, methalox: 0.75, lh2: 0.12, solid: 0.6 };
 export function partHeight(p: PartId): number {
   const d = PARTS[p];
   switch (d.kind) {
@@ -46,6 +46,7 @@ export function partHeight(p: PartId): number {
     case 'station': return 7;
     case 'stationmod': return p === 'hab_ring' ? 4 : 5;
     case 'heatshield': return 0.5;
+    case 'power': return 0.9;
   }
   return 1;
 }
@@ -147,7 +148,7 @@ function drawPart(c: CanvasRenderingContext2D, p: PartId, n: number, cx: number,
   switch (d.kind) {
     case 'tank': {
       cyl(c, cx, y0, y1, w, d.color);
-      c.fillStyle = d.fuel === 'hydrolox' ? 'rgba(120,60,10,.25)' : 'rgba(0,0,0,.18)';
+      c.fillStyle = d.fuel === 'hydrolox' ? 'rgba(120,60,10,.25)' : d.fuel === 'lh2' ? 'rgba(90,140,200,.35)' : 'rgba(0,0,0,.18)';
       c.fillRect(cx - w / 2, y1 + h * 0.08, w, Math.max(1, h * 0.04));
       c.fillRect(cx - w / 2, y0 - h * 0.12, w, Math.max(1, h * 0.04));
       if (d.fuel === 'kero' && h > 14) { c.fillStyle = 'rgba(30,40,70,.6)'; c.fillRect(cx - w * 0.08, y1 + h * 0.3, w * 0.16, h * 0.35); }
@@ -247,6 +248,15 @@ function drawPart(c: CanvasRenderingContext2D, p: PartId, n: number, cx: number,
       c.fillRect(cx - w / 2, y1, w, h * 0.3);
       break;
     }
+    case 'power': {
+      // An RTG: a finned drum with a warm glow.
+      c.fillStyle = '#5a616b';
+      c.fillRect(cx - w * 0.75, y1 + h * 0.2, w * 0.4, h * 0.6);
+      c.fillRect(cx + w * 0.35, y1 + h * 0.2, w * 0.4, h * 0.6);
+      cyl(c, cx, y0, y1, w * 0.7, d.color);
+      c.fillStyle = 'rgba(255,120,60,.55)'; c.fillRect(cx - w * 0.12, y1 + h * 0.42, w * 0.24, h * 0.14);
+      break;
+    }
     case 'legs': {
       c.strokeStyle = '#9aa3b2'; c.lineWidth = Math.max(1.5, k * 0.15);
       for (const s of [-1, 1]) { c.beginPath(); c.moveTo(cx + s * w * 0.3, y1); c.lineTo(cx + s * w * 0.75, y0 + h * 1.6); c.stroke(); }
@@ -264,7 +274,7 @@ export function drawPlumes(c: CanvasRenderingContext2D, plumes: { x: number; y: 
   for (const pl of plumes) {
     const len = pl.w * (2.2 + 3 * vac) * (0.6 + 0.4 * power) * (0.9 + 0.2 * Math.sin(t * 40 + pl.x));
     const spread = pl.w * (0.5 + vac * 1.6);
-    const col = pl.fuel === 'hydrolox' ? ['rgba(190,220,255,0.9)', 'rgba(120,160,255,0.0)'] : pl.fuel === 'methalox' ? ['rgba(215,205,255,0.95)', 'rgba(110,80,255,0)'] : pl.fuel === 'solid' ? ['rgba(255,250,220,1)', 'rgba(255,170,60,0)'] : ['rgba(255,240,200,1)', 'rgba(255,120,30,0)'];
+    const col = pl.fuel === 'lh2' ? ['rgba(235,225,255,0.7)', 'rgba(170,150,255,0)'] : pl.fuel === 'hydrolox' ? ['rgba(190,220,255,0.9)', 'rgba(120,160,255,0.0)'] : pl.fuel === 'methalox' ? ['rgba(215,205,255,0.95)', 'rgba(110,80,255,0)'] : pl.fuel === 'solid' ? ['rgba(255,250,220,1)', 'rgba(255,170,60,0)'] : ['rgba(255,240,200,1)', 'rgba(255,120,30,0)'];
     const g = c.createLinearGradient(0, pl.y, 0, pl.y + len);
     g.addColorStop(0, col[0]); g.addColorStop(1, col[1]);
     c.fillStyle = g;
@@ -322,6 +332,7 @@ export class Renderer {
     const light = daylight(st, s.t);
     const moon = st.body !== 'earth';
     const mars = st.body === 'mars';
+    const ceres = st.body === 'ceres';
     this.sky(s, st, light);
     // Distant skyline (parallax)
     if (!moon) this.skyline(st, v.camX * 0.25, gy, light, 0.55, 1);
@@ -329,6 +340,7 @@ export class Renderer {
     // Ground
     const g = c.createLinearGradient(0, gy, 0, this.h);
     if (mars) { g.addColorStop(0, mix('#b8653a', '#3a1c12', 1 - Math.max(0.15, light) * 0.85)); g.addColorStop(1, '#1e0e08'); }
+    else if (ceres) { g.addColorStop(0, mix('#5a5752', '#232220', 1 - light * 0.7)); g.addColorStop(1, '#121112'); }
     else if (moon) { g.addColorStop(0, mix('#8d8a86', '#3a3a3e', 1 - light * 0.8)); g.addColorStop(1, '#202024'); }
     else { g.addColorStop(0, mix('#6a5a3e', '#1e1a14', 1 - Math.max(0.15, light))); g.addColorStop(1, '#120e0a'); }
     c.fillStyle = g;
@@ -344,6 +356,14 @@ export class Renderer {
       if (px < -20 || px > this.w + 20) continue;
       c.fillStyle = moon ? 'rgba(0,0,0,.25)' : 'rgba(0,0,0,.18)';
       c.beginPath(); c.ellipse(px, gy + 12 + hash(i * 3) * (this.h - gy - 30), 6 + hash(i) * 10, 2 + hash(i) * 3, 0, 0, TAU); c.fill();
+    }
+    // Ceres: the bright salt flats
+    if (ceres) for (let i = 0; i < W / 3; i++) {
+      const px = x0 + (i * 3 + hash(i * 5 + 2) * 2) * S;
+      if (px < -60 || px > this.w + 60) continue;
+      const py = gy + 18 + hash(i * 7) * (this.h - gy - 40);
+      c.fillStyle = `rgba(235,240,245,${0.25 + 0.35 * light})`;
+      c.beginPath(); c.ellipse(px, py, 14 + hash(i) * 26, 3 + hash(i + 1) * 4, 0, 0, TAU); c.fill();
     }
     // Slot grid hint while placing
     if (v.ghost) {
@@ -403,6 +423,23 @@ export class Renderer {
     const c = this.c;
     const gy = this.groundY();
     const mars = st.body === 'mars';
+    if (st.body === 'ceres') {
+      c.fillStyle = '#010207';
+      c.fillRect(0, 0, this.w, this.h);
+      this.starfield(1);
+      // A small, far Sun, racing across the sky: a day on Ceres is 9 hours.
+      if (light > 0.02) {
+        const ang = (TAU * s.t) / 9.07;
+        const sx = this.w / 2 - Math.cos(ang) * this.w * 0.42, sy = gy - light * gy * 0.8;
+        const gg = c.createRadialGradient(sx, sy, 1, sx, sy, 24);
+        gg.addColorStop(0, 'rgba(255,250,230,.9)'); gg.addColorStop(1, 'rgba(255,230,180,0)');
+        c.fillStyle = gg; c.beginPath(); c.arc(sx, sy, 24, 0, TAU); c.fill();
+        c.fillStyle = '#fffbe8'; c.beginPath(); c.arc(sx, sy, 5, 0, TAU); c.fill();
+      }
+      // Jupiter, a bright point
+      c.fillStyle = '#f3d9b0'; c.beginPath(); c.arc(this.w * 0.22, this.h * 0.16, 2.2, 0, TAU); c.fill();
+      return;
+    }
     if (st.body === 'moon') {
       c.fillStyle = '#020309';
       c.fillRect(0, 0, this.w, this.h);
@@ -485,9 +522,9 @@ export class Renderer {
       }
       this.skylines.set(key, sk);
     }
-    const haze = st.body === 'moon' ? '#3a3a40' : st.body === 'mars' ? '#c08a62' : st.weather === 'storm' ? '#8a6a48' : '#8e9aa6';
-    const base0 = st.body === 'moon' ? (layer === 1 ? '#3a3a40' : '#55555c') : st.body === 'mars' ? (layer === 1 ? '#7a3e24' : '#94502e') : layer === 1 ? '#4a4450' : '#3a322c';
-    const base = st.body === 'moon' ? base0 : rgbToHex(mix(base0, haze, (layer === 1 ? 0.5 : 0.22) * light));
+    const haze = st.body === 'ceres' ? '#2e2d2c' : st.body === 'moon' ? '#3a3a40' : st.body === 'mars' ? '#c08a62' : st.weather === 'storm' ? '#8a6a48' : '#8e9aa6';
+    const base0 = st.body === 'ceres' ? (layer === 1 ? '#2e2d2b' : '#44423e') : st.body === 'moon' ? (layer === 1 ? '#3a3a40' : '#55555c') : st.body === 'mars' ? (layer === 1 ? '#7a3e24' : '#94502e') : layer === 1 ? '#4a4450' : '#3a322c';
+    const base = airless(st.body) ? base0 : rgbToHex(mix(base0, haze, (layer === 1 ? 0.5 : 0.22) * light));
     c.fillStyle = mix(base, '#05060c', clamp(1 - light, 0, 0.85) * depth);
     const wrap = 6400;
     for (const b of sk) {
@@ -781,6 +818,36 @@ export class Renderer {
         box(L + Wd * 0.46, gy - hgt(1.6) + (nw ? Math.sin(t * 4) * 3 : 0), Wd * 0.08, hgt(1.6), '#6a8aaa');
         break;
       }
+      case 'fab': {
+        // A clean room: white walls, a blue window strip, a little dome.
+        box(L, gy - hgt(1), Wd, hgt(1), '#d9dde4');
+        box(L + Wd * 0.08, gy - hgt(0.7), Wd * 0.84, hgt(0.16), lit ? '#9fd0ff' : '#5a7fa8');
+        c.fillStyle = '#c3c8d0'; c.beginPath(); c.arc(L + Wd * 0.75, gy - hgt(1), Wd * 0.14, Math.PI, TAU); c.fill();
+        if (nw > 0) { c.fillStyle = `rgba(150,210,255,${0.4 + 0.3 * Math.sin(t * 6)})`; c.fillRect(L + Wd * 0.2, gy - hgt(0.35), Wd * 0.1, hgt(0.2)); }
+        break;
+      }
+      case 'sabatier': {
+        // Two tanks (methane and oxygen) and the reactor between them.
+        cylV(c, L + Wd * 0.2, gy, hgt(1.7), Wd * 0.26, '#d8c8a0');
+        cylV(c, L + Wd * 0.8, gy, hgt(1.4), Wd * 0.26, '#c9d6e4');
+        box(L + Wd * 0.36, gy - hgt(0.9), Wd * 0.28, hgt(0.9), '#8a8f98');
+        box(L + Wd * 0.2, gy - hgt(1.2), Wd * 0.6, hgt(0.08), '#6a6f78');
+        const glow = nw > 0 ? 0.55 + 0.35 * Math.sin(t * 4) : 0.12;
+        box(L + Wd * 0.42, gy - hgt(0.6), Wd * 0.16, hgt(0.22), `rgba(255,170,80,${glow})`);
+        break;
+      }
+      case 'oremill': {
+        // A hopper over a crusher, with a turning wheel.
+        box(L, gy - hgt(0.7), Wd, hgt(0.7), '#6a645a');
+        c.fillStyle = '#857d70'; c.beginPath(); c.moveTo(L + Wd * 0.05, gy - hgt(1.6)); c.lineTo(L + Wd * 0.5, gy - hgt(1.6)); c.lineTo(L + Wd * 0.36, gy - hgt(0.7)); c.lineTo(L + Wd * 0.19, gy - hgt(0.7)); c.fill();
+        const wx = L + Wd * 0.74, wy = gy - hgt(1), wr = Wd * 0.17;
+        c.strokeStyle = '#b9b2a4'; c.lineWidth = 2; c.beginPath(); c.arc(wx, wy, wr, 0, TAU); c.stroke();
+        const spin = nw > 0 ? t * 2 : 0;
+        for (let i = 0; i < 4; i++) { const a = spin + (i * Math.PI) / 2; c.beginPath(); c.moveTo(wx, wy); c.lineTo(wx + Math.cos(a) * wr, wy + Math.sin(a) * wr); c.stroke(); }
+        c.lineWidth = 1;
+        box(L + Wd * 0.05, gy - hgt(0.2), Wd * 0.9, hgt(0.06), '#3a3630');
+        break;
+      }
       case 'reactor': {
         c.fillStyle = '#c8ccd4'; c.beginPath(); c.arc(L + Wd * 0.3, gy, Wd * 0.28, Math.PI, TAU); c.fill();
         c.fillStyle = '#a8acb4'; c.beginPath(); c.moveTo(L + Wd * 0.55, gy); c.quadraticCurveTo(L + Wd * 0.7, gy - hgt(0.9), L + Wd * 0.6, gy - hgt(1.6)); c.lineTo(R - Wd * 0.05, gy - hgt(1.6)); c.quadraticCurveTo(R - Wd * 0.15, gy - hgt(0.9), R, gy); c.fill();
@@ -877,7 +944,7 @@ export class Renderer {
   }
 
   weather(st: Site, t: number, gy: number) {
-    if (st.body === 'moon') return;
+    if (airless(st.body)) return;
     const c = this.c;
     if (st.weather === 'acid' || st.weather === 'storm' || st.weather === 'windy') {
       const n = st.weather === 'windy' ? 30 : 140;
@@ -1114,7 +1181,7 @@ export class Renderer {
     }
     // Stations
     for (const stn of s.stations) {
-      if (stn.loc === 'lmo') continue;
+      if (planetAt(stn.loc)) continue;
       const a = stn.phase + v.now * (stn.loc === 'leo' ? 0.25 : 0.6);
       const cx = stn.loc === 'leo' ? ex : mx, cy = stn.loc === 'leo' ? ey : my;
       const rr = stn.loc === 'leo' ? rLeo : rLlo;
@@ -1128,7 +1195,7 @@ export class Renderer {
     }
     // Vessels
     for (const ves of s.vessels) {
-      if (ves.loc === 'lmo' || ves.dir === 'tomars' || ves.dir === 'frommars') continue;
+      if (planetAt(ves.loc) || ves.dir === 'tomars' || ves.dir === 'frommars') continue;
       let x = 0, y = 0;
       if (ves.loc === 'leo') {
         const a = ves.phase + v.now * 0.25;
@@ -1166,43 +1233,68 @@ export class Renderer {
     return hits;
   }
 
-  // ===== the inner solar system =====
+  // ===== the solar system =====
   drawSolar(s: State, v: View): Hit[] {
     const c = this.c;
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     c.fillStyle = '#02030a'; c.fillRect(0, 0, this.w, this.h);
     this.starfield(0.6);
     const hits: Hit[] = [];
-    const top = 90, bottom = 70;
+    const known = reachable(s);
+    const shown: Planet[] = known.includes('mars') ? known : ['mars', ...known];
+    const top = 90, bottom = 84 + 18 * known.length;
     const avH = this.h - top - bottom;
     const avW = this.w - (v.padRight ?? 0);
-    const R2 = Math.min(avW * 0.44, avH * 0.47);
-    const R1 = R2 / 1.524;
+    const far = Math.max(...shown.map((p) => PLANETS[p].au));
+    const Rmax = Math.min(avW * 0.42, avH * 0.47);
+    // Squeeze the outer planets in: radius grows slower than distance.
+    const rOf = (au: number) => Rmax * Math.pow(au / far, far > 2 ? 0.62 : 1);
+    const R1 = rOf(1);
     const cx = avW / 2, cy = top + avH / 2;
     const pos = (a: number, r: number) => ({ x: cx + Math.cos(a) * r, y: cy - Math.sin(a) * r });
     // Sun and orbits
-    const sg = c.createRadialGradient(cx, cy, 2, cx, cy, 26);
+    const sr = far > 2 ? 18 : 26;
+    const sg = c.createRadialGradient(cx, cy, 2, cx, cy, sr);
     sg.addColorStop(0, '#fffbe0'); sg.addColorStop(0.4, '#ffd36a'); sg.addColorStop(1, 'rgba(255,160,40,0)');
-    c.fillStyle = sg; c.beginPath(); c.arc(cx, cy, 26, 0, TAU); c.fill();
+    c.fillStyle = sg; c.beginPath(); c.arc(cx, cy, sr, 0, TAU); c.fill();
     c.strokeStyle = 'rgba(140,200,255,.25)'; c.beginPath(); c.arc(cx, cy, R1, 0, TAU); c.stroke();
-    c.strokeStyle = 'rgba(255,150,110,.25)'; c.beginPath(); c.arc(cx, cy, R2, 0, TAU); c.stroke();
-    const aE = earthAngle(s.t), aM = marsAngle(s.t);
-    const pE = pos(aE, R1), pM = pos(aM, R2);
-    // Window: draw the ideal transfer from Earth to where Mars will be
-    const wOut = marsWindow(s.t), wBack = marsWindow(s.t, true);
-    if (wOut.open) this.hohmann(cx, cy, R1, R2, aE, 1, 'rgba(126,231,135,.35)');
-    if (wBack.open) this.hohmann(cx, cy, R1, R2, aM, 1, 'rgba(126,180,255,.35)', true);
+    if (shown.includes('ceres')) {
+      // The asteroid belt
+      c.fillStyle = 'rgba(200,190,170,.35)';
+      for (let i = 0; i < 260; i++) { const a = hash(i) * TAU + s.t * 0.00002 * (1 + hash(i + 5)); const r = rOf(2.2 + hash(i + 9) * 1.1); c.fillRect(cx + Math.cos(a) * r, cy - Math.sin(a) * r, 1.3, 1.3); }
+    }
+    const aE = earthAngle(s.t);
+    const pE = pos(aE, R1);
+    const pp = {} as Record<Planet, { x: number; y: number; r: number }>;
+    for (const p of shown) {
+      const P = PLANETS[p];
+      const rP = rOf(P.au);
+      c.strokeStyle = `${P.color}44`; c.beginPath(); c.arc(cx, cy, rP, 0, TAU); c.stroke();
+      const aP = planetAngle(p, s.t);
+      pp[p] = { ...pos(aP, rP), r: rP };
+      if (known.includes(p)) {
+        if (planetWindow(p, s.t).open) this.hohmann(cx, cy, R1, rP, aE, 1, 'rgba(126,231,135,.35)');
+        if (P.canReturn && planetWindow(p, s.t, true).open) this.hohmann(cx, cy, R1, rP, aP, 1, 'rgba(126,180,255,.35)', true);
+      }
+    }
     c.fillStyle = '#2f6fc0'; c.beginPath(); c.arc(pE.x, pE.y, 8, 0, TAU); c.fill();
-    c.fillStyle = '#c1440e'; c.beginPath(); c.arc(pM.x, pM.y, 6, 0, TAU); c.fill();
     c.fillStyle = 'rgba(255,255,255,.6)'; c.font = '11px system-ui'; c.textAlign = 'center';
     c.fillText('Earth', pE.x, pE.y + 22);
-    c.fillText('Mars', pM.x, pM.y + 20);
-    c.fillText('Sun', cx, cy + 36);
+    c.fillText('Sun', cx, cy + sr + 10);
     hits.push({ kind: 'earth', id: 0, x: pE.x, y: pE.y, r: 14 });
-    if (s.sites.some((x) => x.body === 'mars')) { c.fillStyle = '#7ee787'; c.beginPath(); c.arc(pM.x + 4, pM.y - 4, 2.5, 0, TAU); c.fill(); }
+    for (const p of shown) {
+      const P = PLANETS[p], q = pp[p];
+      const size = p === 'jupiter' ? 11 : p === 'mars' ? 6 : 4;
+      c.fillStyle = P.color; c.beginPath(); c.arc(q.x, q.y, size, 0, TAU); c.fill();
+      if (p === 'jupiter') { c.fillStyle = 'rgba(120,70,40,.55)'; c.fillRect(q.x - size * 0.95, q.y - 3, size * 1.9, 2); c.fillRect(q.x - size * 0.9, q.y + 2, size * 1.8, 2); }
+      c.fillStyle = 'rgba(255,255,255,.6)';
+      c.fillText(P.name, q.x, q.y + size + 13);
+      if (s.sites.some((x) => x.body === p)) { c.fillStyle = '#7ee787'; c.beginPath(); c.arc(q.x + size, q.y - size, 2.5, 0, TAU); c.fill(); }
+    }
+    const around = (loc: Vessel['loc']) => { const p = planetAt(loc); return p && pp[p] ? pp[p] : pE; };
     // Stations
     for (const stn of s.stations) {
-      const p = stn.loc === 'lmo' ? pM : pE;
+      const p = around(stn.loc);
       const a = stn.phase + v.now * 0.5;
       const x = p.x + Math.cos(a) * 16, y = p.y - Math.sin(a) * 16;
       c.fillStyle = '#dfe5ee'; c.fillRect(x - 4, y - 1.5, 8, 3);
@@ -1212,15 +1304,19 @@ export class Renderer {
     for (const ves of s.vessels) {
       let x: number, y: number;
       if (ves.loc === 'transfer' && (ves.dir === 'tomars' || ves.dir === 'frommars')) {
+        const dest = ves.dest ?? 'mars';
+        const rP = rOf(PLANETS[dest].au);
         const f = Math.min(1, Math.max(0, (s.t - ves.t0) / (ves.t1 - ves.t0)));
         const out = ves.dir === 'tomars';
-        const a0 = out ? earthAngle(ves.t0) : marsAngle(ves.t0);
-        this.hohmann(cx, cy, R1, R2, a0, 1, 'rgba(255,179,71,.4)', !out);
-        const p = this.hohmannPoint(cx, cy, R1, R2, a0, f, !out);
+        const a0 = out ? earthAngle(ves.t0) : planetAngle(dest, ves.t0);
+        this.hohmann(cx, cy, R1, rP, a0, 1, 'rgba(255,179,71,.4)', !out);
+        const p = this.hohmannPoint(cx, cy, R1, rP, a0, f, !out);
         x = p.x; y = p.y;
-      } else if (ves.loc === 'lmo') {
+      } else if (planetAt(ves.loc)) {
+        const p = around(ves.loc);
         const a = ves.phase + v.now * 0.7;
-        x = pM.x + Math.cos(a) * 12; y = pM.y - Math.sin(a) * 12;
+        const r = ves.loc === 'ljo' ? 18 : 12;
+        x = p.x + Math.cos(a) * r; y = p.y - Math.sin(a) * r;
       } else {
         const a = ves.phase + v.now * 0.5;
         const r = ves.loc === 'llo' || ves.dir === 'out' || ves.dir === 'in' ? 20 : 13;
@@ -1239,11 +1335,16 @@ export class Renderer {
     // Window status
     const days = (h: number) => Math.max(1, Math.ceil(h / 24));
     c.textAlign = 'left'; c.font = '12px system-ui';
-    c.fillStyle = wOut.open ? '#7ee787' : 'rgba(255,255,255,.6)';
-    c.fillText(wOut.open ? `🟢 Window to Mars open: ${days(wOut.hours)} days left` : `Window to Mars in ${days(wOut.hours)} days`, 14, this.h - bottom - 24);
-    c.fillStyle = wBack.open ? '#7ec8ff' : 'rgba(255,255,255,.6)';
-    c.fillText(wBack.open ? `🔵 Window home from Mars open: ${days(wBack.hours)} days left` : `Window home from Mars in ${days(wBack.hours)} days`, 14, this.h - bottom - 6);
-    void MARS_TRANSFER_H;
+    let ly = this.h - 76 - 18 * (known.length - 1);
+    for (const p of known) {
+      const P = PLANETS[p];
+      const wo = planetWindow(p, s.t), wb = planetWindow(p, s.t, true);
+      const out = wo.open ? `To ${P.name}: open, ${days(wo.hours)} days left` : `To ${P.name} in ${days(wo.hours)} days`;
+      const back = !P.canReturn ? '' : wb.open ? ` · home: open, ${days(wb.hours)} days left` : ` · home in ${days(wb.hours)} days`;
+      c.fillStyle = wo.open ? '#7ee787' : wb.open && P.canReturn ? '#7ec8ff' : 'rgba(255,255,255,.6)';
+      c.fillText(`${P.icon} ${out}${back}`, 14, ly);
+      ly += 18;
+    }
     return hits;
   }
   /** Half an ellipse from radius r1 to r2 (or back), starting at angle a0. */
@@ -1279,7 +1380,7 @@ export class Renderer {
       c.fillStyle = '#020309'; c.fillRect(0, 0, this.w, this.h);
       this.starfield(1);
     }
-    c.fillStyle = type === 'mars' ? '#b0603a' : type === 'pole' ? '#6d6c70' : '#8d8a86';
+    c.fillStyle = type === 'mars' ? '#b0603a' : type === 'ceres' ? '#4d4a46' : type === 'pole' ? '#6d6c70' : '#8d8a86';
     c.beginPath(); c.moveTo(0, gy);
     for (let i = 0; i <= 20; i++) c.lineTo((this.w * i) / 20, gy + Math.sin(i * 1.7) * (type === 'pole' ? 14 : 4));
     c.lineTo(this.w, this.h); c.lineTo(0, this.h); c.fill();
@@ -1315,7 +1416,8 @@ export class Renderer {
       c.fillStyle = g; c.beginPath(); c.arc(cx, gy, 140 * e + 10, 0, TAU); c.fill();
     }
     // Earth in the sky (from Mars, just a bright star)
-    if (type === 'mars') { c.fillStyle = '#eaf2ff'; c.beginPath(); c.arc(this.w * 0.8, this.h * 0.18, 2.5, 0, TAU); c.fill(); }
+    if (type === 'mars' || type === 'ceres') { c.fillStyle = '#eaf2ff'; c.beginPath(); c.arc(this.w * 0.8, this.h * 0.18, 2.5, 0, TAU); c.fill(); }
+    if (type === 'ceres') for (let i = 0; i < 5; i++) { c.fillStyle = 'rgba(235,240,245,.55)'; c.beginPath(); c.ellipse(hash(i + 40) * this.w, gy + 16 + hash(i + 41) * (this.h - gy - 26), 18 + hash(i) * 30, 4, 0, 0, TAU); c.fill(); }
     else { c.fillStyle = '#2f6fc0'; c.beginPath(); c.arc(this.w * 0.8, this.h * 0.18, 26, 0, TAU); c.fill(); }
   }
 }

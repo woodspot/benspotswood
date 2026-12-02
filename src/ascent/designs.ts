@@ -23,7 +23,17 @@ export const PATHFINDER: DesignPart[] = [{ p: 'escape', n: 1 }, { p: 'capsule', 
 /** From Mars: a capsule on a methalox stage. Climbs to orbit, then flies home in a return window. */
 export const RED_HAWK: DesignPart[] = [{ p: 'capsule', n: 1 }, { p: 'ml_l', n: 2 }, { p: 'osprey_vac', n: 1 }];
 
-export const EXAMPLES: { name: string; parts: DesignPart[]; moon?: boolean; mars?: boolean }[] = [
+const P = (p: DesignPart['p'], n = 1): DesignPart => ({ p, n });
+/** Heavy lift to low Earth orbit, under a nuclear upper stage. */
+const HEAVY: DesignPart[] = [P('decoupler'), P('hl_xl', 3), P('condor', 2), P('decoupler'), P('kero_l', 32), P('titan', 6)];
+/** A crew of three and a habitat to Ceres, on a nuclear stage that lands with them. */
+export const PROSPECTOR: DesignPart[] = [P('escape'), P('capsule'), P('habitat'), P('fairing'), P('legs'), P('lh2_l', 3), P('lantern', 2), ...HEAVY];
+/** A Jupiter orbiter: an RTG for power, and a nuclear stage to get there and stop. */
+export const LODESTAR: DesignPart[] = [P('probe'), P('rtg'), P('science'), P('fairing'), P('lh2_m', 3), P('lantern'), P('decoupler'), P('hl_xl'), P('condor'), P('decoupler'), P('kero_l', 16), P('titan', 3)];
+/** From Ceres: a capsule on one hydrolox tank. Climbs to orbit, then flies home in a return window. */
+export const PEBBLE: DesignPart[] = [P('capsule'), P('hl_l'), P('heron')];
+
+export const EXAMPLES: { name: string; parts: DesignPart[]; moon?: boolean; mars?: boolean; ceres?: boolean }[] = [
   { name: 'Firefly (sounding rocket)', parts: FIREFLY },
   { name: 'Lark (weather satellite)', parts: LARK },
   { name: 'Ember (crew to orbit)', parts: EMBER },
@@ -37,4 +47,7 @@ export const EXAMPLES: { name: string; parts: DesignPart[]; moon?: boolean; mars
   { name: 'Ares (Mars probe lander)', parts: ARES },
   { name: 'Pathfinder (Mars colony: crew of 3 and a habitat)', parts: PATHFINDER },
   { name: 'Red Hawk (from Mars: crew back to Earth)', parts: RED_HAWK, mars: true },
+  { name: 'Prospector (Ceres colony: crew of 3 and a habitat, nuclear)', parts: PROSPECTOR },
+  { name: 'Lodestar (Jupiter orbiter, nuclear)', parts: LODESTAR },
+  { name: 'Pebble (from Ceres: crew back to Earth)', parts: PEBBLE, ceres: true },
 ];

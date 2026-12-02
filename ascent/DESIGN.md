@@ -13,7 +13,8 @@ Milestones M1–M5 and much of M6 are built and playable at `/ascent/`:
 - **Era 4, cislunar:** launching from Moon colonies (straight to lunar orbit, 1.87 km/s, pads rated by weight so they hold 6× the mass), a Lunar Fab for electronics, space stations in Earth or lunar orbit (Station Core, Hab Ring, Depot Tank), refuelling and offloading at depots, crew moving between ships and stations (and doing research there), heat shields for aerobraking into Earth orbit, reusable Moon tankers that land back on the pad, and four new goals ending in "A cislunar economy". Examples: Outpost, Gateway, Ferry, Tanker.
 
 - **Era 5, interplanetary:** Mars launch windows every ~780 days (open for 40 days, with separate windows out and home), 259-day Hohmann transfers, aerocapture with a heat shield, Mars landing (heat shield + parachute + legs + 0.65 km/s), Arcadia Base with dust storms, weak sun and 24.6 h days, methalox fuel (Osprey engines, methane tanks, a Sabatier Plant), launching from Mars (4.1 km/s), stations in Mars orbit, the trip home, a ☀️ solar-system map, and five goals ending in "Two worlds". Examples: Ares, Pathfinder, Red Hawk.
-- **Sandbox:** every tech, endless resources, instant rockets, pads on Earth, the Moon and Mars, optional skipping of windows and transits, and its own save slot.
+- **Era 6, deep space:** the Lantern nuclear thermal engine (Isp 900 s, pure liquid hydrogen, not allowed to fire in Earth's air) and hydrogen tanks. Ceres, reached in its own windows: 4.4 km/s out and 3.7 km/s to stop, with no air to aerobrake in. There you can land and launch for 0.38 km/s each way, found Occator Camp (9-hour days, weak sun, no weather) and run Ore Mills that turn rock straight into metal, then fly home. A Jupiter orbiter (6.3 + 1.6 km/s, about 1000 days out) needs an RTG; in orbit with a Science Package it keeps earning research. The ☀️ map now scales out to the belt and Jupiter. Three goals end in "The outer planets". Examples: Prospector, Lodestar, Pebble.
+- **Sandbox:** every tech, endless resources, instant rockets, pads on Earth, the Moon, Mars and Ceres, optional skipping of windows and transits, and its own save slot.
 
 **Not yet built:** interstellar travel and multiplayer.
 
@@ -108,7 +109,8 @@ Real-time with pause and speed controls: 1×, 5×, 50×, plus a warp of up to ~1
 3. **Lunar:** hydrolox engines, crew capsules, landers, habitats
 4. **Cislunar:** lunar launch, aerobraking, space stations, fuel depots
 5. **Interplanetary:** Mars transfers, methalox, Mars industry
-6. *Later:* nuclear propulsion, the outer planets, interstellar
+6. **Deep space:** nuclear rockets, Ceres and asteroid mining, Jupiter
+7. *Later:* interstellar
 
 ## First playable target: Earth → Moon colony
 1. Build an Earth base from scavenging up to a launch pad
@@ -133,7 +135,7 @@ Real-time with pause and speed controls: 1×, 5×, 50×, plus a warp of up to ~1
 - **M6:** Polish. Weather and events, onboarding tutorial, art pass, balance.
 
 ## Later / maybe
-Space stations with hangars for multiple ships, Mars, asteroid mining, interstellar generation ships. **Multiplayer:** a shared solar system where players run separate colonies and trade fuel and parts, or co-op on one civilisation.
+Space stations with hangars for multiple ships, the moons of Jupiter, interstellar generation ships. **Multiplayer:** a shared solar system where players run separate colonies and trade fuel and parts, or co-op on one civilisation.
 
 ## Multiple launch sites
 Earth can have several bases, and each is its own side-view site in the site bar. You found a new one by sending an **overland convoy** (survivors plus supplies), and it starts small. Sites come with trade-offs:
