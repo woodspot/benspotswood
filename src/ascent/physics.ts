@@ -414,7 +414,11 @@ function tick(a: Ascent, dt: number) {
       say(a, `Engine cut-off. Coasting up to ${(cfg.targetAlt / 1000).toFixed(0)} km.`);
       wantThrust = false;
     }
-  } else if (a.mode === 'coast') {
+  } else if (a.mode === 'coast' || a.mode === 'ballistic') {
+    // Engines off: the rocket points the way it is moving (it used to snap back to straight up).
+    pitch = Math.max(0, Math.min(Math.PI, Math.atan2(vEast, vUp)));
+  }
+  if (a.mode === 'coast') {
     if (alt > b.atmoTop) {
       const vAp = vEast * (r / (b.radius + orb.ap)); // angular momentum kept
       const need = circularV(orb.ap, b) - vAp;
