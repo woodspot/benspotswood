@@ -173,11 +173,75 @@ function renderGlobe(G: Globe, rot: number, cloudRot: number) {
   G.ctx.putImageData(G.img, 0, 0);
 }
 
+// ---------- close up: a huge disc, seen from a rocket ----------
+function hash2(x: number, y: number) { const h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return h - Math.floor(h); }
+function vnoise(x: number, y: number) {
+  const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
+  const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+  const a = hash2(ix, iy), b = hash2(ix + 1, iy), c = hash2(ix, iy + 1), d = hash2(ix + 1, iy + 1);
+  return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+}
+let bigCv: HTMLCanvasElement | null = null;
+let bigCtx: CanvasRenderingContext2D | null = null;
+/** Paint the part of a big disc that is on screen, pixel by pixel, with fine detail added to the map. */
+function drawBig(c: CanvasRenderingContext2D, x: number, y: number, r: number, rotDeg: number, cloudDeg: number, latDeg: number, light: number) {
+  if (!tex || !clouds) return;
+  const tr = c.getTransform();
+  const vw = c.canvas.width / (tr.a || 1), vh = c.canvas.height / (tr.d || 1);
+  const x0 = Math.max(0, Math.floor(x - r)), x1 = Math.min(vw, Math.ceil(x + r));
+  const y0 = Math.max(0, Math.floor(y - r)), y1 = Math.min(vh, Math.ceil(y + r));
+  if (x1 <= x0 || y1 <= y0) return;
+  const S = Math.max(2, Math.round(vw / 520));
+  const W = Math.ceil((x1 - x0) / S), H = Math.ceil((y1 - y0) / S);
+  if (!bigCv) { bigCv = document.createElement('canvas'); bigCtx = bigCv.getContext('2d')!; }
+  if (bigCv.width !== W || bigCv.height !== H) { bigCv.width = W; bigCv.height = H; }
+  const img = bigCtx!.createImageData(W, H), out = img.data;
+  // Frame: screen right is east, the top of the disc (under the rocket) is at the launch latitude.
+  const ph = (latDeg * Math.PI) / 180, sn = Math.sin(ph), cs = Math.cos(ph);
+  const rot = (rotDeg * Math.PI) / 180, crot = (cloudDeg * Math.PI) / 180;
+  const L = [-0.35, 0.6, 0.72], ll = Math.hypot(...L);
+  for (let j = 0; j < H; j++) {
+    const Y = -((y0 + (j + 0.5) * S) - y) / r;
+    for (let i = 0; i < W; i++) {
+      const X = ((x0 + (i + 0.5) * S) - x) / r;
+      const d2 = X * X + Y * Y;
+      const p = (j * W + i) * 4;
+      if (d2 >= 1) { out[p + 3] = 0; continue; }
+      const Z = Math.sqrt(1 - d2);
+      const lat = Math.asin(Math.max(-1, Math.min(1, sn * Y + cs * Z)));
+      const lonR = Math.atan2(X, cs * Y - sn * Z);
+      const sample = (lon: number) => {
+        let u = (lon / (2 * Math.PI) + 0.5) % 1; if (u < 0) u += 1;
+        return (Math.min(TH - 1, Math.floor((0.5 - lat / Math.PI) * TH)) * TW + Math.floor(u * TW)) * 4;
+      };
+      const t = sample(lonR + rot), cl = sample(lonR + crot);
+      // Fine detail: fields, hills and wisps that the flat map is too coarse to hold.
+      const n1 = vnoise((lonR + rot) * 900, lat * 900), n2 = vnoise((lonR + rot) * 4000, lat * 4000);
+      const det = 0.82 + 0.22 * n1 + 0.12 * n2;
+      const cn = vnoise((lonR + crot) * 700, lat * 1400);
+      const a = Math.min(1, (clouds[cl + 3] / 255) * (0.55 + cn * 0.9));
+      const lam = Math.max(0, (X * L[0] + Y * L[1] + Z * L[2]) / ll);
+      const sh = (0.3 + 0.8 * lam) * light;
+      // Air along the line of sight: only a thin band at the horizon is washed out, however big the disc.
+      const haze = Math.min(1, Math.pow(0.025 / Math.max(Z, 0.005), 1.2));
+      const mix = (v: number, hz: number) => (v * det * (1 - a) + 250 * a) * sh * (1 - haze * 0.6) + hz * haze;
+      out[p] = mix(tex[t], 120 * light); out[p + 1] = mix(tex[t + 1], 175 * light); out[p + 2] = mix(tex[t + 2], 240 * light); out[p + 3] = 255;
+    }
+  }
+  bigCtx!.putImageData(img, 0, 0);
+  c.save();
+  c.imageSmoothingEnabled = true;
+  c.drawImage(bigCv, x0, y0, W * S, H * S);
+  c.restore();
+}
+
+/** How to draw the Earth: as a globe on a map, or close up under a rocket (east to the right, the launch site on top). */
+export interface EarthOpts { big?: boolean; lat?: number; rotDeg?: number; light?: number }
 /**
  * Draw the Earth at (x, y) with radius r (pixels). `hours` is game time: it turns once a day, and the clouds drift.
- * Very large discs (looking at the horizon) get a plain ocean colour with the air glowing above.
+ * Very large discs (looking at the horizon) are painted close up, with fine detail added.
  */
-export function drawEarth(c: CanvasRenderingContext2D, x: number, y: number, r: number, hours = 0) {
+export function drawEarth(c: CanvasRenderingContext2D, x: number, y: number, r: number, hours = 0, o: EarthOpts = {}) {
   if (r < 0.5) return;
   if (!tex) { try { paintMaps(); } catch { /* no canvas (tests) */ } }
   // The air: a thin blue glow outside the edge.
@@ -185,7 +249,9 @@ export function drawEarth(c: CanvasRenderingContext2D, x: number, y: number, r: 
   const ag = c.createRadialGradient(x, y, r * 0.97, x, y, glowR);
   ag.addColorStop(0, 'rgba(120,190,255,.55)'); ag.addColorStop(0.5, 'rgba(90,160,255,.18)'); ag.addColorStop(1, 'rgba(80,140,255,0)');
   c.fillStyle = ag; c.beginPath(); c.arc(x, y, glowR, 0, Math.PI * 2); c.fill();
-  if (!tex || r > 2500) {
+  const spin = -(hours / 23.934) * 360;
+  if (tex && (o.big || r > 2500)) { drawBig(c, x, y, r, spin + (o.rotDeg ?? 0), spin * 0.97 + 40 + (o.rotDeg ?? 0), o.lat ?? 30, o.light ?? 1); return; }
+  if (!tex) {
     c.fillStyle = '#16457e'; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
     return;
   }

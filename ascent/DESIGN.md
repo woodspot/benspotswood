@@ -87,7 +87,7 @@ You stack parts vertically on a grid in the Assembly Hall. Each part has mass, c
 - Designs are saved and reusable. Building one consumes resources and takes time.
 
 ## Flight (guided, or flown by hand)
-- **Ascent:** a real-ish 2D simulation (gravity, drag, thrust, mass loss). You set a **gravity-turn profile** (start pitching at X km, target orbit altitude). Staging can be automatic or manual, and there's a throttle. Telemetry shows altitude, speed, Q and fuel left.
+- **Ascent:** a real-ish 2D simulation (gravity, drag, thrust, mass loss). You set a **gravity-turn profile** (start pitching at X km, target orbit altitude). Staging can be automatic or manual, and there's a throttle. Telemetry shows altitude, speed, Q, and a fuel bar for each stage. The view zooms from the rocket out to the whole turning Earth (the close-up Earth is painted pixel by pixel from the same map as the globe), swaps to a full-screen orbit map, and lets the player raise or lower the target orbit while the autopilot climbs.
 - **Events:** max-Q stress, engine-out (from reliability rolls), stage separation, and fairing jettison.
 - **In space:** a top-down Earth–Moon map. Transfers can be one tap (the game spends the Δv), or flown by hand in `space.ts`: n-body gravity on rails for the worlds, real burns, and a planner.
 - **Landing:** a guided descent where you choose the site and the burn starts automatically. If Δv or TWR fall short, it doesn't go well.

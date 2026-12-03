@@ -3,6 +3,7 @@ import {
   BKind, BUILDINGS, BUILD_ORDER, Cost, GEAR, GOALS, Gear, PAD_UPGRADE, PARTS, PART_ORDER, PartId, RES, RES_LIST, RES_MASS, Res, SITES, SPECS,
   SiteType, TECH, TECHS, TechId, WEATHER, ZONES, costText, fmt,
 } from './data';
+import { stageProp } from './physics';
 import { Ascent, DV, DesignPart, EARTH, LFUELS, FUEL_NAME, MARS_DV, MOON_DIST, PLANETS, Planet, WINDOW_HALF_H, abortAscent, altitude, giveControl, orbitOf, runToEnd, speed, stageNow, stepAscent, takeControl } from './physics';
 import { EXAMPLES } from './designs';
 import { FlyMark, Hit, Renderer, View, drawRocket, rocketSize } from './render';
@@ -29,7 +30,7 @@ let buildKind: BKind | null = null;
 type SheetKind = 'build' | 'research' | 'people' | 'rockets' | 'log' | 'menu' | 'bld' | 'exp' | 'space' | 'newsite';
 let sheet: SheetKind | null = null;
 let hits: Hit[] = [];
-let flight: { a: Ascent; parts: DesignPart[]; siteType: SiteType; launchT: number; speed: number; endAt: number; logN: number; ctlKey: string } | null = null;
+let flight: { a: Ascent; parts: DesignPart[]; siteType: SiteType; launchT: number; speed: number; endAt: number; logN: number; ctlKey: string; zoom: number; map: boolean } | null = null;
 /** Steering held down (-1 towards straight up, 1 towards flat), from the on-screen buttons or the keyboard. */
 let steer = 0;
 let landing: { parts: DesignPart[]; type: SiteType; t0: number; ok: boolean; rep: G.Report; up?: boolean } | null = null;
@@ -985,7 +986,7 @@ function doLaunch() {
   ld = null;
   closeCard();
   closeSheet();
-  flight = { a, parts, siteType: st.type, launchT: s!.t, speed: 1, endAt: 0, logN: -1, ctlKey: '' };
+  flight = { a, parts, siteType: st.type, launchT: s!.t, speed: 1, endAt: 0, logN: -1, ctlKey: '', zoom: 1, map: false };
   steer = 0;
   R.resetFlight();
   $('hud').innerHTML = '<div class="tele" id="tele"></div><div class="hudlog" id="hudlog"></div><div class="hudctl" id="hudctl"></div><div class="pilot" id="pilot"></div>';
@@ -1009,6 +1010,7 @@ function flightFrame(dt: number) {
     engine(a.thrusting ? 0.4 + 0.6 * Math.max(0, 1 - altitude(a) / 60_000) : 0);
     if ((a.mode as string) === 'done') { f.endAt = performance.now() + 1400; engine(0); if (a.end === 'breakup') sfx('boom'); }
   }
+  R.flightZoom = f.zoom; R.flightMap = f.map;
   R.drawFlight(a, f.parts, f.siteType, f.launchT, view.now);
   hud();
   if (a.mode === 'done' && performance.now() > f.endAt) {
@@ -1031,12 +1033,12 @@ function hud() {
   const o = orbitOf(a.x, a.y, a.vx, a.vy, EARTH);
   const t = Math.floor(a.t);
   const km = (m: number) => (Number.isFinite(m) ? `${(m / 1000).toFixed(1)} km` : '∞');
-  $('tele').innerHTML = loc(`span>Time</span><span>T+${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}</span>
+  $('tele').innerHTML = loc(`<span>Time</span><span>T+${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}</span>
     <span>Altitude</span><span>${km(alt)}</span><span>${alt < 30_000 ? 'Speed (over ground)' : 'Speed (orbital)'}</span><span>${Math.round(alt < 30_000 ? surfaceSpeed(a) : speed(a))} m/s</span>
     <span>Apoapsis</span><span>${o.ap > 0 ? km(o.ap) : '-'}</span><span>Periapsis</span><span class="${o.pe > EARTH.atmoTop ? 'good' : ''}">${o.pe > -EARTH.radius * 0.95 ? km(o.pe) : '-'}</span>
     <span>Pitch</span><span>${deg(a.pitch)}°${a.pitch < 0.05 ? ' (up)' : Math.abs(a.pitch - Math.PI / 2) < 0.05 ? ' (flat)' : ''}</span>
     <span>Stage</span><span>${a.stage + 1}/${a.cfg.stages.length}</span><span>Throttle</span><span>${a.thrusting ? Math.round(a.throttle * 100) + '%' : 'off'}</span>
-    <span>Air pressure (Q)</span><span class="${a.q > a.cfg.qLimit * 0.75 ? 'bad' : ''}">${(a.q / 1000).toFixed(1)} kPa</span><span>Δv used</span><span>${(a.dvUsed / 1000).toFixed(2)} km/s</span>`);
+    <span>Air pressure (Q)</span><span class="${a.q > a.cfg.qLimit * 0.75 ? 'bad' : ''}">${(a.q / 1000).toFixed(1)} kPa</span><span>Δv used</span><span>${(a.dvUsed / 1000).toFixed(2)} km/s</span>${fuelGauge(a)}`);
   if (a.log.length !== f.logN) {
     f.logN = a.log.length;
     $('hudlog').innerHTML = loc(a.log.slice(-5).map((l) => `<div class="${l.kind ?? ''}">T+${Math.floor(l.t)}s ${esc(l.text)}</div>`).join(''));
@@ -1044,10 +1046,13 @@ function hud() {
   // The buttons are only rebuilt when something about them changes, so a tap is never lost mid-press.
   const done = a.mode === 'done';
   const canStage = a.stage < a.cfg.stages.length - 1 && a.mode !== 'pad';
-  const key = [f.speed, !!a.manual, canStage, done].join();
+  const canAim = !done && !a.manual && a.cfg.guided && a.cfg.targetAlt > 0 && a.mode !== 'circ';
+  const key = [f.speed, !!a.manual, canStage, done, f.map, canAim, a.cfg.targetAlt].join();
   if (key !== f.ctlKey) {
     f.ctlKey = key;
-    $('hudctl').innerHTML = done ? '' : `${[1, 4, 16, 64].map((v) => `<button class="${f.speed === v ? 'on' : ''}" data-act="f-speed" data-v="${v}">${v}×</button>`).join('')}<button data-act="f-skip" title="Let the autopilot finish the flight">⏭ Skip</button>`;
+    $('hudctl').innerHTML = done ? '' : `${[1, 4, 16, 64].map((v) => `<button class="${f.speed === v ? 'on' : ''}" data-act="f-speed" data-v="${v}">${v}×</button>`).join('')}<button data-act="f-skip" title="Let the autopilot finish the flight">⏭ Skip</button>
+      <button data-act="f-zoom" data-v="1.6" title="Zoom in (+)">＋</button><button data-act="f-zoom" data-v="0.625" title="Zoom out (−)">－</button><button class="${f.map ? 'on' : ''}" data-act="f-map" title="Switch between the rocket and a map of the orbit (Tab)">${f.map ? '🚀 Rocket' : '🌍 Map'}</button>
+      ${canAim ? `<button data-act="f-alt" data-v="50" title="Aim for a higher orbit">⬆️ Higher</button><span class="pthr">${loc(`${Math.round(a.cfg.targetAlt / 1000)} km`)}</span><button data-act="f-alt" data-v="-50" title="Aim for a lower orbit">⬇️ Lower</button>` : ''}`;
     const stageBtn = `<button data-act="f-stage" ${canStage ? '' : 'disabled'} title="Drop this stage now (Space)">✂️ Stage</button>`;
     $('pilot').innerHTML = done ? '' : a.manual
       ? `<div class="prow"><button class="hold" data-hold="-1" title="Steer towards straight up (← or A)">⟲</button><div class="pmid" id="pmid"></div><button class="hold" data-hold="1" title="Steer east, towards flat (→ or D)">⟳</button></div>
@@ -1068,6 +1073,18 @@ function hud() {
     $('pmid').innerHTML = loc(`<b>${deg(a.manual.pitch)}°</b><small>${esc(hint)}</small>`);
     $('pthr').textContent = `${Math.round(a.manual.throttle * 100)}%`;
   }
+}
+/** A bar of fuel left for each stage still on the rocket. */
+function fuelGauge(a: Ascent): string {
+  const rows: string[] = [];
+  for (let i = a.stage; i < a.cfg.stages.length; i++) {
+    const full = a.startProp[i];
+    if (!(full > 0)) continue;
+    const left = Math.max(0, Math.min(1, stageProp(a.sts[i]) / full));
+    const col = left < 0.15 ? '#ff7b72' : left < 0.35 ? '#ffb347' : '#7ee787';
+    rows.push(`<div class="fg ${i === a.stage ? 'now' : ''}"><b>⛽ Stage ${i + 1}</b><i><em style="width:${(left * 100).toFixed(1)}%;background:${col}"></em></i><b>${Math.round(left * 100)}%</b></div>`);
+  }
+  return rows.length ? `<div class="fuel">${rows.join('')}</div>` : '';
 }
 function surfaceSpeed(a: Ascent) {
   const omega = (EARTH.rotV * Math.cos((a.cfg.lat * Math.PI) / 180)) / EARTH.radius;
@@ -1830,6 +1847,18 @@ document.addEventListener('click', (e) => {
     case 'l-cancel': closeCard(); return;
     case 'l-go': doLaunch(); return;
     case 'f-speed': flight!.speed = Number(v); return;
+    case 'f-zoom': if (flight) flight.zoom = Math.max(1e-6, Math.min(6, flight.zoom * Number(v))); return;
+    case 'f-map': if (flight) { flight.map = !flight.map; flight.zoom = 1; } return;
+    case 'f-alt': {
+      const a = flight?.a;
+      if (!a || !a.cfg.guided || a.cfg.targetAlt <= 0) return;
+      a.cfg.targetAlt = Math.max(100_000, Math.min(2_000_000, a.cfg.targetAlt + Number(v) * 1000));
+      // Already coasting to a lower top: climb again.
+      const o = orbitOf(a.x, a.y, a.vx, a.vy, EARTH);
+      if (a.mode === 'coast' && o.ap < a.cfg.targetAlt * 0.97) a.mode = 'ascent';
+      toast(loc(`🎯 Aiming for a ${Math.round(a.cfg.targetAlt / 1000)} km orbit.`));
+      return;
+    }
     case 'f-manual': if (flight) takeControl(flight.a); return;
     case 'f-auto': if (flight) giveControl(flight.a); return;
     case 'f-stage': if (flight && stageNow(flight.a)) sfx('stage'); return;
@@ -1936,6 +1965,7 @@ function updateGhost(px: number, py: number) {
   view.ghost = { kind: buildKind!, x, ok: G.placeOk(st, buildKind!, x) };
 }
 canvas.addEventListener('wheel', (e) => {
+  if (flight) { flight.zoom = Math.max(1e-6, Math.min(6, flight.zoom * Math.exp(-e.deltaY * 0.0015))); e.preventDefault(); return; }
   if (view.mode !== 'site') return;
   if (fly) { fly.zoom = Math.max(0.05, Math.min(400, fly.zoom * Math.exp(-e.deltaY * 0.0015))); e.preventDefault(); return; }
   view.camX += (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY);
@@ -1976,6 +2006,9 @@ window.addEventListener('keydown', (e) => {
     const a = flight.a, k = e.key.toLowerCase();
     if (k === 'm') { if (a.manual) giveControl(a); else takeControl(a); }
     if (k === ' ') { if (stageNow(a)) sfx('stage'); e.preventDefault(); }
+    if (k === 'tab') { flight.map = !flight.map; flight.zoom = 1; e.preventDefault(); }
+    if (k === '=' || k === '+') flight.zoom = Math.min(6, flight.zoom * 1.6);
+    if (k === '-') flight.zoom = Math.max(1e-6, flight.zoom * 0.625);
     if (a.manual) {
       if (k === 'arrowleft' || k === 'a') steer = -1;
       if (k === 'arrowright' || k === 'd') steer = 1;

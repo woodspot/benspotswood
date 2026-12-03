@@ -990,9 +990,19 @@ export class Renderer {
 
   // ===== flight =====
   resetFlight() { this.smoke = []; this.debris = []; this.trail = []; this.lastStage = 0; this.lastSrb = 0; }
+  /** Launch view: zoom (1 = the rocket fills a third of the screen), and the full-screen map instead of the rocket. */
+  flightZoom = 1;
+  flightMap = false;
   drawFlight(a: Ascent, parts: DesignPart[], siteType: SiteType, launchT: number, now: number) {
     const c = this.c;
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    if (this.flightMap) {
+      c.fillStyle = '#02030a'; c.fillRect(0, 0, this.w, this.h);
+      this.starfield(1);
+      if (this.trail.length === 0 || a.t - (this.trailT ?? 0) > 2) { this.trail.push({ x: a.x, y: a.y }); this.trailT = a.t; }
+      this.inset(a, true, launchT);
+      return;
+    }
     const alt = altitude(a);
     const R = EARTH.radius;
     const r = Math.hypot(a.x, a.y);
@@ -1016,35 +1026,38 @@ export class Renderer {
     }
     live = parts.filter((x, i) => ps[i] >= a.stage && (PARTS[x.p].kind !== 'srb' || a.sts[ps[i]].srbOn.some(Boolean)));
     const sz = rocketSize(parts);
-    const k = clamp((this.h * 0.36) / sz.h, 1.2, 60);
-    const cx = this.w / 2, cy = this.h * 0.52;
+    const k = clamp((this.h * 0.36) / sz.h, 1.2, 60) * this.flightZoom;
+    // On phones the HUD fills the top half: keep the rocket below it.
+    const cx = this.w / 2, cy = this.h * (this.w < 700 ? 0.64 : 0.52);
+    // Zoomed out far enough, the real round Earth is in view instead of flat ground.
+    const trueEarth = R * k < 4e6 && alt * k < this.h * 3;
+    const sunLight = clamp(0.35 + Math.sin(TAU * ((launchT + a.t / 3600) / 24 - 0.25)), 0.3, 1);
     // Sky by altitude
     const sunAlt = Math.sin(TAU * (launchT / 24 - 0.25));
     const baseTop = sunAlt > 0.2 ? '#4a86d0' : sunAlt > -0.1 ? '#2b2a58' : '#04060f';
     const baseBot = sunAlt > 0.2 ? '#c9d9d6' : sunAlt > -0.1 ? '#f08a4b' : '#141c34';
-    const f = clamp(alt / 55_000, 0, 1);
+    // Dark when high up, or when zoomed far enough out to see the planet from outside.
+    const f = Math.max(clamp(alt / 55_000, 0, 1), clamp(Math.log10((this.h * 40) / (R * k)) / 1.5, 0, 1));
     const g = c.createLinearGradient(0, 0, 0, this.h);
     g.addColorStop(0, mix(baseTop, '#000005', f));
     g.addColorStop(1, mix(baseBot, '#05081a', Math.pow(f, 0.7)));
     c.fillStyle = g;
     c.fillRect(0, 0, this.w, this.h);
-    this.starfield(clamp((alt - 15_000) / 40_000, 0, 1));
+    this.starfield(Math.max(clamp((alt - 15_000) / 40_000, 0, 1), clamp(f * 1.5 - 0.5, 0, 1)));
+    const downDeg = (ang * 180) / Math.PI;
+    if (trueEarth) drawEarth(c, cx, cy + (alt + R) * k, R * k, launchT + a.t / 3600, { big: true, lat: a.cfg.lat, rotDeg: downDeg, light: sunLight });
     // Earth's limb when high up
-    if (alt > 20_000) {
+    else if (alt > 20_000) {
       const t = clamp((alt - 20_000) / 300_000, 0, 1);
       const rr = this.w * lerp(14, 1.1, Math.pow(t, 0.35));
       const ey = this.h + rr - lerp(this.h * 0.04, this.h * 0.3, Math.pow(t, 0.5));
-      const eg = c.createRadialGradient(cx, ey, rr * 0.9, cx, ey, rr);
-      eg.addColorStop(0, '#1d4a8a'); eg.addColorStop(0.97, '#3d7ac8'); eg.addColorStop(1, '#9fd3ff');
-      c.fillStyle = eg; c.beginPath(); c.arc(cx, ey, rr, 0, TAU); c.fill();
-      c.strokeStyle = 'rgba(140,200,255,.6)'; c.lineWidth = 6; c.beginPath(); c.arc(cx, ey, rr + 3, Math.PI * 1.1, Math.PI * 1.9); c.stroke(); c.lineWidth = 1;
-      // cloud bands
-      c.fillStyle = 'rgba(255,255,255,.15)';
-      for (let i = 0; i < 6; i++) { const xx = ((i * 337 - down * 0.0008 * this.w) % (this.w * 1.5) + this.w * 1.5) % (this.w * 1.5) - this.w * 0.25; c.beginPath(); c.ellipse(xx, ey - rr + 25 + i * 8, 90, 8, 0, 0, TAU); c.fill(); }
+      // The real map, turning beneath as the rocket flies east.
+      drawEarth(c, cx, ey, rr, launchT + a.t / 3600, { big: true, lat: a.cfg.lat, rotDeg: downDeg, light: sunLight });
+      c.strokeStyle = 'rgba(140,200,255,.55)'; c.lineWidth = 5; c.beginPath(); c.arc(cx, ey, rr + 2, Math.PI * 1.05, Math.PI * 1.95); c.stroke(); c.lineWidth = 1;
     }
     // The ground and pad, while close
     const gyPix = cy + alt * k + (sz.h * k) / 2;
-    if (gyPix < this.h + 200) {
+    if (gyPix < this.h + 200 && !trueEarth) {
       const padX = cx - down * k;
       c.fillStyle = siteType === 'desert' ? '#c8a878' : siteType === 'polar' ? '#dde6ee' : '#4a5a32';
       c.fillRect(0, gyPix, this.w, this.h - gyPix + 400);
@@ -1095,27 +1108,31 @@ export class Renderer {
     const plumes = drawRocket(c, live, 0, (lsz.h * k) / 2, k, { flame: a.thrusting ? 1 : 0, fairing: fairingOn, time: now });
     if (a.thrusting) drawPlumes(c, plumes, a.throttle, clamp(alt / 40_000, 0, 1), now);
     c.restore();
+    if (lsz.h * k < 10) {
+      c.strokeStyle = '#ffb347'; c.lineWidth = 2; c.beginPath(); c.arc(cx, cy, 9, 0, TAU); c.stroke(); c.lineWidth = 1;
+      c.fillStyle = '#ffb347'; c.beginPath(); c.arc(cx, cy, 2.5, 0, TAU); c.fill();
+      c.font = '12px system-ui'; c.textAlign = 'left'; c.fillText('🚀 your rocket', cx + 13, cy + 4);
+    }
     if (!fairingOn && this.lastFairing) { this.lastFairing = false; }
     // Trajectory inset
     if (this.trail.length === 0 || a.t - (this.trailT ?? 0) > 2) { this.trail.push({ x: a.x, y: a.y }); this.trailT = a.t; }
-    this.inset(a);
+    this.inset(a, false, launchT);
     void r;
   }
   lastFairing = true;
   trailT = 0;
-  inset(a: Ascent) {
+  inset(a: Ascent, full = false, launchT = 0) {
     const c = this.c;
-    const size = Math.min(170, this.w * 0.3);
+    const size = full ? Math.min(this.w - 20, this.h - (this.w < 700 ? 330 : 190)) : Math.min(170, this.w * 0.3);
     // On narrow screens the pilot controls take the bottom edge: sit above them.
-    const x0 = this.w - size - 10, y0 = this.h - size - (this.w < 700 ? 230 : 10);
-    c.fillStyle = 'rgba(4,8,18,.8)'; c.strokeStyle = '#2c3a5e';
-    roundRect(c, x0, y0, size, size, 12); c.fill(); c.stroke();
+    const x0 = full ? (this.w - size) / 2 : this.w - size - 10, y0 = full ? (this.w < 700 ? 150 : 90) : this.h - size - (this.w < 700 ? 230 : 10);
+    if (!full) { c.fillStyle = 'rgba(4,8,18,.8)'; c.strokeStyle = '#2c3a5e'; roundRect(c, x0, y0, size, size, 12); c.fill(); c.stroke(); }
     const R = EARTH.radius;
-    const sc = (size * 0.28) / R;
+    const sc = ((size * 0.28) / R) * (full ? this.flightZoom : 1);
     const ox = x0 + size / 2, oy = y0 + size / 2;
     // atmosphere and Earth
     c.fillStyle = 'rgba(80,140,220,.25)'; c.beginPath(); c.arc(ox, oy, (R + 70_000) * sc, 0, TAU); c.fill();
-    drawEarth(c, ox, oy, R * sc, 0);
+    drawEarth(c, ox, oy, R * sc, launchT + a.t / 3600);
     // predicted orbit
     const pts = conic(a.x, a.y, a.vx, a.vy, EARTH.mu, 180);
     c.strokeStyle = 'rgba(255,179,71,.6)'; c.setLineDash([3, 3]); c.beginPath();
@@ -1131,9 +1148,13 @@ export class Renderer {
     this.trail.forEach((p, i) => { const px = ox + p.x * sc, py = oy - p.y * sc; if (i) c.lineTo(px, py); else c.moveTo(px, py); });
     c.lineTo(ox + a.x * sc, oy - a.y * sc);
     c.stroke();
-    c.fillStyle = '#fff'; c.beginPath(); c.arc(ox + a.x * sc, oy - a.y * sc, 3, 0, TAU); c.fill();
-    c.fillStyle = 'rgba(255,255,255,.6)'; c.font = '10px system-ui'; c.textAlign = 'left';
-    c.fillText('Trajectory', x0 + 8, y0 + 14);
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(ox + a.x * sc, oy - a.y * sc, full ? 5 : 3, 0, TAU); c.fill();
+    c.fillStyle = 'rgba(255,255,255,.6)'; c.font = full ? '13px system-ui' : '10px system-ui'; c.textAlign = 'left';
+    if (full) {
+      c.fillText('🚀 your rocket', ox + a.x * sc + 9, oy - a.y * sc + 4);
+      c.fillStyle = 'rgba(126,231,135,.9)'; c.fillText('— flown so far', x0 + 8, y0 + size - 26);
+      c.fillStyle = 'rgba(255,179,71,.9)'; c.fillText('- - where it is heading now', x0 + 8, y0 + size - 8);
+    } else c.fillText('Trajectory (tap 🌍 Map)', x0 + 8, y0 + 14);
   }
 
   // ===== Earth–Moon map =====

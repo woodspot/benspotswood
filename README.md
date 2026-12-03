@@ -54,11 +54,11 @@ One-time setup:
 - `space.ts` – hand-flown spaceflight: the Sun, Earth, Moon and planets on the same paths as the Space map, a ship pulled by all of them (RK4, with exact two-body jumps for quiet orbits), spheres of influence, burns that use the ship's real stages, drag, heat and parachutes, touchdown, the path ahead, and a burn planner (transfers, aim fixes, braking into orbit, rounding off). Pure
 - `sim.ts` – the game rules: sites, survivors, production and power, expeditions, research, rockets and launches, ships in space, landings, colonies, launches from the Moon, Mars and Ceres, stations and fuel depots, planet windows and transfers (Mars, Ceres, Jupiter), the sandbox, goals, saving. Pure and seeded
 - `render.ts` – canvas drawing: the base in side view, rockets built from their parts, the flight, the Earth–Moon map, landings
-- `designs.ts` – the example rockets shown in the Assembly Hall
+- `designs.ts` – the example rockets shown in the Assembly Hall (`examples.test.ts` flies every Earth one to orbit)
 - `checks.ts` – what each part needs and what a design is missing (fuel per stage, fairings, steering, misplaced engines), with the part that fixes each problem. Pure
 - `units.ts` – metric or US units: converts amounts in text on the way to the screen
 - `autopilot.ts` – the mission autopilot: plans a trip (window, transfer, aim fixes, braking or diving into the air, landing) as a checklist and flies it one frame at a time. Pure
-- `earth.ts` – a lifelike Earth for the maps: continents, deserts, ice and clouds painted on a flat map and wrapped onto a lit, turning globe
+- `earth.ts` – a lifelike Earth: continents, deserts, ice and clouds painted on a flat map and wrapped onto a lit, turning globe, or painted close up (with added detail) under a launching rocket
 - `main.ts` – menus, panels, the rocket designer, the launch dialog and the game loop; `sound.ts` – synthesized sounds
 - `physics.test.ts`, `sim.test.ts` – physics checks, and the whole arc from first smelter to a Moon colony
 - `era4.test.ts` – stations, depots, Moon launches, the reusable Moon tanker and aerobraking

@@ -308,7 +308,7 @@ export function abortAscent(a: Ascent) {
   say(a, a.reason!, 'fail');
 }
 
-const stageProp = (s: StageState) => sumProp(s.prop) + s.srbProp.reduce((a, b) => a + b, 0);
+export const stageProp = (s: StageState) => sumProp(s.prop) + s.srbProp.reduce((a, b) => a + b, 0);
 
 export function newAscent(cfg: AscentCfg): Ascent {
   const R = cfg.body.radius;

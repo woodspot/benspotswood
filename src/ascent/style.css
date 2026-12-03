@@ -136,7 +136,8 @@ input, select { font:inherit; color:var(--text); background:#0e1424; border:1px 
 .tele span:nth-child(even) { text-align:right; font-weight:600; }
 .hudlog { background:rgba(4,8,18,.7); border:1px solid var(--line); border-radius:12px; padding:6px 12px; font-size:.84rem; max-width:360px; max-height:150px; overflow:hidden; display:flex; flex-direction:column; justify-content:flex-end; }
 .hudlog .fail { color:var(--bad); } .hudlog .good { color:var(--good); } .hudlog .stage { color:var(--accent2); }
-.hudctl { display:flex; gap:6px; margin-left:auto; flex-wrap:wrap; }
+.hudctl { display:flex; gap:6px; margin-left:auto; flex-wrap:wrap; justify-content:flex-end; align-items:center; max-width:340px; }
+.hudctl .pthr { font-weight:600; font-variant-numeric:tabular-nums; padding:0 2px; text-shadow:0 1px 3px #000; }
 .hudctl button { background:rgba(4,8,18,.85); border:1px solid var(--line); border-radius:10px; padding:6px 12px; }
 .hudctl button.on { border-color:var(--accent); color:var(--accent); }
 .pilot { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(14px + env(safe-area-inset-bottom)); display:flex; flex-direction:column; gap:6px; align-items:center; z-index:5; width:max-content; max-width:calc(100vw - 16px); }
@@ -291,3 +292,12 @@ body.dragging, body.dragging * { cursor:grabbing !important; user-select:none; }
 }
 @media (max-width: 640px) { .sp button[data-act="d-move"] { display:none; } }
 @media (max-width: 640px) { .sp { flex-wrap:nowrap; } .sp .nm { flex:1 1 0; } }
+
+/* launch: fuel gauges */
+.tele .fuel { grid-column:1 / -1; display:flex; flex-direction:column; gap:3px; margin-top:4px; }
+.tele .fg { display:grid; grid-template-columns:auto 1fr 3em; gap:6px; align-items:center; font-size:.8rem; opacity:.65; }
+.tele .fg.now { opacity:1; }
+.tele .fg b { font-weight:600; color:var(--text, #fff); text-align:right; }
+.tele .fg b:first-child { text-align:left; color:var(--dim); }
+.tele .fg i { display:block; height:8px; background:rgba(255,255,255,.1); border-radius:4px; overflow:hidden; min-width:60px; }
+.tele .fg em { display:block; height:100%; border-radius:4px; transition:width .2s; }
