@@ -14,7 +14,8 @@ import * as G from './sim';
 import { State, touchOk } from './sim';
 import { engine, isMuted, setMuted, sfx, unlock } from './sound';
 import { getUnits, loc, setUnits } from './units';
-import { Issue, checkDesign, fixIndex, fixParts, fuelTag, partNeeds } from './checks';
+import * as AP from './autopilot';
+import { FUELS, Issue, checkDesign, fixIndex, fixParts, fuelTag, partNeeds } from './checks';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('view');
@@ -384,6 +385,8 @@ function menuSheet(): [string, string] {
     <button class="btn ghost" data-act="save">💾 Save now</button>
     <button class="btn ghost" data-act="mute">${isMuted() ? '🔇 Sound off' : '🔊 Sound on'}</button>
     <button class="btn ghost" data-act="units">📏 Units: ${getUnits() === 'us' ? 'US (miles, mph, feet)' : 'Metric (km, m/s)'}</button>
+    <button class="btn ghost" data-act="hard">🎚️ Difficulty: ${G.relaxed(s!) ? 'Relaxed' : 'Realistic'}</button>
+    <p class="dim" style="margin:0">${G.relaxed(s!) ? 'Relaxed: new engines never fail, the weather is kinder, crews always get out, and 70% of a lost rocket comes back.' : 'Realistic: engines can fail, storms wreck launches, and a crew needs an Escape Tower.'}</p>
     <button class="btn ghost" data-act="how">❓ How to play</button>
     <button class="btn ghost" data-act="quit">🏠 Save and quit to menu</button>
     </div><h3>Progress</h3><p class="dim">Day ${G.dayOf(s!.t)} · ${s!.stats.launches} launches (${s!.stats.failures} failed) · ${s!.stats.expeditions} expeditions · ${s!.sats.length} satellites · ${s!.survivors.length} people</p>
@@ -520,7 +523,7 @@ function renderDesigner() {
     const d = PARTS[p];
     const locked = !known(p);
     const need = needed.has(p) && !locked;
-    return `<button class="part ${locked ? 'off' : ''} ${need ? 'need' : ''}" data-act="d-add" data-v="${p}" title="${esc(d.about)}"><span class="ic">${locked ? '🔒' : d.icon}</span><span><b>${d.name}${need ? ' <em class="needtag">needed</em>' : ''}</b><small>${partLine(p)}</small><small class="nd">${esc(partNeeds(p))}</small></span></button>`;
+    return `<button class="part ${locked ? 'off' : ''} ${need ? 'need' : ''}" data-act="d-add" data-v="${p}" ${locked ? '' : `data-drag="p:${p}" data-dragdir="h"`} title="${esc(d.about)}"><span class="ic">${locked ? '🔒' : d.icon}</span><span><b>${d.name}${need ? ' <em class="needtag">needed</em>' : ''}</b><small>${partLine(p)}</small><small class="nd">${esc(partNeeds(p))}</small></span></button>`;
   };
   const cat = PART_ORDER.map(partBtn);
   const groups: [string, PartId[]][] = [
@@ -544,7 +547,7 @@ function renderDesigner() {
     const nTxt = d.multi ? (d.kind === 'srb' ? `${x.n * 2}×` : `${x.n}×`) : '';
     const mine = issues.filter((y) => y.at === i);
     const lvl = mine.some((y) => y.level === 'bad') ? 'bad' : mine.length ? 'warn' : '';
-    stackHtml += `<div class="sp ${i === draft.sel ? 'sel' : ''} ${d.kind === 'decoupler' ? 'dec' : ''} ${lvl}" data-act="d-sel" data-v="${i}"><span>${d.icon}</span><span class="nm">${nTxt} ${d.name}${d.fuel ? ` ${fuelTag(d.fuel)}` : ''}</span>
+    stackHtml += `<div class="sp ${i === draft.sel ? 'sel' : ''} ${d.kind === 'decoupler' ? 'dec' : ''} ${lvl}" data-act="d-sel" data-v="${i}" data-row="${i}"><span class="grip" data-drag="i:${i}" title="Drag to move, or drag off to remove">⠿</span><span>${d.icon}</span><span class="nm">${nTxt} ${d.name}${d.fuel ? ` ${fuelTag(d.fuel)}` : ''}</span>
       ${d.multi ? `<button data-act="d-n" data-v="${i}" data-d="-1">−</button><button data-act="d-n" data-v="${i}" data-d="1">+</button>` : ''}
       <button data-act="d-move" data-v="${i}" data-d="-1">▲</button><button data-act="d-move" data-v="${i}" data-d="1">▼</button><button data-act="d-del" data-v="${i}">✕</button></div>`;
     stackHtml += mine.map(issueHtml).join('');
@@ -556,7 +559,7 @@ function renderDesigner() {
     stackHtml = (nBad ? `<div class="dsum bad">⚠️ <b>${nBad} thing${nBad > 1 ? 's' : ''} missing or wrong</b>: see the red parts below.${sum.length ? `<ul>${sum.join('')}</ul>` : ''}</div>`
       : `<div class="dsum good">✅ Everything is connected${warns ? `, with ${warns} tip${warns > 1 ? 's' : ''} in yellow` : ''}.</div>`) + stackHtml;
   }
-  if (!draft.parts.length) stackHtml = '<p class="dim">Empty. Add parts from the list: start with a nose or core at the top, then tanks, then an engine. New parts go below the selected one.</p>';
+  if (!draft.parts.length) stackHtml = '<p class="dim">Empty. <b>Drag parts onto the rocket picture</b>, or tap them to add. Start with a nose or core at the top, then tanks, then an engine at the bottom.</p>';
   // Stats
   const stats: string[] = [];
   stats.push(`<div class="stagerow"><b>Whole rocket</b><span>Mass</span><span>${di.mass.toFixed(2)} t</span><span>Δv (vacuum)</span><span>${(di.dvVac / 1000).toFixed(2)} km/s</span>${onMoon ? '' : `<span>Δv (with air)</span><span>${(di.dvAscent / 1000).toFixed(2)} km/s</span>`}<span>Launch TWR${onMoon ? ` (${gName})` : ''}</span><span class="${di.info[0] && di.info[0].twr < (onMars ? 1.3 : onMoon ? 1.1 : 1) ? 'bad' : 'good'}">${di.info[0] ? di.info[0].twr.toFixed(2) : '-'}</span></div>`);
@@ -598,10 +601,11 @@ function renderDesigner() {
     <select id="d-load"><option value="">Load design…</option>${s!.designs.map((d) => `<option value="d${d.id}">${esc(d.name)}</option>`).join('')}${examples.length ? `<optgroup label="Examples">${examples.map((e, i) => `<option value="e${i}">${esc(e.name)}</option>`).join('')}</optgroup>` : ''}</select>
     <button class="btn small ghost" data-act="d-new">New</button><button class="btn small ghost" data-act="d-save">💾 Save</button>
     <span class="grow"></span><span class="dim" style="font-size:.85rem">${esc(orderWhy)}</span>
-    ${nBad && !orderWhy ? `<span class="bad" style="font-size:.85rem">⚠️ ${nBad} problem${nBad > 1 ? 's' : ''}</span>` : ''}<button class="btn small" data-act="d-order" ${orderWhy ? 'disabled' : ''}>🔨 Build (${costText(di.cost) || '-'})</button><button class="x" data-act="d-close">✕</button></header>
+    ${nBad && !orderWhy ? `<span class="bad" style="font-size:.85rem">⚠️ ${nBad} problem${nBad > 1 ? 's' : ''}</span>` : ''}${s!.flags.sandbox ? `<button class="btn small" data-act="d-try" ${orderWhy ? 'disabled' : ''} title="Build it instantly and go to the pad">🚀 Launch it</button>` : `<button class="btn small" data-act="d-order" ${orderWhy ? 'disabled' : ''}>🔨 Build (${costText(di.cost) || '-'})</button>`}<button class="x" data-act="d-close">✕</button></header>
     <div class="tabs2">${(['parts', 'rocket', 'stats'] as const).map((t) => `<button class="${draft.tab === t ? 'on' : ''}" data-act="d-tab" data-v="${t}">${{ parts: '🧩 Parts', rocket: `🚀 Rocket${nBad ? ` <span class="badge">${nBad}</span>` : ''}`, stats: '📊 Numbers' }[t]}</button>`).join('')}</div>
     <div class="dz catalog ${draft.tab === 'parts' ? 'show' : ''}">${catHtml}</div>
-    <div class="dz ${draft.tab === 'rocket' ? 'show' : ''}"><div class="stackwrap"><canvas id="rocket-cv"></canvas><div class="stack">${stackHtml}</div></div></div>
+    <div class="dz build ${draft.tab === 'rocket' ? 'show' : ''}"><div class="stackwrap"><canvas id="rocket-cv"></canvas><div class="stack">${stackHtml}</div></div>
+      <div class="tray" title="Drag a part up onto the rocket">${trayHtml(known, needed)}</div></div>
     <div class="dz stats ${draft.tab === 'stats' ? 'show' : ''}">${stats.join('')}</div>`);
   $<HTMLInputElement>('d-name').addEventListener('input', (e) => { draft.name = (e.target as HTMLInputElement).value; });
   $<HTMLSelectElement>('d-load').addEventListener('change', (e) => {
@@ -611,6 +615,14 @@ function renderDesigner() {
     renderDesigner();
   });
   drawDesignerRocket();
+}
+/** Parts as small chips, to drag onto the rocket. Needed ones first. */
+function trayHtml(known: (p: PartId) => boolean, needed: Set<PartId>): string {
+  const order = [...[...needed].filter(known), ...PART_ORDER.filter((p) => known(p) && !needed.has(p))];
+  return order.map((p) => {
+    const d = PARTS[p];
+    return `<button class="chip ${needed.has(p) ? 'need' : ''}" data-act="d-add" data-v="${p}" data-drag="p:${p}" data-dragdir="v" title="${esc(d.name)}: ${esc(partNeeds(p))}"><span class="ic">${d.icon}</span><small>${esc(d.name.replace(/ \(.*\)$/, ''))}</small>${d.fuel ? `<i class="fdot" style="background:${FUELS[d.fuel].color}"></i>` : ''}</button>`;
+  }).join('');
 }
 function issueHtml(x: Issue): string {
   const fixes = (x.fix ?? []).map((p) => {
@@ -628,9 +640,11 @@ function partLine(p: PartId): string {
   bits.push(costText(d.cost));
   return bits.join(' · ');
 }
+let designLayout: { i: number; x0: number; x1: number; y0: number; y1: number; side?: boolean }[] = [];
 function drawDesignerRocket() {
   const cv = document.getElementById('rocket-cv') as HTMLCanvasElement | null;
   if (!cv) return;
+  designLayout = [];
   const w = cv.clientWidth, h = cv.clientHeight;
   if (!w || !h) return;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -638,15 +652,217 @@ function drawDesignerRocket() {
   const c = cv.getContext('2d')!;
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   c.clearRect(0, 0, w, h);
-  if (!draft.parts.length) return;
+  if (!draft.parts.length) {
+    c.fillStyle = '#3a3f4a'; c.fillRect(0, h - 22, w, 22);
+    c.strokeStyle = dnd?.drop ? '#7ee787' : 'rgba(154,166,196,.5)'; c.setLineDash([6, 5]); c.lineWidth = 2;
+    c.strokeRect(w / 2 - 40, h - 22 - 160, 80, 156); c.setLineDash([]);
+    c.fillStyle = '#9aa6c4'; c.font = '13px system-ui'; c.textAlign = 'center';
+    c.fillText('Drag parts here', w / 2, h - 22 - 80);
+    return;
+  }
   const sz = rocketSize(draft.parts);
   const k = Math.min((h - 60) / (sz.h + 2), (w - 30) / (sz.w + 1), 60);
   c.fillStyle = '#3a3f4a'; c.fillRect(0, h - 22, w, 22);
-  drawRocket(c, draft.parts, w / 2, h - 22, k, { highlight: draft.sel });
+  drawRocket(c, draft.parts, w / 2, h - 22, k, { highlight: dnd?.from !== undefined ? dnd.from : draft.sel, layout: designLayout });
+  // Where the dragged part would go.
+  const dr = dnd?.drop;
+  if (dnd?.started && PARTS[dnd.part].multi) {
+    c.fillStyle = '#7ee787'; c.font = '11px system-ui'; c.textAlign = 'left';
+    c.fillText(PARTS[dnd.part].kind === 'srb' ? 'Drop beside the rocket to strap boosters on' : `Drop beside another ${PARTS[dnd.part].name} to put them side by side`, 8, 30);
+  }
+  if (dr && dr.where === 'canvas') {
+    c.strokeStyle = '#7ee787'; c.fillStyle = 'rgba(126,231,135,.25)'; c.lineWidth = 3;
+    if (dr.side !== undefined) {
+      for (const r of designLayout.filter((q) => q.i === dr.side)) { c.fillRect(r.x0 - 6, r.y0 - 3, r.x1 - r.x0 + 12, r.y1 - r.y0 + 6); c.strokeRect(r.x0 - 6, r.y0 - 3, r.x1 - r.x0 + 12, r.y1 - r.y0 + 6); }
+    } else {
+      const y = dropY(dr.at, h - 22);
+      c.beginPath(); c.moveTo(w / 2 - 60, y); c.lineTo(w / 2 + 60, y); c.stroke();
+      c.beginPath(); c.moveTo(w / 2 - 66, y - 6); c.lineTo(w / 2 - 58, y); c.lineTo(w / 2 - 66, y + 6); c.fill();
+    }
+  }
   // human for scale
   c.fillStyle = '#ffb347'; c.fillRect(w - 18, h - 22 - 1.8 * k, Math.max(1, 0.4 * k), 1.8 * k);
   c.fillStyle = '#9aa6c4'; c.font = '10px system-ui'; c.textAlign = 'right'; c.fillText(loc(`${sz.h.toFixed(0)} m tall`), w - 6, 14);
 }
+// ---------- drag and drop in the designer ----------
+interface Drop { where: 'canvas' | 'list' | 'remove'; at: number; side?: number }
+interface Dnd { part: PartId; from?: number; x: number; y: number; dir: string; touch: boolean; started: boolean; ghost: HTMLElement | null; drop: Drop | null }
+let dnd: Dnd | null = null;
+let dndClickBlock = 0;
+/** The main-body extent of each part on the canvas (tanks can be several pieces). */
+function bodyRects(): Map<number, { x0: number; x1: number; y0: number; y1: number }> {
+  const m = new Map<number, { x0: number; x1: number; y0: number; y1: number }>();
+  for (const r of designLayout) {
+    if (r.side) continue;
+    const q = m.get(r.i);
+    if (!q) m.set(r.i, { ...r });
+    else { q.x0 = Math.min(q.x0, r.x0); q.x1 = Math.max(q.x1, r.x1); q.y0 = Math.min(q.y0, r.y0); q.y1 = Math.max(q.y1, r.y1); }
+  }
+  return m;
+}
+/** The height on the canvas of the gap a part would drop into. */
+function dropY(at: number, ground: number): number {
+  const m = bodyRects();
+  const ys = [...m.entries()].sort((a, b) => a[0] - b[0]);
+  if (!ys.length) return ground;
+  // Parts go top to bottom; boosters (side parts) are not in the body.
+  const below = ys.find(([i]) => i >= at);
+  if (below) return below[1].y0;
+  return ys[ys.length - 1][1].y1;
+}
+/** Which part (by index) is drawn under a point on the canvas. */
+function partAt(x: number, y: number): number {
+  for (const r of designLayout) if (x >= r.x0 - 3 && x <= r.x1 + 3 && y >= r.y0 - 2 && y <= r.y1 + 2) return r.i;
+  return -1;
+}
+function canvasDrop(x: number, y: number, part: PartId): Drop {
+  const m = bodyRects();
+  const n = draft.parts.length;
+  if (!m.size) return { where: 'canvas', at: n };
+  const d = PARTS[part];
+  // Beside a part: the same part side by side (one more of it), or boosters strapped on.
+  for (const [i, r] of m) {
+    if (y < r.y0 - 2 || y > r.y1 + 2) continue;
+    const out = x < r.x0 ? r.x0 - x : x > r.x1 ? x - r.x1 : 0;
+    const edge = Math.max(10, (r.x1 - r.x0) * 0.2);
+    const nearEdge = out > 0 ? out < 90 : x < r.x0 + edge || x > r.x1 - edge;
+    const t = draft.parts[i];
+    if (nearEdge && t.p === part && d.multi && (dnd?.from === undefined || dnd.from !== i)) return { where: 'canvas', at: i, side: i };
+    if (out > 6 && out < 90 && d.kind === 'srb') return { where: 'canvas', at: i + 1 };
+  }
+  const sorted = [...m.entries()].sort((a, b) => a[0] - b[0]);
+  if (y < sorted[0][1].y0) return { where: 'canvas', at: 0 };
+  for (const [i, r] of sorted) if (y >= r.y0 - 1 && y <= r.y1 + 1) return { where: 'canvas', at: y < (r.y0 + r.y1) / 2 ? i : i + 1 };
+  // In a gap between pieces (boosters are drawn off the body): the next part down.
+  const nxt = sorted.find(([, r]) => r.y0 > y);
+  return { where: 'canvas', at: nxt ? nxt[0] : n };
+}
+function findDrop(cx: number, cy: number): Drop | null {
+  const D = dnd!;
+  const cv = document.getElementById('rocket-cv');
+  const inside = (el: Element | null) => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom; };
+  if (cv && inside(cv)) { const r = cv.getBoundingClientRect(); return canvasDrop(cx - r.left, cy - r.top, D.part); }
+  const stack = document.querySelector('#designer .stack');
+  if (stack && inside(stack)) {
+    const rows = [...stack.querySelectorAll<HTMLElement>('.sp[data-row]')];
+    for (const row of rows) {
+      const r = row.getBoundingClientRect();
+      if (cy >= r.top && cy <= r.bottom) return { where: 'list', at: Number(row.dataset.row) + (cy > (r.top + r.bottom) / 2 ? 1 : 0) };
+    }
+    const last = rows[rows.length - 1];
+    return { where: 'list', at: last && cy < last.getBoundingClientRect().top ? 0 : draft.parts.length };
+  }
+  return D.from !== undefined ? { where: 'remove', at: -1 } : null;
+}
+function dndLabel(D: Dnd): string {
+  const d = PARTS[D.part];
+  const dr = D.drop;
+  if (!dr) return `${d.icon} ${d.name}`;
+  if (dr.where === 'remove') return `🗑️ Remove ${d.name}`;
+  if (dr.side !== undefined) return `🔗 ${d.icon} ${draft.parts[dr.side].n + (D.from !== undefined ? draft.parts[D.from].n : 1)}× side by side`;
+  return `${D.from !== undefined ? '↕️' : '➕'} ${d.icon} ${d.name}`;
+}
+function dndMoveTo(cx: number, cy: number) {
+  const D = dnd!;
+  D.drop = findDrop(cx, cy);
+  if (D.ghost) {
+    D.ghost.style.left = `${cx}px`; D.ghost.style.top = `${cy}px`;
+    D.ghost.textContent = dndLabel(D);
+    D.ghost.classList.toggle('rm', D.drop?.where === 'remove');
+    D.ghost.classList.toggle('ok', !!D.drop && D.drop.where !== 'remove');
+  }
+  document.querySelectorAll('#designer .sp.dropb, #designer .sp.dropa').forEach((e) => e.classList.remove('dropb', 'dropa'));
+  if (D.drop?.where === 'list') {
+    const rows = document.querySelectorAll<HTMLElement>('#designer .sp[data-row]');
+    const at = D.drop.at;
+    if (at < rows.length) rows[at]?.classList.add('dropb'); else rows[rows.length - 1]?.classList.add('dropa');
+  }
+  drawDesignerRocket();
+}
+function dndFinish(apply: boolean) {
+  const D = dnd!;
+  dnd = null;
+  D.ghost?.remove();
+  document.body.classList.remove('dragging');
+  if (!D.started) return;
+  dndClickBlock = performance.now();
+  const dr = D.drop;
+  if (!apply || !dr) { renderDesigner(); return; }
+  const ps = draft.parts;
+  if (dr.where === 'remove' && D.from !== undefined) {
+    ps.splice(D.from, 1);
+    draft.sel = -1;
+    sfx('click');
+    toast(`Removed the ${PARTS[D.part].name}.`);
+  } else if (dr.side !== undefined) {
+    const t = ps[dr.side];
+    const add = D.from !== undefined ? ps[D.from].n : 1;
+    t.n = Math.min(9, t.n + add);
+    if (D.from !== undefined) ps.splice(D.from, 1);
+    draft.sel = ps.indexOf(t);
+    sfx('place');
+  } else {
+    let at = dr.at;
+    let item: DesignPart = { p: D.part, n: 1 };
+    if (D.from !== undefined) {
+      item = ps[D.from];
+      if (at === D.from || at === D.from + 1) { renderDesigner(); return; }
+      ps.splice(D.from, 1);
+      if (at > D.from) at--;
+    }
+    ps.splice(at, 0, item);
+    draft.sel = at;
+    sfx('place');
+  }
+  renderDesigner();
+}
+function initDesignerDnd() {
+  const root = $('designer');
+  root.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || dnd) return;
+    const t = e.target as HTMLElement;
+    let src = t.closest<HTMLElement>('[data-drag]');
+    let dir = src?.dataset.dragdir ?? 'any';
+    // Parts on the rocket picture can be picked up straight away.
+    if (!src && t.id === 'rocket-cv') {
+      const r = t.getBoundingClientRect();
+      const i = partAt(e.clientX - r.left, e.clientY - r.top);
+      if (i < 0) return;
+      src = t; dir = 'any';
+      dnd = { part: draft.parts[i].p, from: i, x: e.clientX, y: e.clientY, dir, touch: e.pointerType !== 'mouse', started: false, ghost: null, drop: null };
+      return;
+    }
+    if (!src) return;
+    const [k, v] = src.dataset.drag!.split(':');
+    const from = k === 'i' ? Number(v) : undefined;
+    const part = k === 'i' ? draft.parts[from!]?.p : (v as PartId);
+    if (!part) return;
+    dnd = { part, from, x: e.clientX, y: e.clientY, dir, touch: e.pointerType !== 'mouse', started: false, ghost: null, drop: null };
+  });
+  window.addEventListener('pointermove', (e) => {
+    const D = dnd;
+    if (!D) return;
+    if (!D.started) {
+      const dx = e.clientX - D.x, dy = e.clientY - D.y;
+      if (Math.hypot(dx, dy) < 8) return;
+      // On touch, a list scrolls one way: only a drag the other way picks the part up.
+      if (D.touch && D.dir === 'v' && Math.abs(dy) < Math.abs(dx)) { dnd = null; return; }
+      if (D.touch && D.dir === 'h' && Math.abs(dx) < Math.abs(dy)) { dnd = null; return; }
+      D.started = true;
+      D.ghost = document.createElement('div');
+      D.ghost.className = 'dndghost';
+      document.body.appendChild(D.ghost);
+      document.body.classList.add('dragging');
+    }
+    e.preventDefault();
+    dndMoveTo(e.clientX, e.clientY);
+  }, { passive: false });
+  window.addEventListener('pointerup', () => { if (dnd) dndFinish(true); });
+  window.addEventListener('pointercancel', () => { if (dnd) dndFinish(false); });
+  // A drag ends with a click on whatever was under it: ignore that one.
+  root.addEventListener('click', (e) => { if (performance.now() - dndClickBlock < 300) { e.stopPropagation(); e.preventDefault(); } }, true);
+}
+initDesignerDnd();
 function designerAct(act: string, el: HTMLElement) {
   const i = Number(el.dataset.v);
   switch (act) {
@@ -684,6 +900,15 @@ function designerAct(act: string, el: HTMLElement) {
       sfx('place');
       closeDesigner();
       openSheet('rockets');
+      return;
+    }
+    case 'd-try': {
+      const err = G.orderRocket(s!, s!.cur, draft.name || 'Rocket', draft.parts);
+      if (err) { toast(err); return; }
+      draft.id = G.saveDesign(s!, draft.name || 'Rocket', draft.parts, draft.id);
+      const r = s!.rockets[s!.rockets.length - 1];
+      closeDesigner();
+      openLaunch(r.id);
       return;
     }
     case 'd-close': closeDesigner(); return;
@@ -866,6 +1091,7 @@ interface Fly {
   vId: number; craft: Craft; ctl: Ctl; warp: number; target: BodyId | null; pred: Prediction | null; predAt: number;
   zoom: number; viewRef: BodyId | null; ctlKey: string; auto: boolean; burning: boolean; warpTo: number | null; moonSite: G.LandType;
   logs: { text: string; kind?: string }[]; logN: number; nodePos: { ref: BodyId; x: number; y: number } | null; lastSave: number;
+  /** The mission autopilot, when it has the controls. */ pilot: AP.Pilot | null; pilotNode: unknown; pilotKey: string;
 }
 let fly: Fly | null = null;
 const flyV = () => (fly ? s!.vessels.find((x) => x.id === fly!.vId) : undefined);
@@ -892,7 +1118,7 @@ function startFly(vId: number) {
   const moonCol = s!.sites.find((x) => x.body === 'moon');
   fly = {
     vId, craft: G.craftOf(v), ctl: { throttle: 0, hold: 'pro', heading: 0, node: null }, warp: 1, target: defaultTarget(v.fs!, v), pred: null, predAt: 0,
-    zoom: 1, viewRef: null, ctlKey: '', auto: false, burning: false, warpTo: null, moonSite: (moonCol?.type as G.LandType) ?? 'mare', logs: [], logN: -1, nodePos: null, lastSave: performance.now(),
+    zoom: 1, viewRef: null, ctlKey: '', auto: false, burning: false, warpTo: null, moonSite: (moonCol?.type as G.LandType) ?? 'mare', logs: [], logN: -1, nodePos: null, lastSave: performance.now(), pilot: null, pilotNode: null, pilotKey: '',
   };
   steer = 0;
   flyLog(`🕹️ You have the controls of ${v.name}.`);
@@ -974,6 +1200,82 @@ function flyAutopilot(F: Fly, f: FS) {
   // A long burn goes by faster; the last seconds at normal speed.
   F.warp = acc > 0 && rem / acc > 40 ? 10 : 1;
 }
+const pilotEnv: AP.PilotEnv = {
+  windowJumpH: (from, to) => {
+    const home = to === 'earth';
+    const w = G.planetWindow((home ? from : to) as Planet, s!.t, home);
+    return w.open ? 0 : w.hours + WINDOW_HALF_H;
+  },
+};
+function runPilot(F: Fly, f: FS, v: G.Vessel) {
+  const p = F.pilot!;
+  if (p.done || p.fail) return;
+  const out = AP.pilotStep(p, f, F.craft, F.ctl, pilotEnv);
+  for (const l of out.logs) flyLog(l, l.startsWith('⚠️') ? 'fail' : l.startsWith('✔️') || l.startsWith('🏁') || l.startsWith('✅') ? 'good' : undefined);
+  if (out.staged) { G.syncCraft(v, F.craft); sfx('stage'); F.ctlKey = ''; }
+  if (out.jumpH) { keplerCoast(f, out.jumpH * 3600); G.tick(s!, f.t - s!.t); F.predAt = 0; }
+  if (F.ctl.node !== F.pilotNode) {
+    F.pilotNode = F.ctl.node;
+    F.predAt = 0;
+    if (F.ctl.node) { const g = coastTo(f, F.ctl.node.t); F.nodePos = { ref: g.ref, x: g.x, y: g.y }; } else F.nodePos = null;
+  }
+  if (out.warpTo !== undefined) { F.warpTo = out.warpTo; F.warp = WARPS[WARPS.length - 1]; }
+  else { F.warpTo = null; F.warp = [...WARPS].reverse().find((w) => w <= out.warp) ?? 1; }
+  if (p.done) { sfx('good'); F.warp = 1; F.ctl.throttle = 0; }
+  if (p.fail) { sfx('bad'); F.warp = 1; F.ctl.throttle = 0; }
+}
+/** Hand the controls back to the player. */
+function stopPilot(F: Fly, why = '✋ You have the controls.') {
+  if (!F.pilot) return;
+  F.pilot = null; F.ctl.node = null; F.ctl.throttle = 0; F.nodePos = null; F.warp = 1; F.warpTo = null; F.ctlKey = ''; F.pilotKey = '';
+  if (F.ctl.hold === 'node') F.ctl.hold = 'pro';
+  flyLog(why);
+}
+/** Where the autopilot can take this ship. */
+function autoDialog() {
+  const F = fly!, v = flyV()!, f = v.fs!;
+  const dvHave = craftDv(F.craft);
+  const goals: BodyId[] = [f.ref, ...flyTargets().filter((b) => b !== f.ref)].filter((b) => b !== 'sun');
+  const rows: string[] = [];
+  for (const g of goals) {
+    for (const land of [false, true]) {
+      if (land && g === 'jupiter') continue;
+      const p = AP.planMission(f, F.craft, g, land);
+      const label = `${SB[g].icon} ${land ? (g === 'earth' ? 'Come home to Earth' : `Land on ${SB[g].name}`) : `Orbit ${SB[g].name}`}`;
+      if (typeof p === 'string') {
+        if (p.startsWith('Already')) continue;
+        rows.push(`<div class="apopt off"><b>${label}</b><small>${esc(p)}</small></div>`);
+        continue;
+      }
+      const need = AP.missionDv(p, f.ref);
+      const short = need > dvHave * 1.02;
+      const days = p.steps.some((x) => x.id === 'window') ? (() => { const h = pilotEnv.windowJumpH(f.ref, g); return h > 0 ? ` Waits ${Math.round(h / 24)} days for the window.` : ''; })() : '';
+      rows.push(`<button class="apopt ${short ? 'short' : ''}" data-act="fap" data-k="${g}" data-v="${land ? 1 : 0}"><b>${label}</b><small>${p.steps.length} steps · needs about ${(need / 1000).toFixed(1)} km/s, has ${(dvHave / 1000).toFixed(1)}${short ? ' ⚠️ probably not enough fuel' : ' ✅'}.${days}</small></button>`);
+    }
+  }
+  showCard(`<h2>🤖 Autopilot</h2><p class="dim">Pick where to go. The autopilot flies the whole trip and shows each step as it goes. Tap ✋ Take over at any time.</p><div class="aplist">${rows.join('') || '<p>Nowhere to go from here.</p>'}</div><div class="actions"><button class="btn ghost" data-act="card-close">Close</button></div>`);
+}
+function startPilot(goal: BodyId, land: boolean) {
+  const F = fly!, f = flyV()!.fs!;
+  const p = AP.planMission(f, F.craft, goal, land);
+  if (typeof p === 'string') { toast(p); sfx('bad'); return; }
+  F.ctl.node = null; F.auto = false; F.burning = false; F.nodePos = null;
+  F.pilot = p; F.pilotNode = null; F.pilotKey = ''; F.ctlKey = '';
+  if (land && SB[goal].rho0 === 0) F.moonSite = F.moonSite ?? 'mare';
+  closeCard();
+  flyLog(`🤖 Autopilot: ${land ? `land on ${SB[goal].name}` : `orbit ${SB[goal].name}`}, in ${p.steps.length} steps.`, 'good');
+  sfx('build');
+}
+/** The autopilot's checklist, in place of the hand controls. */
+function pilotPanel(F: Fly): string {
+  const p = F.pilot!;
+  const items = p.steps.map((x, i) => `<li class="${i < p.i || p.done ? 'done' : i === p.i ? (p.fail ? 'failed' : 'now') : ''}">${i < p.i || p.done ? '✅' : i === p.i ? (p.fail ? '⚠️' : '▶️') : '⬜'} ${esc(x.label)}</li>`).join('');
+  const head = p.done ? `🏁 ${esc(p.note)}` : p.fail ? `⚠️ ${esc(p.fail)}` : `🤖 ${p.land ? (p.goal === 'earth' ? 'Coming home to Earth' : `Landing on ${SB[p.goal].name}`) : `To orbit around ${SB[p.goal].name}`}`;
+  const btns = p.done || p.fail
+    ? `<button class="btn small" data-act="fl">🗺️ Back to the map</button><button class="btn small ghost" data-act="fap-stop">🕹️ Fly by hand</button>${p.fail ? '<button class="btn small ghost" data-act="fauto">🤖 Try another trip</button>' : ''}`
+    : '<button class="btn small ghost" data-act="fap-stop">✋ Take over</button>';
+  return `<div class="appanel"><div class="aphead">${head}</div><ol class="apsteps">${items}</ol><div class="apnote" id="apnote"></div><div class="prow">${btns}</div></div>`;
+}
 function effWarp(F: Fly, f: FS): number {
   let w = F.warp;
   if (F.ctl.throttle > 0) w = Math.min(w, 100);
@@ -991,7 +1293,8 @@ function flyFrame(dt: number) {
       if (F.ctl.hold !== 'free') { F.ctl.heading = headingOf(f, F.ctl); F.ctl.hold = 'free'; }
       F.ctl.heading -= steer * 1.4 * dt;
     }
-    flyAutopilot(F, f);
+    if (F.pilot) runPilot(F, f, v);
+    else flyAutopilot(F, f);
     let sdt = dt * effWarp(F, f);
     if (F.warpTo !== null) {
       const left = (F.warpTo - f.t) * 3600;
@@ -1011,9 +1314,9 @@ function flyFrame(dt: number) {
       if (!ev) break;
       F.predAt = 0;
       if (ev.kind === 'stage') { sfx('stage'); flyLog('✂️ That stage was empty: dropped it.', 'stage'); }
-      else if (ev.kind === 'empty') { F.ctl.throttle = 0; F.auto = false; F.burning = false; flyLog('⛽ Out of fuel.', 'fail'); sfx('bad'); break; }
+      else if (ev.kind === 'empty') { F.ctl.throttle = 0; F.auto = false; F.burning = false; if (F.pilot && !F.pilot.done) F.pilot.fail = 'Out of fuel.'; flyLog('⛽ Out of fuel.', 'fail'); sfx('bad'); break; }
       else if (ev.kind === 'soi') { v.been = [...new Set([...(v.been ?? []), ev.body])]; F.warp = 1; F.warpTo = null; F.viewRef = null; flyLog(`${SB[ev.body].icon} Now in ${SB[ev.body].name}'s pull.`, 'good'); break; }
-      else if (ev.kind === 'air') { F.warp = Math.min(F.warp, 10); flyLog(`🔥 Into the air of ${SB[f.ref].name}.`); }
+      else if (ev.kind === 'air') { F.warp = Math.min(F.warp, 10); flyLog(`🔥 Into the air of ${SB[f.ref].name}.`); break; }
       else if (ev.kind === 'chuteRip') { flyLog('💥 The parachutes tore away: they opened too fast.', 'fail'); sfx('bad'); }
       else if (ev.kind === 'touch') { const b = f.ref; if (!touchOk(ev.vert, ev.horiz) || b === 'earth') sfx(b === 'earth' ? 'good' : 'boom'); endFly(G.flyTouch(s!, v.id, ev.vert, ev.horiz, F.moonSite), b); return; }
       else if (ev.kind === 'burnup') { sfx('boom'); const b = f.ref; endFly(G.flyBurnUp(s!, v.id), b); return; }
@@ -1107,7 +1410,7 @@ function flyHud(F: Fly, f: FS) {
   const m = craftMass(F.craft), thr = craftThrust(F.craft);
   const marks = flyMarks(F, f);
   const lo = marks.find((x) => x.text.startsWith('Low')), hi = marks.find((x) => x.text.startsWith('High'));
-  $('tele').innerHTML = loc(`span>Near</span><span>${SB[f.ref].icon} ${bodyName(f.ref)}</span><span>Height</span><span>${distText(alt)}</span>
+  $('tele').innerHTML = loc(`<span>Near</span><span>${SB[f.ref].icon} ${bodyName(f.ref)}</span><span>Height</span><span>${distText(alt)}</span>
     ${low ? `<span>Falling / sideways</span><span>${Math.round(-sp.vert)} / ${Math.round(Math.abs(sp.horiz))} m/s</span>` : `<span>Speed</span><span>${Math.round(speedOf(f)).toLocaleString()} m/s</span>`}
     <span>Low point</span><span class="${k.pe > Math.max(SB[f.ref].atmoTop, 0) ? 'good' : 'bad'}">${lo ? lo.text.slice(4) : k.pe < 0 ? 'underground' : distText(k.pe)}</span><span>High point</span><span>${hi ? hi.text.slice(5) : k.bound ? distText(k.ap) : 'escaping'}</span>
     <span>Δv left</span><span>${(craftDv(F.craft) / 1000).toFixed(2)} km/s</span><span>TWR ${SB[f.ref].icon}</span><span>${thr > 0 && f.ref !== 'sun' ? (thr / (m * (SB[f.ref].mu / SB[f.ref].radius ** 2))).toFixed(2) : '-'}</span>
@@ -1115,12 +1418,25 @@ function flyHud(F: Fly, f: FS) {
   if (F.logs.length !== F.logN) { F.logN = F.logs.length; $('hudlog').innerHTML = loc(F.logs.slice(-4).map((l) => `<div class="${l.kind ?? ''}">${esc(l.text)}</div>`).join('')); }
   const hasAir = SB[f.ref].rho0 > 0 && alt < SB[f.ref].atmoTop;
   const key = [F.warp, F.ctl.hold, !!F.ctl.node, F.auto, F.craft.stage < F.craft.stages.length - 1, hasAir && F.craft.chutes > 0 && !F.craft.chuteOpen, F.target, f.ref, F.viewRef].join();
+  if (F.pilot) {
+    const p = F.pilot;
+    const pk = [p.i, p.done, p.fail, F.warp].join();
+    if (pk !== F.pilotKey) {
+      F.pilotKey = pk; F.ctlKey = '';
+      $('hudctl').innerHTML = `<button data-act="fz" data-v="1.6" title="Zoom in">＋</button><button data-act="fz" data-v="0.625" title="Zoom out">－</button><button data-act="fview" title="Look from another world">🔭 ${bodyName(F.viewRef ?? f.ref)}</button><button class="on" disabled>⏩ ${F.warp >= 1000 ? fmt(F.warp) : F.warp}×</button>`;
+      $('pilot').innerHTML = pilotPanel(F);
+    }
+    const note = loc(esc(p.done || p.fail ? '' : p.note));
+    const el = document.getElementById('apnote');
+    if (el && el.dataset.h !== note) { el.dataset.h = note; el.innerHTML = note; }
+    return;
+  }
   if (key !== F.ctlKey) {
     F.ctlKey = key;
     const wi = WARPS.indexOf(F.warp);
     $('hudctl').innerHTML = `<button data-act="fw" data-v="-1" ${wi <= 0 ? 'disabled' : ''} title="Slower (,)">⏪</button><button class="on" data-act="fw" data-v="0" title="Time warp">${F.warp >= 1000 ? fmt(F.warp) : F.warp}×</button><button data-act="fw" data-v="1" ${wi >= WARPS.length - 1 ? 'disabled' : ''} title="Faster (.)">⏩</button>
       <button data-act="fn" title="Warp to the next thing that happens (N)">⏭ Next</button><button data-act="fz" data-v="1.6" title="Zoom in">＋</button><button data-act="fz" data-v="0.625" title="Zoom out">－</button><button data-act="fview" title="Look from another world">🔭 ${bodyName(F.viewRef ?? f.ref)}</button>
-      <button data-act="fp" title="Plan a burn (P)">🧭 Plan</button><button data-act="fl" title="Back to the Space map">🗺️ Map</button>`;
+      <button data-act="fp" title="Plan a burn (P)">🧭 Plan</button><button class="take" data-act="fauto" title="Let the autopilot fly a whole trip">🤖 Autopilot</button><button data-act="fl" title="Back to the Space map">🗺️ Map</button>`;
     const h = (id: Hold, icon: string, label: string, tip: string) => `<button class="${F.ctl.hold === id ? 'take' : ''}" data-act="fh" data-v="${id}" title="${tip}">${icon} ${label}</button>`;
     $('pilot').innerHTML = `<div class="prow"><button class="hold" data-hold="-1" title="Turn left (A)">⟲</button>${h('pro', '⬆️', 'Pro', 'Point along the way you are going: speeds you up, raises the far side of the orbit')}${h('retro', '⬇️', 'Retro', 'Point backwards: slows you down, lowers the far side')}${h('out', '↗️', 'Out', 'Point away from the world below')}${h('in', '↙️', 'In', 'Point at the world below')}${h('surf', '🛬', 'Land', 'Point against your motion over the ground: for braking to land')}${F.ctl.node ? h('node', '🎯', 'Burn', 'Point along the planned burn') : ''}<button class="hold" data-hold="1" title="Turn right (D)">⟳</button></div>
       <div class="prow"><button data-act="ft" data-v="0" title="Cut the engines (X)">⏹ Cut</button><button data-act="ft" data-v="-0.1" title="Throttle down (S)">−</button><span id="pthr" class="pthr"></span><button data-act="ft" data-v="0.1" title="Throttle up (W)">+</button><button data-act="ft" data-v="1" title="Full throttle (Z)">⏫ Full</button>
@@ -1200,8 +1516,11 @@ function flyAct(act: string, v: string, el: HTMLElement): boolean {
   if (!ves?.fs) return false;
   const f = ves.fs;
   switch (act) {
-    case 'fh': if (v === 'node' && !F.ctl.node) return true; F.ctl.hold = v as Hold; F.ctlKey = ''; return true;
-    case 'ft': { const d = Number(v); F.auto = false; F.ctl.throttle = v === '0' || v === '1' ? d : Math.max(0, Math.min(1, Math.round((F.ctl.throttle + d) * 10) / 10)); return true; }
+    case 'fauto': autoDialog(); return true;
+    case 'fap': startPilot(el.dataset.k as BodyId, v === '1'); return true;
+    case 'fap-stop': stopPilot(F); return true;
+    case 'fh': if (F.pilot) stopPilot(F); if (v === 'node' && !F.ctl.node) return true; F.ctl.hold = v as Hold; F.ctlKey = ''; return true;
+    case 'ft': { if (F.pilot) stopPilot(F); const d = Number(v); F.auto = false; F.ctl.throttle = v === '0' || v === '1' ? d : Math.max(0, Math.min(1, Math.round((F.ctl.throttle + d) * 10) / 10)); return true; }
     case 'fs': if (F.craft.stage < F.craft.stages.length - 1) { F.craft.stage++; G.syncCraft(ves, F.craft); sfx('stage'); flyLog('✂️ Staged.', 'stage'); F.ctlKey = ''; F.predAt = 0; } return true;
     case 'fc': F.craft.chuteOpen = true; G.syncCraft(ves, F.craft); flyLog('🪂 Parachutes out.'); return true;
     case 'fw': { const i = WARPS.indexOf(F.warp) + Number(v); F.warp = WARPS[Math.max(0, Math.min(WARPS.length - 1, i))]; F.warpTo = null; return true; }
@@ -1218,7 +1537,7 @@ function flyAct(act: string, v: string, el: HTMLElement): boolean {
     case 'ftg': { const ts = flyTargets().filter((b) => b !== f.ref); const i = F.target ? ts.indexOf(F.target) : -1; F.target = ts[(i + 1) % ts.length] ?? null; F.predAt = 0; return true; }
     case 'fsite': F.moonSite = F.moonSite === 'pole' ? 'mare' : 'pole'; F.ctlKey = ''; return true;
     case 'fa': if (F.ctl.node) { F.auto = !F.auto; if (!F.auto) { F.ctl.throttle = 0; F.burning = false; } } return true;
-    case 'fp': planDialog(); return true;
+    case 'fp': if (F.pilot) stopPilot(F); planDialog(); return true;
     case 'fl': endFly(null); return true;
     case 'fp-clear': F.ctl.node = null; F.auto = false; F.burning = false; F.nodePos = null; F.ctl.throttle = 0; if (F.ctl.hold === 'node') F.ctl.hold = 'pro'; closeCard(); return true;
     case 'fp-circ': setNode(F, f, planCircularise(f, el.dataset.k as 'ap' | 'pe')); return true;
@@ -1299,7 +1618,7 @@ function spaceSheet(): [string, string] {
       const acts: string[] = [];
       if (v.loc !== 'transfer') {
         const fw = G.flyWhy(v);
-        acts.push(`<button class="btn small" data-act="fly" data-v="${v.id}" ${fw ? 'disabled' : ''}>🕹️ ${v.loc === 'free' ? 'Fly it' : 'Fly it yourself'}</button>${fw ? `<br><small class="dim">${esc(fw)}</small>` : ''}`);
+        acts.push(`<button class="btn small" data-act="fly-auto" data-v="${v.id}" ${fw ? 'disabled' : ''}>🤖 Autopilot: pick a place</button><button class="btn small ghost" data-act="fly" data-v="${v.id}" ${fw ? 'disabled' : ''}>🕹️ ${v.loc === 'free' ? 'Fly it' : 'Fly it yourself'}</button>${fw ? `<br><small class="dim">${esc(fw)}</small>` : ''}`);
       }
       if (v.loc === 'leo') {
         const tw = G.transferWhy(s!, v);
@@ -1446,7 +1765,7 @@ function showReport(r: G.Report) {
   const again = r.relaunch !== undefined && s?.rockets.some((x) => x.id === r.relaunch && x.done);
   lastReport = r;
   const tips = r.tips?.length ? `<div class="tips"><b>💡 How to fix it</b><ul>${r.tips.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></div>` : '';
-  const btns = canFly ? `<button class="btn" data-act="fly" data-v="${r.fly}">🕹️ Fly it</button><button class="btn ghost" data-act="card-close">Later</button>`
+  const btns = canFly ? `<button class="btn" data-act="fly-auto" data-v="${r.fly}">🤖 Autopilot</button><button class="btn ghost" data-act="fly" data-v="${r.fly}">🕹️ Fly it</button><button class="btn ghost" data-act="card-close">Later</button>`
     : `${r.fix ? '<button class="btn" data-act="try-fix">🔧 Open the suggested design</button>' : ''}${again ? `<button class="btn ${r.fix ? 'ghost' : ''}" data-act="relaunch" data-v="${r.relaunch}">🔁 Launch again</button>` : ''}<button class="btn ghost" data-act="card-close">OK</button>`;
   showCard(`<h2><span class="big">${r.icon}</span>${esc(r.title)}</h2><ul>${r.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>${tips}${log}<div class="actions">${btns}</div>`, r.good ? 'good' : 'bad');
 }
@@ -1460,6 +1779,7 @@ document.addEventListener('click', (e) => {
   if (act.startsWith('d-')) { designerAct(act, el); return; }
   if (fly && flyAct(act, v, el)) return;
   if (act === 'fly') { closeCard(); startFly(Number(v)); return; }
+  if (act === 'fly-auto') { closeCard(); startFly(Number(v)); if (fly) autoDialog(); return; }
   if (el.tagName === 'INPUT' && act !== 'exp-team' && act !== 'exp-gear' && act !== 'l-crew') return;
   let err = '';
   switch (act) {
@@ -1542,6 +1862,7 @@ document.addEventListener('click', (e) => {
     case 'sandbox-new': if (confirm('Start a fresh sandbox? This one will be replaced.')) { closeSheet(); startSandbox(true); } return;
     case 'card-close': closeCard(); return;
     case 'save': G.save(s!); toast('💾 Saved.'); break;
+    case 'hard': s!.flags.hard = !s!.flags.hard; toast(s!.flags.hard ? '🎚️ Realistic: engines can fail and storms bite.' : '🎚️ Relaxed: the game forgives more.'); break;
     case 'mute': setMuted(!isMuted()); break;
     case 'units': setUnits(getUnits() === 'us' ? 'metric' : 'us'); htmlCache.clear(); toast(getUnits() === 'us' ? '📏 US units: miles, feet, mph and tons.' : '📏 Metric units: km, m/s and tonnes.'); break;
     case 'how': closeSheet(); showCard(`<h2>❓ How to play</h2>${$('how').innerHTML}<div class="actions"><button class="btn" data-act="card-close">OK</button></div>`); return;

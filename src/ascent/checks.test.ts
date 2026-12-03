@@ -115,3 +115,17 @@ describe('after a failed launch', () => {
     expect(designInfo(null, imp!.parts).dvAscent).toBeGreaterThan(9400);
   });
 });
+
+describe('relaxed and realistic', () => {
+  it('relaxed is the default: new engines never fail, worn ones less often, storms are kinder', async () => {
+    const { engineFailChance, relaxed, weatherRisk } = await import('./sim');
+    const s = newSandbox(30);
+    expect(relaxed(s)).toBe(true);
+    expect(engineFailChance(s, 'kestrel', 0.97)).toBe(0);
+    expect(engineFailChance(s, 'old_kestrel', 0.8)).toBeCloseTo(0.1);
+    expect(weatherRisk(s, 0.2)).toBeLessThan(0.1);
+    s.flags.hard = true;
+    expect(engineFailChance(s, 'kestrel', 0.97)).toBeCloseTo(0.03);
+    expect(weatherRisk(s, 0.2)).toBe(0.2);
+  });
+});

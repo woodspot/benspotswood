@@ -689,12 +689,12 @@ export function launchCheck(s: State, rocketId: number, o: LaunchOpts): { errors
   }
   const load = cargoT(o.cargo);
   if (load > di.cargoCap + 1e-9) errors.push(`Too much cargo: ${load.toFixed(1)} t, the pods hold ${di.cargoCap} t`);
-  if (o.crew.length && !di.escape) warnings.push('No escape tower: if the rocket breaks up, the crew will not survive.');
+  if (o.crew.length && !di.escape && !relaxed(s)) warnings.push('No escape tower: if the rocket breaks up, the crew will not survive.');
   if (di.seats && !o.crew.length) warnings.push('The capsule is flying empty.');
   if (!moon && di.unprotected.length) warnings.push(`${di.unprotected.join(', ')} without a fairing will be torn off by the air.`);
   if (!moon && o.target === 'orbit' && di.dvAscent < 8900) warnings.push(`About ${(di.dvAscent / 1000).toFixed(1)} km/s of Δv: orbit usually takes about 9.2 km/s.`);
   const w = WEATHER[st.weather];
-  if (!airless(st.body) && w.launchRisk > 0) warnings.push(`${w.icon} ${w.name}: ${Math.round(w.launchRisk * 100)}% chance the weather destroys the rocket.`);
+  if (!airless(st.body) && w.launchRisk > 0) warnings.push(`${w.icon} ${w.name}: ${Math.round(weatherRisk(s, w.launchRisk) * 100)}% chance the weather destroys the rocket.`);
   const salv = r.parts.filter((x) => PARTS[x.p].salvaged);
   if (salv.length) warnings.push('Salvaged engines are unreliable.');
   di.problems.filter((p) => !p.includes('fairing')).forEach((p) => warnings.push(p));
@@ -706,6 +706,15 @@ function addCost(a: Cost, b: Cost): Cost {
   return out;
 }
 
+/** Relaxed (the default): new engines never fail, worn ones rarely, the weather is kinder, crews always get out, and a lost rocket is mostly recovered. */
+export const relaxed = (s: State) => !s.flags.hard;
+/** Chance one engine fails during a launch. */
+export function engineFailChance(s: State, key: string, rel: number): number {
+  if (!relaxed(s)) return 1 - rel;
+  return PARTS[key as PartId]?.salvaged ? (1 - rel) * 0.5 : 0;
+}
+/** Chance the weather wrecks a launch. */
+export const weatherRisk = (s: State, risk: number) => risk * (relaxed(s) ? 0.35 : 1);
 export function beginLaunch(s: State, rocketId: number, o: LaunchOpts): Ascent | string {
   const chk = launchCheck(s, rocketId, o);
   if (chk.errors.length) return chk.errors[0];
@@ -718,16 +727,16 @@ export function beginLaunch(s: State, rocketId: number, o: LaunchOpts): Ascent |
   // Engine reliability: decide now which engines will fail, and when.
   const failures: Failure[] = [];
   di.stages.forEach((stg, si) => stg.engines.forEach((e, ei) => {
-    for (let k = 0; k < e.n; k++) if (rand(s) > e.rel) failures.push({ stage: si, engine: ei, at: 0.05 + rand(s) * 0.85 });
+    for (let k = 0; k < e.n; k++) if (rand(s) < engineFailChance(s, e.key, e.rel)) failures.push({ stage: si, engine: ei, at: 0.05 + rand(s) * 0.85 });
   }));
   const w = WEATHER[st.weather];
-  const shearAt = rand(s) < w.launchRisk ? 12 + rand(s) * 50 : null;
+  const shearAt = rand(s) < weatherRisk(s, w.launchRisk) ? 12 + rand(s) * 50 : null;
   const sd = SITES[st.type];
   const cfg: AscentCfg = {
     stages: di.stages, body: EARTH, lat: sd.lat, guided: di.guided && o.target === 'orbit', targetAlt: o.target === 'orbit' ? o.altKm * 1000 : 0,
     turnStart: 1200, turnEnd: TURNS[o.turn].end, qLimit: 60_000, payloadQ: di.unprotected.length ? 12_000 : 1e9, cda: di.cda, failures, shearAt,
   };
-  s.flight = { rocket: r, site: st.id, target: o.target, crew: [...o.crew], cargo: { ...o.cargo }, targetAlt: cfg.targetAlt, guided: cfg.guided, escape: di.escape, name: r.name };
+  s.flight = { rocket: r, site: st.id, target: o.target, crew: [...o.crew], cargo: { ...o.cargo }, targetAlt: cfg.targetAlt, guided: cfg.guided, escape: di.escape || (relaxed(s) && o.crew.length > 0), name: r.name };
   s.stats.launches++;
   return newAscent(cfg);
 }
@@ -819,7 +828,7 @@ export function endLaunch(s: State, a: Ascent): Report {
     lines.push(`💥 ${a.reason}`);
     if (crew.length) {
       if (f.escape) {
-        lines.push(`🗼 The escape tower fired! ${crew.map((p) => p.name).join(', ')} parachuted to safety.`);
+        lines.push(f.rocket.parts.some((x) => x.p === 'escape') ? `🗼 The escape tower fired! ${crew.map((p) => p.name).join(', ')} parachuted to safety.` : `🪂 The capsule broke free and came down on its parachute: ${crew.map((p) => p.name).join(', ')} got out safely. (Relaxed mode. In Realistic, fit an Escape Tower.)`);
         for (const p of crew) { p.job = { t: 'idle' }; p.site = st.id; p.injuredUntil = s.t + 12; }
       } else {
         lines.push(`🕯️ ${crew.map((p) => p.name).join(', ')} did not survive. An escape tower would have saved them.`);
@@ -839,6 +848,10 @@ export function endLaunch(s: State, a: Ascent): Report {
       relaunch = r2.id;
       lines.push(`🧪 Sandbox: a fresh ${f.name} is back on the pad, ready to try again.`);
     } else if (a.end === 'nolift') relaunch = s.rockets[s.rockets.length - 1]?.id;
+  }
+  if (failed && relaxed(s) && !s.flags.sandbox && a.end !== 'nolift' && a.end !== 'escape') {
+    addRes(st, designInfo(s, f.rocket.parts).cost, 0.7);
+    lines.push('♻️ Recovery crews brought back most of the parts: 70% of the materials are back in store.');
   }
   if (failed) {
     s.stats.failures++;
@@ -1299,7 +1312,7 @@ function lostInSpace(s: State, v: Vessel, title: string, icon: string, line: str
   return rep;
 }
 /** Safe touchdown speeds (m/s): straight down, and sideways. */
-export const TOUCH_SAFE = { vert: 4, horiz: 3, splash: 25 };
+export const TOUCH_SAFE = { vert: 6, horiz: 5, splash: 30 };
 export const touchOk = (vert: number, horiz: number) => -vert <= TOUCH_SAFE.vert && Math.abs(horiz) <= TOUCH_SAFE.horiz;
 /** The ship touched the ground (or the sea). Lands, splashes down, or crashes. moonSite picks where on the Moon. */
 export function flyTouch(s: State, vId: number, vert: number, horiz: number, moonSite: LandType = 'mare'): Report {
@@ -1396,8 +1409,8 @@ export function surfaceLaunch(s: State, rocketId: number, o: LaunchOpts): Report
   const lines: string[] = [];
   // Engines can still fail: a failure on the way up loses the rocket (a crew lands again under abort).
   let failed = '';
-  stages.forEach((stg) => stg.engines.forEach((e) => { for (let k = 0; k < e.n; k++) if (!failed && rand(s) > e.rel) failed = `${PARTS[e.key as PartId].name} engine`; }));
-  if (!failed && mars && rand(s) < WEATHER[st.weather].launchRisk) failed = 'gust in the dust storm';
+  stages.forEach((stg) => stg.engines.forEach((e) => { for (let k = 0; k < e.n; k++) if (!failed && rand(s) < engineFailChance(s, e.key, e.rel)) failed = `${PARTS[e.key as PartId].name} engine`; }));
+  if (!failed && mars && rand(s) < weatherRisk(s, WEATHER[st.weather].launchRisk)) failed = 'gust in the dust storm';
   if (failed) {
     s.stats.failures++;
     const rp = 6;

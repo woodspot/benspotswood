@@ -105,7 +105,8 @@ export function craftDv(c: Craft): number {
   for (let i = c.stage; i < c.stages.length; i++) dv += burnStage(c.stages, sts, i, 0).dv;
   return dv;
 }
-const dragArea = (c: Craft) => (c.chuteOpen ? 160 * Math.max(1, c.chutes) : 8);
+/** Drag area (m²). A heat shield is a wide, blunt nose: about 1 m² for every 120 kg, like real landers, so thin air can slow it. */
+const dragArea = (c: Craft) => (c.chuteOpen ? 160 * Math.max(1, c.chutes) : 0) + (c.shield ? Math.max(8, craftMass(c) / 120) : 8);
 
 export type Hold = 'pro' | 'retro' | 'out' | 'in' | 'surf' | 'node' | 'free';
 export interface Node { t: number; dvx: number; dvy: number; label: string }

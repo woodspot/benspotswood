@@ -3,6 +3,7 @@ import { loc, scaleBar } from './units';
 import { BKind, BUILDINGS, PARTS, PartId, SITES, SiteType, Spec } from './data';
 import { Ascent, DesignPart, EARTH, MOON_DIST, MOON_PERIOD_H, PLANETS, Planet, altitude, orbitOf } from './physics';
 import { AU, BODIES, BodyId, FS, Node, Prediction, SB, airDensity, altOf, children, relPos } from './space';
+import { drawEarth } from './earth';
 import { Site, State, Survivor, airless, blds, daylight, healthy, people, workers, Vessel, liveParts, partStages, earthAngle, planetAngle, planetAt, planetWindow, reachable } from './sim';
 
 export type Mode = 'site' | 'flight' | 'space' | 'landing';
@@ -69,13 +70,17 @@ export function rocketSize(parts: DesignPart[]): { h: number; w: number } {
   return { h: Math.max(h, 1), w };
 }
 
-export interface RocketOpts { flame?: number; fairing?: boolean; vac?: number; time?: number; highlight?: number }
+export interface RocketOpts {
+  flame?: number; fairing?: boolean; vac?: number; time?: number; highlight?: number;
+  /** Filled with where each part was drawn (pixels), for picking parts with the pointer. */
+  layout?: { i: number; x0: number; x1: number; y0: number; y1: number; side?: boolean }[];
+}
 /** Draw a rocket standing on (cx, bottom), in pixels per metre k. Returns the plume points. */
 export function drawRocket(c: CanvasRenderingContext2D, parts: DesignPart[], cx: number, bottom: number, k: number, o: RocketOpts = {}): { x: number; y: number; w: number; fuel: string }[] {
   const plumes: { x: number; y: number; w: number; fuel: string }[] = [];
   let y = bottom;
   let prevW = 1.2;
-  const srbs: { y: number; p: PartId; n: number; w: number }[] = [];
+  const srbs: { y: number; p: PartId; n: number; w: number; i: number }[] = [];
   let fairing: { y: number; idx: number } | null = null;
   const placed: { i: number; y0: number; y1: number; w: number }[] = [];
   let stageBottom = bottom;
@@ -83,13 +88,14 @@ export function drawRocket(c: CanvasRenderingContext2D, parts: DesignPart[], cx:
   for (let i = parts.length - 1; i >= 0; i--) {
     const { p, n } = parts[i];
     const d = PARTS[p];
-    if (d.kind === 'srb') { srbs.push({ y: stageBottom, p, n, w: prevW }); continue; }
+    if (d.kind === 'srb') { srbs.push({ y: stageBottom, p, n, w: prevW, i }); continue; }
     const hgt = partHeight(p);
     const count = d.kind === 'tank' ? n : 1;
     for (let j = 0; j < count; j++) {
       const y1 = y - hgt * k;
       const W = d.kind === 'engine' ? Math.max(prevW, d.diam * 0.85 * n) : d.kind === 'decoupler' ? prevW : d.diam;
       placed.push({ i, y0: y, y1, w: W });
+      o.layout?.push({ i, x0: cx - (W * k) / 2, x1: cx + (W * k) / 2, y0: y1, y1: y });
       if (d.kind === 'fairing' && !fairing) fairing = { y: y1, idx: i };
       if (o.highlight === i) { c.fillStyle = 'rgba(255,179,71,.25)'; c.fillRect(cx - (W * k) / 2 - 4, y1 - 2, W * k + 8, y - y1 + 4); }
       drawPart(c, p, n, cx, y, y1, d.kind === 'decoupler' ? prevW : d.diam, k, o.time ?? 0);
@@ -110,6 +116,7 @@ export function drawRocket(c: CanvasRenderingContext2D, parts: DesignPart[], cx:
     for (let pair = 0; pair < Math.min(2, b.n); pair++) {
       for (const side of [-1, 1]) {
         const x = cx + side * ((b.w * k) / 2 + bw * (0.5 + pair * 1.05));
+        o.layout?.push({ i: b.i, x0: x - bw / 2, x1: x + bw / 2, y0: b.y - hgt, y1: b.y, side: true });
         c.fillStyle = '#d9d4c7';
         c.fillRect(x - bw / 2, b.y - hgt, bw, hgt * 0.92);
         c.fillStyle = '#b8b2a3';
@@ -454,10 +461,7 @@ export class Renderer {
       this.starfield(1);
       // Earth hanging in the sky
       const ex = this.w * 0.78, ey = this.h * 0.22, er = Math.min(this.w, this.h) * 0.06;
-      const g = c.createRadialGradient(ex - er * 0.3, ey - er * 0.3, er * 0.1, ex, ey, er);
-      g.addColorStop(0, '#9fd3ff'); g.addColorStop(0.6, '#2f6fc0'); g.addColorStop(1, '#0d2a5a');
-      c.fillStyle = g; c.beginPath(); c.arc(ex, ey, er, 0, TAU); c.fill();
-      c.fillStyle = 'rgba(255,255,255,.5)'; c.beginPath(); c.ellipse(ex - er * 0.2, ey - er * 0.1, er * 0.5, er * 0.15, 0.4, 0, TAU); c.fill();
+      drawEarth(c, ex, ey, er, s.t);
       // Sun
       if (light > 0.02) {
         const sx = this.w * (0.15 + 0.7 * ((s.t % 708) / 354 % 1)), sy = this.h * 0.12;
@@ -1111,7 +1115,7 @@ export class Renderer {
     const ox = x0 + size / 2, oy = y0 + size / 2;
     // atmosphere and Earth
     c.fillStyle = 'rgba(80,140,220,.25)'; c.beginPath(); c.arc(ox, oy, (R + 70_000) * sc, 0, TAU); c.fill();
-    c.fillStyle = '#2f6fc0'; c.beginPath(); c.arc(ox, oy, R * sc, 0, TAU); c.fill();
+    drawEarth(c, ox, oy, R * sc, 0);
     // predicted orbit
     const pts = conic(a.x, a.y, a.vx, a.vy, EARTH.mu, 180);
     c.strokeStyle = 'rgba(255,179,71,.6)'; c.setLineDash([3, 3]); c.beginPath();
@@ -1155,10 +1159,7 @@ export class Renderer {
     c.strokeStyle = 'rgba(255,255,255,.12)'; c.setLineDash([4, 6]);
     c.beginPath(); c.arc(ex, ey, RM, 0, TAU); c.stroke(); c.setLineDash([]);
     // Earth
-    const eg = c.createRadialGradient(ex - rE * 0.3, ey - rE * 0.3, rE * 0.1, ex, ey, rE);
-    eg.addColorStop(0, '#9fd3ff'); eg.addColorStop(0.6, '#2f6fc0'); eg.addColorStop(1, '#0d2a5a');
-    c.fillStyle = eg; c.beginPath(); c.arc(ex, ey, rE, 0, TAU); c.fill();
-    c.fillStyle = 'rgba(120,110,80,.6)'; c.beginPath(); c.ellipse(ex - rE * 0.2, ey + rE * 0.1, rE * 0.35, rE * 0.25, 0.5, 0, TAU); c.fill();
+    drawEarth(c, ex, ey, rE, s.t);
     c.strokeStyle = 'rgba(140,200,255,.25)'; c.beginPath(); c.arc(ex, ey, rLeo, 0, TAU); c.stroke();
     c.fillStyle = 'rgba(255,255,255,.55)'; c.font = '11px system-ui'; c.textAlign = 'center';
     c.fillText('Earth', ex, ey + rE + 26);
@@ -1338,7 +1339,7 @@ export class Renderer {
         c.fillStyle = b === 'mars' ? 'rgba(230,140,90,.12)' : 'rgba(120,180,255,.14)';
         c.beginPath(); c.arc(x, y, (SB[b].radius + SB[b].atmoTop) * scale, 0, TAU); c.fill();
       }
-      this.globe(b, x, y, vis);
+      this.globe(b, x, y, vis, o.fs.t);
       if (b !== view || R < 40) {
         c.fillStyle = 'rgba(255,255,255,.7)'; c.font = '11px system-ui'; c.textAlign = 'center';
         c.fillText(SB[b].name.replace(/^the /, '').replace(/^./, (m) => m.toUpperCase()), x, y + vis + 13);
@@ -1413,8 +1414,9 @@ export class Renderer {
     for (const k of [1, 2, 5, 10]) if (k * p >= m) return k * p;
     return 10 * p;
   }
-  globe(b: BodyId, x: number, y: number, r: number) {
+  globe(b: BodyId, x: number, y: number, r: number, hours = 0) {
     const c = this.c;
+    if (b === 'earth') { drawEarth(c, x, y, r, hours); return; }
     if (b === 'sun') {
       const g = c.createRadialGradient(x, y, 0, x, y, r * 2.2);
       g.addColorStop(0, '#fffbe0'); g.addColorStop(0.45, '#ffd36a'); g.addColorStop(1, 'rgba(255,160,40,0)');
@@ -1485,7 +1487,7 @@ export class Renderer {
         if (P.canReturn && planetWindow(p, s.t, true).open) this.hohmann(cx, cy, R1, rP, aP, 1, 'rgba(126,180,255,.35)', true);
       }
     }
-    c.fillStyle = '#2f6fc0'; c.beginPath(); c.arc(pE.x, pE.y, 8, 0, TAU); c.fill();
+    drawEarth(c, pE.x, pE.y, 8, s.t);
     c.fillStyle = 'rgba(255,255,255,.6)'; c.font = '11px system-ui'; c.textAlign = 'center';
     c.fillText('Earth', pE.x, pE.y + 22);
     c.fillText('Sun', cx, cy + sr + 10);

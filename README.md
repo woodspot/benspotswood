@@ -57,12 +57,15 @@ One-time setup:
 - `designs.ts` – the example rockets shown in the Assembly Hall
 - `checks.ts` – what each part needs and what a design is missing (fuel per stage, fairings, steering, misplaced engines), with the part that fixes each problem. Pure
 - `units.ts` – metric or US units: converts amounts in text on the way to the screen
+- `autopilot.ts` – the mission autopilot: plans a trip (window, transfer, aim fixes, braking or diving into the air, landing) as a checklist and flies it one frame at a time. Pure
+- `earth.ts` – a lifelike Earth for the maps: continents, deserts, ice and clouds painted on a flat map and wrapped onto a lit, turning globe
 - `main.ts` – menus, panels, the rocket designer, the launch dialog and the game loop; `sound.ts` – synthesized sounds
 - `physics.test.ts`, `sim.test.ts` – physics checks, and the whole arc from first smelter to a Moon colony
 - `era4.test.ts` – stations, depots, Moon launches, the reusable Moon tanker and aerobraking
 - `mars.test.ts` – launch windows, the Mars trip there and back, and the sandbox
 - `era6.test.ts` – the nuclear engine, Ceres and Jupiter windows, a Ceres colony and the trip home, the Jupiter orbiter, and the deep-space examples flying at every orbit height
 - `space.test.ts`, `fly.test.ts` – orbits hold, planned burns really reach the Moon, Earth and Mars, a hand-flown Moon landing, an Earth splashdown, and ships left coasting
-- `checks.test.ts` – designer checks on every example, US unit conversions, and the advice and suggested design after a failed launch
+- `checks.test.ts` – designer checks on every example, US unit conversions, the advice and suggested design after a failed launch, and the Relaxed setting
+- `autopilot.test.ts` – the autopilot flies whole trips: to the Moon and down, to Mars and down, and home from the Moon to a splashdown
 - `playthrough.test.ts` – a scripted player that starts from Day 1 and must reach space, to catch economic soft-locks
 
