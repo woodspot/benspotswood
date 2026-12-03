@@ -12,6 +12,8 @@ export interface View {
   now: number; spaceSel: number | null; hidePeople?: boolean; padRight?: number;
   /** Space map: the Sun and the planets instead of Earth and the Moon. */
   solar?: boolean;
+  /** Space map zoom (1 = the usual fit). Zooming out past the Moon switches to the planets, and back. */
+  spaceZoom?: number;
 }
 export interface FlyMark { ref: BodyId; x: number; y: number; t: number; anchorT?: number; text: string; color: string }
 export interface FlyDraw {
@@ -1168,7 +1170,7 @@ export class Renderer {
     const top = 90, bottom = 70;
     const avH = this.h - top - bottom;
     const avW = this.w - (v.padRight ?? 0);
-    const RM = Math.min(avW * 0.42, avH * 0.46);
+    const RM = Math.min(avW * 0.42, avH * 0.46) * (v.spaceZoom ?? 1);
     const ex = avW / 2, ey = top + avH / 2;
     const rE = Math.max(18, RM * 0.12);
     const rLeo = rE * 1.45;
@@ -1273,6 +1275,7 @@ export class Renderer {
       c.fillText(ves.name + (ves.crew.length ? ` 👩‍🚀${ves.crew.length}` : ''), x, y - 12);
       hits.push({ kind: 'vessel', id: ves.id, x, y, r: 16 });
     }
+    this.farNote(s, v);
     return hits;
   }
 
@@ -1465,6 +1468,23 @@ export class Renderer {
   }
 
   // ===== the solar system =====
+  /** On the Earth and Moon map: a note about ships out among the planets. */
+  private farNote(s: State, v: View) {
+    const far = s.vessels.filter((ves) => planetAt(ves.loc) || ves.dir === 'tomars' || ves.dir === 'frommars' || (ves.loc === 'free' && ves.fs && ves.fs.ref !== 'earth' && ves.fs.ref !== 'moon'));
+    if (!far.length) return;
+    const where = (ves: Vessel) => {
+      const p = planetAt(ves.loc) ?? (ves.loc === 'free' && ves.fs && ves.fs.ref !== 'sun' ? ves.fs.ref : null);
+      return p ? `at ${p[0].toUpperCase()}${p.slice(1)}` : 'between the planets';
+    };
+    const list = far.slice(0, 3).map((ves) => `${ves.name} ${where(ves)}`).join(', ') + (far.length > 3 ? ` and ${far.length - 3} more` : '');
+    const c = this.c;
+    c.font = '13px system-ui'; c.textAlign = 'center';
+    const text = `🔭 ${list}. Scroll or pinch out to see the planets.`;
+    const x = (this.w - (v.padRight ?? 0)) / 2, y = this.h - 84;
+    const tw = Math.min(c.measureText(text).width + 24, this.w - (v.padRight ?? 0) - 16);
+    c.fillStyle = 'rgba(4,8,18,.82)'; roundRect(c, x - tw / 2, y - 16, tw, 26, 10); c.fill();
+    c.fillStyle = '#ffd27a'; c.fillText(text, x, y + 2, tw - 16);
+  }
   drawSolar(s: State, v: View): Hit[] {
     const c = this.c;
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -1479,9 +1499,14 @@ export class Renderer {
     const far = Math.max(...shown.map((p) => PLANETS[p].au));
     const Rmax = Math.min(avW * 0.42, avH * 0.47);
     // Squeeze the outer planets in: radius grows slower than distance.
-    const rOf = (au: number) => Rmax * Math.pow(au / far, far > 2 ? 0.62 : 1);
+    const z = v.spaceZoom ?? 1;
+    // Zoom about the Earth, so zooming right in leads back to the Earth and Moon.
+    const cx0 = avW / 2, cy0 = top + avH / 2;
+    const e0 = earthAngle(s.t), r0 = Rmax * Math.pow(1 / far, far > 2 ? 0.62 : 1);
+    const ex0 = cx0 + Math.cos(e0) * r0, ey0 = cy0 - Math.sin(e0) * r0;
+    const cx = ex0 + (cx0 - ex0) * z, cy = ey0 + (cy0 - ey0) * z;
+    const rOf = (au: number) => Rmax * z * Math.pow(au / far, far > 2 ? 0.62 : 1);
     const R1 = rOf(1);
-    const cx = avW / 2, cy = top + avH / 2;
     const pos = (a: number, r: number) => ({ x: cx + Math.cos(a) * r, y: cy - Math.sin(a) * r });
     // Sun and orbits
     const sr = far > 2 ? 18 : 26;

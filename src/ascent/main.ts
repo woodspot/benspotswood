@@ -1607,12 +1607,27 @@ function enterSpace() {
   view.mode = 'space';
   view.sel = null;
   if (s!.vessels.length && !s!.vessels.some((v) => v.id === view.spaceSel)) view.spaceSel = s!.vessels[0].id;
+  showShip(view.spaceSel);
   openSheet('space');
+}
+/** Zoom the Space map. Out past the Moon it becomes the planets; in on the Earth it becomes the Earth and Moon. */
+function zoomSpace(f: number) {
+  let z = (view.spaceZoom ?? 1) * f;
+  if (!view.solar && z < 0.45) { view.solar = true; z = 3; }
+  else if (view.solar && z > 6) { view.solar = false; z = 0.5; }
+  view.spaceZoom = view.solar ? Math.max(0.6, z) : Math.min(4, z);
+}
+/** A ship out among the planets shows on the planets map; one near home on the Earth and Moon. */
+function showShip(id: number | null) {
+  const ves = s!.vessels.find((x) => x.id === id);
+  if (!ves) return;
+  const far = !!G.planetAt(ves.loc) || ves.dir === 'tomars' || ves.dir === 'frommars' || (ves.loc === 'free' && !!ves.fs && ves.fs.ref !== 'earth' && ves.fs.ref !== 'moon');
+  if (far !== !!view.solar) { view.solar = far; view.spaceZoom = 1; }
 }
 function leaveSpace() { view.mode = 'site'; if (sheet === 'space') closeSheet(); refreshUi(true); }
 function spaceSheet(): [string, string] {
   const out: string[] = [];
-  out.push(`<div class="opts" style="margin-bottom:8px"><button class="${view.solar ? '' : 'on'}" data-act="view-solar" data-v="0">🌍 Earth and Moon</button><button class="${view.solar ? 'on' : ''}" data-act="view-solar" data-v="1">☀️ Solar system</button></div>`);
+  out.push(`<div class="opts" style="margin-bottom:8px"><button class="${view.solar ? '' : 'on'}" data-act="view-solar" data-v="0">🌍 Earth and Moon</button><button class="${view.solar ? 'on' : ''}" data-act="view-solar" data-v="1">☀️ Solar system</button><button data-act="space-zoom" data-v="1.5" title="Zoom in">＋</button><button data-act="space-zoom" data-v="0.667" title="Zoom out">－</button></div>`);
   for (const p of G.reachable(s!)) {
     const P = PLANETS[p];
     const wo = G.planetWindow(p, s!.t), wb = G.planetWindow(p, s!.t, true);
@@ -1871,7 +1886,7 @@ document.addEventListener('click', (e) => {
       abortAscent(flight.a); flight.endAt = performance.now() + 1200; engine(0); sfx('boom'); return;
     }
     case 'f-skip': if (flight) { runToEnd(flight.a); flight.endAt = performance.now() + 300; engine(0); } return;
-    case 'v-sel': view.spaceSel = Number(v); break;
+    case 'v-sel': view.spaceSel = Number(v); showShip(view.spaceSel); break;
     case 'v-transfer': err = G.transfer(s!, Number(v)); if (!err) sfx('good'); break;
     case 'v-return': err = G.returnHome(s!, Number(v)); break;
     case 'v-deorbit': if (confirm('Deorbit this ship? It will burn up.')) G.deorbit(s!, Number(v)); break;
@@ -1887,7 +1902,8 @@ document.addEventListener('click', (e) => {
     case 'v-frommars': err = G.fromPlanet(s!, Number(v)); if (!err) sfx('good'); break;
     case 'v-skip': err = G.skipTransit(s!, Number(v)); break;
     case 'skip-window': err = G.skipToWindow(s!, v === '1', (el.dataset.k ?? 'mars') as Planet); break;
-    case 'view-solar': view.solar = v === '1'; break;
+    case 'view-solar': view.solar = v === '1'; view.spaceZoom = 1; break;
+    case 'space-zoom': zoomSpace(Number(v)); return;
     case 'sandbox-new': if (confirm('Start a fresh sandbox? This one will be replaced.')) { closeSheet(); startSandbox(true); } return;
     case 'card-close': closeCard(); return;
     case 'save': G.save(s!); toast('💾 Saved.'); break;
@@ -1913,6 +1929,23 @@ function cancelBuild() { buildKind = null; view.ghost = null; $('buildbar').hidd
 
 // ---------- canvas input ----------
 let drag: { x: number; y: number; cam: number; moved: boolean; id: number } | null = null;
+// Two fingers on the Space map: pinch to zoom.
+const touches = new Map<number, { x: number; y: number }>();
+let pinchD = 0;
+canvas.addEventListener('pointerdown', (e) => { touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); pinchD = 0; });
+canvas.addEventListener('pointermove', (e) => {
+  if (!touches.has(e.pointerId)) return;
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (touches.size !== 2 || view.mode !== 'space' || fly) return;
+  const [a, b] = [...touches.values()];
+  const d = Math.hypot(a.x - b.x, a.y - b.y);
+  if (pinchD > 0 && d > 0) zoomSpace(d / pinchD);
+  pinchD = d;
+  if (drag) drag.moved = true;
+});
+const untouch = (e: PointerEvent) => { touches.delete(e.pointerId); pinchD = 0; };
+canvas.addEventListener('pointerup', untouch);
+canvas.addEventListener('pointercancel', untouch);
 canvas.addEventListener('pointerdown', (e) => {
   unlock();
   drag = { x: e.clientX, y: e.clientY, cam: view.camX, moved: false, id: e.pointerId };
@@ -1966,6 +1999,7 @@ function updateGhost(px: number, py: number) {
 }
 canvas.addEventListener('wheel', (e) => {
   if (flight) { flight.zoom = Math.max(1e-6, Math.min(6, flight.zoom * Math.exp(-e.deltaY * 0.0015))); e.preventDefault(); return; }
+  if (view.mode === 'space' && !fly) { zoomSpace(Math.exp(-e.deltaY * 0.0015)); e.preventDefault(); return; }
   if (view.mode !== 'site') return;
   if (fly) { fly.zoom = Math.max(0.05, Math.min(400, fly.zoom * Math.exp(-e.deltaY * 0.0015))); e.preventDefault(); return; }
   view.camX += (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY);
