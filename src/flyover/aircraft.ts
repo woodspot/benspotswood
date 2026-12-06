@@ -52,8 +52,8 @@ export const TRAINER: Spec = {
     { name: 'tail', at: [-5.6, 0, -0.25], k: 80000, c: 9000, steer: false, brake: false, skid: true },
   ],
   hard: [
-    { name: 'left wing', at: [-0.2, -5.5, -0.9] },
-    { name: 'right wing', at: [-0.2, 5.5, -0.9] },
+    { name: 'left wing', at: [-0.2, -5.5, -1.2] },
+    { name: 'right wing', at: [-0.2, 5.5, -1.2] },
     { name: 'propeller', at: [1.9, 0, 0.8] },
     { name: 'belly', at: [0, 0, 0.75] },
   ],

@@ -12,7 +12,7 @@ import { FLAP_DEG, initInput, makePilot, padPresses, setNotch, takePressed, upda
 import { heightGrid, isWater, rawAt, rawNow, surface } from './terrain';
 import { WEATHER_NAMES, Weather, WeatherMode, deltaT, fetchLive, preset, windAt } from './weather';
 import { FEATURED, Found, Runway, distance, offset, runwaysNear, search } from './places';
-import { planeModelUrl } from './model';
+import { HINGES, hingeMatrix, planeModelUrl } from './model';
 import { crashSound, isMuted, setMuted, unlock, updateSound } from './sound';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -32,11 +32,11 @@ const freeImagery = () => new ImageryLayer(new UrlTemplateImageryProvider({
   credit: new Credit('Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2020)'),
 }));
 const freeTerrain = () => new CustomHeightmapTerrainProvider({
-  width: 32, height: 32, tilingScheme: tiling,
+  width: 65, height: 65, tilingScheme: tiling,
   credit: new Credit('Elevation: Terrarium tiles, AWS Open Data'),
   callback: (x, y, level) => {
     const r = tiling.tileXYToRectangle(x, y, level);
-    return heightGrid(r.west / DEG, r.south / DEG, r.east / DEG, r.north / DEG, 32, level);
+    return heightGrid(r.west / DEG, r.south / DEG, r.east / DEG, r.north / DEG, 65, level);
   },
 });
 
@@ -157,6 +157,7 @@ function placeCamera(dt: number) {
     const rot = new Matrix3(ax[0].x, ax[1].x, ax[2].x, ax[0].y, ax[1].y, ax[2].y, ax[0].z, ax[1].z, ax[2].z);
     model.modelMatrix = Matrix4.fromRotationTranslation(rot, f.pos, model.modelMatrix);
     model.show = view !== 1;
+    poseModel(dt);
   }
   let camOff: V3, dir: V3, up: V3 = [0, 0, -1];
   if (view === 1) {
@@ -197,6 +198,37 @@ function placeCamera(dt: number) {
   const right = norm(cross(dir, up));
   const upO = cross(right, dir);
   scene.camera.setView({ destination: f.at(camOff), orientation: { direction: Cartesian3.normalize(f.vec(dir), new Cartesian3()), up: Cartesian3.normalize(f.vec(upO), new Cartesian3()) } });
+}
+
+// Moving parts: the propeller turns, and the flaps and control surfaces follow the controls.
+let propAngle = 0, discAngle = 0;
+function poseModel(dt: number) {
+  if (!model?.ready || !plane) return;
+  const c = pilot.ctl;
+  const running = flying && !plane.crashed;
+  const rpm = running ? 700 + c.throttle * 1800 + plane.tas * 6 : 0;
+  const set = (name: keyof typeof HINGES | 'disc', m: number[] | null, show = true) => {
+    const n = model!.getNode(name);
+    if (!n) return;
+    n.show = show;
+    if (m) n.matrix = Matrix4.fromColumnMajorArray(m);
+  };
+  if (!paused) {
+    propAngle += (rpm / 60) * Math.PI * 2 * dt;
+    // The blur seen by eye drifts slowly round, so the disc looks alive.
+    discAngle += dt * (0.5 + c.throttle * 0.8);
+  }
+  set('blades', hingeMatrix(HINGES.blades, propAngle), rpm < 300);
+  set('disc', hingeMatrix(HINGES.blades, discAngle), rpm >= 300);
+  const de = clamp(c.elevator + c.trim, -1, 1) * spec.elevMax;
+  const da = clamp(c.aileron, -1, 1) * spec.ailMax;
+  set('elevator', hingeMatrix(HINGES.elevator, -de));
+  set('rudder', hingeMatrix(HINGES.rudder, -clamp(c.rudder, -1, 1) * spec.rudMax));
+  set('ailR', hingeMatrix(HINGES.ailR, -da));
+  set('ailL', hingeMatrix(HINGES.ailL, da));
+  const fl = plane.flaps * 30 * DEG;
+  set('flapR', hingeMatrix(HINGES.flapR, fl));
+  set('flapL', hingeMatrix(HINGES.flapL, fl));
 }
 
 let drag: { x: number; y: number } | null = null;
