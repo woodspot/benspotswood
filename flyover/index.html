@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0d1420" />
+  <title>Flyover</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <script>window.CESIUM_BASE_URL = '/cesium/';</script>
+</head>
+<body>
+  <div id="globe"></div>
+
+  <div id="hud" class="hud" hidden>
+    <div class="info">
+      <div id="h-place" class="place"></div>
+      <div id="h-wx" class="wx"></div>
+    </div>
+    <div id="warn" class="warn"></div>
+    <div id="toast" class="toast"></div>
+    <div class="panel">
+      <div class="tape spd"><span class="lbl">AIRSPEED</span><b id="h-ias">0</b><span class="unit">kt</span><span id="h-gs" class="sub"></span></div>
+      <canvas id="adi" width="220" height="220"></canvas>
+      <div class="tape alt"><span class="lbl">ALTITUDE</span><b id="h-alt">0</b><span class="unit">ft</span><span id="h-vs" class="sub"></span><span id="h-agl" class="sub"></span></div>
+      <div class="side">
+        <div class="bar"><span class="lbl">THR</span><div class="track"><div id="h-thr" class="fill"></div></div></div>
+        <div class="bar"><span class="lbl">TRIM</span><div class="track trim"><div id="h-trim" class="dot"></div></div></div>
+        <div id="h-flaps" class="chip"></div>
+        <div id="h-brake" class="chip">BRAKES</div>
+      </div>
+    </div>
+    <div class="corner">
+      <button id="b-cam" title="Change view (C)">🎥</button>
+      <button id="b-sound" title="Sound">🔊</button>
+      <button id="b-pause" title="Menu (Esc)">☰</button>
+    </div>
+  </div>
+
+  <section id="menu" class="menu">
+    <div class="card">
+      <a class="back" href="/">⬅ Games</a>
+      <h1>Flyover</h1>
+      <p class="sub">Fly a light plane over the real world, in real weather.</p>
+      <div id="m-resume" class="row" hidden>
+        <button id="b-resume" class="btn">▶ Keep flying</button>
+        <button id="b-restart" class="btn ghost">↺ Restart this flight</button>
+      </div>
+
+      <h3>Start</h3>
+      <div class="seg" id="mode">
+        <button data-mode="air" class="on">✈️ In the air</button>
+        <button data-mode="approach">🛬 On final approach</button>
+        <button data-mode="runway">🛫 On a runway</button>
+      </div>
+
+      <div class="search">
+        <input id="q" type="search" placeholder="Search for any place: a city, an airport, a mountain…" autocomplete="off" />
+        <button id="b-search" class="btn">Search</button>
+        <button id="b-here" class="btn ghost" title="Start over where you are">📍 Near me</button>
+      </div>
+      <div id="results" class="list"></div>
+      <div id="featured" class="list featured"></div>
+
+      <h3>Conditions</h3>
+      <div class="row wrap">
+        <label>Weather <select id="s-weather"></select></label>
+        <label>Time <select id="s-time">
+          <option value="live">Now</option><option value="7">Morning</option><option value="12">Noon</option>
+          <option value="18.5">Evening</option><option value="22">Night</option>
+        </select></label>
+        <label class="check"><input id="s-trim" type="checkbox" checked /> Auto-trim</label>
+        <label class="check"><input id="s-invert" type="checkbox" /> Invert pitch</label>
+      </div>
+
+      <h3>Map</h3>
+      <p id="map-status" class="dim"></p>
+      <details>
+        <summary>Use Google's photorealistic 3D world</summary>
+        <p class="dim">Paste a Google Maps Platform API key with the <b>Map Tiles API</b> turned on. It is kept in this browser only. Google bills the key's owner for use beyond the free allowance.</p>
+        <div class="row"><input id="s-key" type="password" placeholder="Google Maps API key" autocomplete="off" /><button id="b-key" class="btn">Use it</button><button id="b-nokey" class="btn ghost">Free map</button></div>
+      </details>
+
+      <details>
+        <summary>Controls</summary>
+        <table class="keys">
+          <tr><td>W S or ↑ ↓</td><td>Pitch: nose down / nose up (like a stick)</td></tr>
+          <tr><td>A D or ← →</td><td>Roll left / right</td></tr>
+          <tr><td>Q E</td><td>Rudder (and steering on the ground)</td></tr>
+          <tr><td>R F</td><td>Throttle up / down (1–9 sets 10–90%, 0 is full power, ` is idle)</td></tr>
+          <tr><td>Z X</td><td>Flaps up / down a notch</td></tr>
+          <tr><td>B or Space</td><td>Brakes (hold)</td></tr>
+          <tr><td>[ ]</td><td>Trim nose down / up</td></tr>
+          <tr><td>C</td><td>Change view; drag the mouse to look around, scroll to zoom</td></tr>
+          <tr><td>Esc or P</td><td>Pause and this menu</td></tr>
+          <tr><td>Gamepad</td><td>Left stick flies, right stick steers, triggers set the throttle, A/B flaps, X brakes, Y view</td></tr>
+          <tr><td>Flight stick</td><td>Stick flies, twist steers, throttle lever sets the throttle</td></tr>
+        </table>
+        <p class="dim">Tips: to take off, set full throttle and lift the nose gently at about 55 kt. To land, slow to about 65 kt with flaps down, aim at the runway's start, and raise the nose just before the wheels touch. Faster than 900 ft/min down at touchdown is a crash.</p>
+      </details>
+      <p class="credits dim">Elevation: Terrarium tiles (Mapzen, AWS Open Data). Place search: © OpenStreetMap contributors. Runways: OurAirports. Weather: Open-Meteo.</p>
+    </div>
+  </section>
+
+  <div id="loading" class="loading" hidden><div class="spinner"></div><span id="loading-text">Loading the world…</span></div>
+
+  <div id="crash" class="crash" hidden>
+    <div class="card small">
+      <h2>💥 Crashed</h2>
+      <p id="crash-why"></p>
+      <div class="row">
+        <button id="b-again" class="btn">↺ Try again</button>
+        <button id="b-elsewhere" class="btn ghost">🌍 Somewhere else</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/flyover/main.ts"></script>
+</body>
+</html>

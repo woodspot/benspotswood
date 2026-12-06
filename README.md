@@ -8,6 +8,7 @@ A small games site. Each game lives in its own folder and is served at `games.be
 | `kids/index.html`, `src/kidshub/` | **Kids' Games**: the page toddlers pick a game from (Hoot's Trail, Balloon Pop, Match It!, Barnyard, ABC, Toy Phone). In each game ⬅ goes back (game → its start screen → Kids' Games); ⚙️ asks a grown-up sum, then shows settings (`src/kids/nav.ts`, `gate.ts`) |
 | `keepfall/index.html`, `src/keepfall/` | **Keepfall**, a turn-based castle card battle |
 | `ascent/index.html`, `src/ascent/` | **Ascent**: a side-view space sim. Rebuild a fallen Earth, design rockets with real rocket science (Δv, staging, TWR), and fly from sounding rockets to a Moon colony, then build space stations, fuel them from the Moon, and go to Mars and back, then on to Ceres and Jupiter on nuclear rockets. Has a free sandbox mode. Design doc: `ascent/DESIGN.md` |
+| `flyover/index.html`, `src/flyover/` | **Flyover**: a flight sim over the real Earth (CesiumJS). A six-degrees-of-freedom light-plane flight model, real terrain and runways, live weather. Free satellite map by default; Google's photorealistic 3D world with a Google Maps API key |
 | `trail/index.html`, `src/trail/` | **Hoot's Trail**: a learning trail for ages 2–5. Four worlds of ten stops (letters, first sounds, counting, colours, shapes, big/small, patterns, dot-to-dot); each stop earns a sticker. Every player (twins!) has their own trail |
 
 ## Working on it
@@ -32,6 +33,21 @@ npm run build    # production files in dist/
 - `battle.ts` – the battle screen; `main.ts` – menus, draft and campaign screens; `ui.ts` – shared UI helpers
 - `sound.ts` – synthesized sound effects
 - `balance.test.ts` – AI-vs-AI games for every faction pairing; prints win rates and card play counts
+
+## Flyover code layout
+
+- `aircraft.ts` – the flight model: a rigid body with stability-derivative aerodynamics (stall, flaps), a propeller, spring-and-damper landing gear with brakes and nose-wheel steering, a tail skid, and crash checks. Pure, SI units
+- `math.ts` – vectors and quaternions
+- `terrain.ts` – ground heights from the free Terrarium elevation tiles: a Cesium terrain provider and the ground under the wheels
+- `weather.ts` – live wind, gusts and temperature from Open-Meteo, or presets
+- `places.ts` – famous places, place search (Nominatim) and runways near a place (from `public/flyover/runways.json`)
+- `model.ts` – the plane's 3D model, built from boxes in code as a glTF
+- `input.ts` – keyboard, gamepad and flight stick, auto-trim; `sound.ts` – engine, wind and stall horn
+- `main.ts` – the Cesium globe (free map or Google 3D Tiles), menus, cameras, instruments and the loop
+- `aircraft.test.ts` – top speed, stall speed, take-off, landing, tail scrape, turns, wind drift and crashes
+- `scripts/flyover-runways.mjs` – rebuilds `public/flyover/runways.json` from OurAirports (public domain)
+
+**Google's 3D world**: set a `GOOGLE_MAPS_KEY` repository secret (a Google Maps Platform key with the Map Tiles API on, restricted to this site's address) and the build uses it; locally, put `VITE_GOOGLE_MAPS_KEY=...` in `.env`. Players can also paste their own key in the game's menu.
 
 ## Deploying
 

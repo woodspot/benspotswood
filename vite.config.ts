@@ -1,8 +1,32 @@
-import { defineConfig } from 'vite';
-import { resolve } from 'node:path';
+import { Plugin, defineConfig } from 'vite';
+import { resolve, join, normalize } from 'node:path';
+import { cpSync, createReadStream, existsSync, statSync } from 'node:fs';
+
+// CesiumJS (used by Flyover) loads its workers, images and shaders at run time from /cesium/.
+// Serve them from node_modules while developing, and copy them into the build.
+const CESIUM = resolve(import.meta.dirname, 'node_modules/cesium/Build/Cesium');
+const TYPES: Record<string, string> = { '.js': 'text/javascript', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.glsl': 'text/plain' };
+function cesiumAssets(): Plugin {
+  return {
+    name: 'cesium-assets',
+    configureServer(server) {
+      server.middlewares.use('/cesium', (req, res, next) => {
+        const file = normalize(join(CESIUM, decodeURIComponent((req.url ?? '/').split('?')[0])));
+        if (!file.startsWith(CESIUM) || !existsSync(file) || !statSync(file).isFile()) return next();
+        const ext = file.slice(file.lastIndexOf('.'));
+        res.setHeader('Content-Type', TYPES[ext] ?? 'application/octet-stream');
+        createReadStream(file).pipe(res);
+      });
+    },
+    writeBundle(opts) {
+      for (const d of ['Workers', 'ThirdParty', 'Assets', 'Widgets']) cpSync(join(CESIUM, d), join(opts.dir!, 'cesium', d), { recursive: true });
+    },
+  };
+}
 
 export default defineConfig({
   base: '/',
+  plugins: [cesiumAssets()],
   // When this copy was built, shown by the voice check (?voicecheck) to confirm a device has the latest.
   define: { __BUILD__: JSON.stringify(new Date().toISOString().slice(0, 16).replace('T', ' ')) },
   // Local development: family sync talks to `php -S 127.0.0.1:8099 -t public` (the live site runs the PHP itself).
@@ -27,6 +51,7 @@ export default defineConfig({
         jellysiege: resolve(import.meta.dirname, 'jellysiege/index.html'),
         nova: resolve(import.meta.dirname, 'nova/index.html'),
         ascent: resolve(import.meta.dirname, 'ascent/index.html'),
+        flyover: resolve(import.meta.dirname, 'flyover/index.html'),
       },
     },
   },

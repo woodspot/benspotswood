@@ -23,6 +23,9 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+        env:
+          # Optional: Flyover uses Google's photorealistic 3D world when this key is set.
+          VITE_GOOGLE_MAPS_KEY: ${{ secrets.GOOGLE_MAPS_KEY }}
 
       - name: Upload to Hostinger over FTP
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
