@@ -13,6 +13,7 @@ import { heightGrid, isWater, rawAt, rawNow, surface } from './terrain';
 import { WEATHER_NAMES, Weather, WeatherMode, deltaT, fetchLive, preset, windAt } from './weather';
 import { FEATURED, Found, Runway, distance, offset, runwaysNear, search } from './places';
 import { HINGES, hingeMatrix, planeModelUrl } from './model';
+import { initTouch, updateTouch } from './touch';
 import { crashSound, isMuted, setMuted, unlock, updateSound } from './sound';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -49,7 +50,9 @@ const scene = widget.scene;
 scene.screenSpaceCameraController.enableInputs = false;
 scene.globe.depthTestAgainstTerrain = true;
 scene.globe.enableLighting = true;
-scene.globe.maximumScreenSpaceError = 1.6;
+// Phones and tablets: a little less terrain detail, for a steadier frame rate.
+const COARSE = matchMedia('(pointer: coarse)').matches;
+scene.globe.maximumScreenSpaceError = COARSE ? 2.5 : 1.6;
 scene.fog.density = 1.2e-4;
 let tileset: Cesium3DTileset | null = null;
 
@@ -71,7 +74,7 @@ async function setupMap() {
   status.textContent = 'Google photorealistic 3D world.';
   try {
     tileset = await createGooglePhotorealistic3DTileset({ key: mapKey() });
-    tileset.maximumScreenSpaceError = 20;
+    tileset.maximumScreenSpaceError = COARSE ? 28 : 20;
     scene.primitives.add(tileset);
     scene.globe.show = false;
   } catch (e) {
@@ -231,15 +234,32 @@ function poseModel(dt: number) {
   set('flapL', hingeMatrix(HINGES.flapL, fl));
 }
 
-let drag: { x: number; y: number } | null = null;
-widget.canvas.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY }; widget.canvas.setPointerCapture(e.pointerId); unlock(); });
-widget.canvas.addEventListener('pointermove', (e) => {
-  if (!drag) return;
-  look.yaw += (e.clientX - drag.x) * 0.006;
-  look.pitch = clamp(look.pitch + (e.clientY - drag.y) * 0.005, -1.2, 1.2);
-  drag = { x: e.clientX, y: e.clientY };
+// Drag to look around; pinch (or scroll) to move the chase camera in and out.
+const pointers = new Map<number, { x: number; y: number }>();
+let pinch = 0;
+const spread = () => { const [a, b] = [...pointers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+widget.canvas.addEventListener('pointerdown', (e) => {
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  widget.canvas.setPointerCapture(e.pointerId);
+  if (pointers.size === 2) pinch = spread();
+  unlock();
 });
-widget.canvas.addEventListener('pointerup', () => { drag = null; });
+widget.canvas.addEventListener('pointermove', (e) => {
+  const prev = pointers.get(e.pointerId);
+  if (!prev) return;
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 2) {
+    const d = spread();
+    if (pinch > 0 && d > 0) chaseDist = clamp(chaseDist * (pinch / d), 9, 250);
+    pinch = d;
+    return;
+  }
+  look.yaw += (e.clientX - prev.x) * 0.006;
+  look.pitch = clamp(look.pitch + (e.clientY - prev.y) * 0.005, -1.2, 1.2);
+});
+const lift = (e: PointerEvent) => { pointers.delete(e.pointerId); pinch = 0; };
+widget.canvas.addEventListener('pointerup', lift);
+widget.canvas.addEventListener('pointercancel', lift);
 widget.canvas.addEventListener('dblclick', () => { look = { yaw: 0, pitch: 0 }; });
 widget.canvas.addEventListener('wheel', (e) => { chaseDist = clamp(chaseDist * Math.exp(e.deltaY * 0.001), 9, 250); e.preventDefault(); }, { passive: false });
 
@@ -581,6 +601,7 @@ scene.preUpdate.addEventListener(() => {
   placeCamera(dt);
   updateHud();
   updateSound(flying && !paused && !plane.crashed, pilot.ctl.throttle, plane.tas, plane.stall);
+  updateTouch(pilot);
 });
 
 /** Google mode: find the real ground (and buildings) under and ahead of the plane by casting rays into the 3D world. */
@@ -612,6 +633,21 @@ function googleGround(dt: number) {
 
 // ---------- Go ----------
 initInput();
+initTouch($('hud'), {
+  flapsUp: () => { setNotch(pilot, pilot.notch - 1); toast(`Flaps ${FLAP_DEG[pilot.notch]}`); },
+  flapsDown: () => { setNotch(pilot, pilot.notch + 1); toast(`Flaps ${FLAP_DEG[pilot.notch]}`); },
+  unlock,
+});
+// Full screen (and sideways, where the phone allows it).
+const fsBtn = $('b-full');
+if (!document.fullscreenEnabled) fsBtn.hidden = true;
+fsBtn.addEventListener('click', async () => {
+  if (document.fullscreenElement) { await document.exitFullscreen(); return; }
+  try {
+    await document.documentElement.requestFullscreen();
+    await (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.('landscape');
+  } catch { /* not every browser allows it */ }
+});
 addEventListener('pointerdown', () => unlock(), { once: true });
 void setupMap();
 // A pleasant view of the globe behind the menu.

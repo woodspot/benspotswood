@@ -2,7 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#0d1420" />
   <title>Flyover</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
@@ -30,6 +33,7 @@
       </div>
     </div>
     <div class="corner">
+      <button id="b-full" title="Full screen">⛶</button>
       <button id="b-cam" title="Change view (C)">🎥</button>
       <button id="b-sound" title="Sound">🔊</button>
       <button id="b-pause" title="Menu (Esc)">☰</button>
@@ -93,6 +97,7 @@
           <tr><td>C</td><td>Change view; drag the mouse to look around, scroll to zoom</td></tr>
           <tr><td>Esc or P</td><td>Pause and this menu</td></tr>
           <tr><td>Gamepad</td><td>Left stick flies, right stick steers, triggers set the throttle, A/B flaps, X brakes, Y view</td></tr>
+          <tr><td>Phone / tablet</td><td>Left thumb anywhere on the left half is the stick (pull down for nose up); the slider on the right is the throttle; hold ◀ ▶ to steer on the ground; pinch to zoom the view</td></tr>
           <tr><td>Flight stick</td><td>Stick flies, twist steers, throttle lever sets the throttle</td></tr>
         </table>
         <p class="dim">Tips: to take off, set full throttle and lift the nose gently at about 55 kt. To land, slow to about 65 kt with flaps down, aim at the runway's start, and raise the nose just before the wheels touch. Faster than 900 ft/min down at touchdown is a crash.</p>

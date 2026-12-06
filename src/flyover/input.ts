@@ -21,6 +21,11 @@ export function initInput() {
 export const takePressed = () => pressed.splice(0);
 export const down = (...codes: string[]) => codes.some((c) => keys.has(c));
 
+/** The on-screen controls (written by touch.ts): stick -1..1 (y +1 = pulled back), held rudder and brake, a new throttle setting. */
+export const touch = { on: false, x: 0, y: 0, rudder: 0, brake: false, throttle: null as number | null };
+/** Gentle around the middle, full at the edge, for fine control with a thumb. */
+const expo = (v: number) => v * (0.35 + 0.65 * Math.abs(v));
+
 const FLAP_NOTCHES = [0, 1 / 3, 2 / 3, 1];
 const dead = (v: number, d = 0.08) => (Math.abs(v) < d ? 0 : (v - Math.sign(v) * d) / (1 - d));
 
@@ -67,6 +72,13 @@ export function updatePilot(pl: Pilot, dt: number, pitchRate: number, onGround: 
   let elev = ramp(c.elevator, ky * (onGround ? 0.45 : 0.8), 1.6, 3), ail = ramp(c.aileron, kx * 0.7, 2.2, 4), rud = ramp(c.rudder, kr, 2, 3);
   let thr = c.throttle + ((down('KeyR', 'PageUp') ? 1 : 0) - (down('KeyF', 'PageDown') ? 1 : 0)) * 0.5 * dt;
   let brake = down('KeyB', 'Space') ? 1 : 0;
+  if (touch.on) {
+    if (!kx) ail = expo(touch.x) * 0.85;
+    if (!ky) elev = expo(touch.y) * (pl.invert ? -1 : 1) * (onGround ? 0.55 : 0.85);
+  }
+  if (touch.rudder && !kr) rud = ramp(c.rudder, touch.rudder, 2, 3);
+  if (touch.brake) brake = 1;
+  if (touch.throttle !== null) { thr = touch.throttle; touch.throttle = null; }
 
   pl.pad = null;
   for (const pad of navigator.getGamepads?.() ?? []) {
