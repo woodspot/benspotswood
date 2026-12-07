@@ -10,6 +10,8 @@ export interface Weather {
   speed: number; from: number; gust: number;
   /** Temperature at the ground, °C, and the ground height it was measured at. */
   temp: number; elev: number;
+  /** Dew point, °C, when known (sets the cloud base). */
+  dew?: number;
   cloud: number; text: string; live: boolean;
 }
 
@@ -23,13 +25,13 @@ const CODES: Record<number, string> = {
 
 export function preset(mode: Exclude<WeatherMode, 'live'>, elev = 0): Weather {
   if (mode === 'calm') return { speed: 0, from: 0, gust: 0, temp: 15, elev, cloud: 0, text: 'Calm', live: false };
-  if (mode === 'breezy') return { speed: 7, from: 250, gust: 11, temp: 15, elev, cloud: 30, text: 'Breezy', live: false };
-  return { speed: 14, from: 220, gust: 24, temp: 12, elev, cloud: 100, text: 'Stormy', live: false };
+  if (mode === 'breezy') return { speed: 7, from: 250, gust: 11, temp: 15, dew: 6, elev, cloud: 35, text: 'Breezy', live: false };
+  return { speed: 14, from: 220, gust: 24, temp: 12, dew: 9, elev, cloud: 90, text: 'Stormy', live: false };
 }
 
 export async function fetchLive(lat: number, lon: number): Promise<Weather | null> {
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}`
-    + '&current=temperature_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover,weather_code&wind_speed_unit=ms';
+    + '&current=temperature_2m,dew_point_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover,weather_code&wind_speed_unit=ms';
   try {
     const r = await fetch(url);
     if (!r.ok) return null;
@@ -37,7 +39,7 @@ export async function fetchLive(lat: number, lon: number): Promise<Weather | nul
     const c = j.current;
     return {
       speed: c.wind_speed_10m, from: c.wind_direction_10m, gust: Math.max(c.wind_gusts_10m, c.wind_speed_10m),
-      temp: c.temperature_2m, elev: j.elevation ?? 0, cloud: c.cloud_cover, text: CODES[c.weather_code as number] ?? 'Unknown', live: true,
+      temp: c.temperature_2m, dew: c.dew_point_2m, elev: j.elevation ?? 0, cloud: c.cloud_cover, text: CODES[c.weather_code as number] ?? 'Unknown', live: true,
     };
   } catch {
     return null;

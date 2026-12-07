@@ -11,7 +11,9 @@ import { DEG, V3, add, clamp, cross, len, norm, qrot, scale, sub } from './math'
 import { FLAP_DEG, initInput, makePilot, padPresses, setNotch, takePressed, updatePilot } from './input';
 import { heightGrid, isWater, rawAt, rawNow, surface } from './terrain';
 import { WEATHER_NAMES, Weather, WeatherMode, deltaT, fetchLive, preset, windAt } from './weather';
-import { FEATURED, Found, Runway, distance, offset, runwaysNear, search } from './places';
+import { FEATURED, Found, Runway, bearing, distance, offset, runwayPos, runwaysNear, runwaysNearNow, search } from './places';
+import { GLIDE, RunwayLayer } from './runways';
+import { CloudLayer } from './clouds';
 import { HINGES, hingeMatrix, planeModelUrl } from './model';
 import { initTouch, updateTouch } from './touch';
 import { crashSound, isMuted, setMuted, unlock, updateSound } from './sound';
@@ -89,7 +91,7 @@ void Model.fromGltfAsync({ url: planeModelUrl(), upAxis: Axis.Z, forwardAxis: Ax
 
 // ---------- State ----------
 type Kind = 'air' | 'approach' | 'runway';
-interface Start { kind: Kind; name: string; lat: number; lon: number; heading: number; agl: number }
+interface Start { kind: Kind; name: string; lat: number; lon: number; heading: number; agl: number; rw?: Runway }
 let mode: Kind = 'air';
 let start: Start | null = null;
 let plane: Plane | null = null;
@@ -110,6 +112,14 @@ let geoid = 0;
 let sampleT = 0;
 let lastGround = 0;
 let wasGround = false;
+const runwayLayer = new RunwayLayer(scene);
+const cloudLayer = new CloudLayer(scene);
+/** The runway the instruments point to, its threshold height, and how a landing on it went. */
+let target: Runway | null = null;
+let targetAlt = 0;
+let navT = 0;
+let landedOn: Runway | null = null;
+let stoppedShown = true;
 let airT = 0;
 
 // ---------- Ground ----------
@@ -266,7 +276,7 @@ widget.canvas.addEventListener('wheel', (e) => { chaseDist = clamp(chaseDist * M
 // ---------- Instruments ----------
 const adi = $<HTMLCanvasElement>('adi');
 const ac = adi.getContext('2d')!;
-function drawAdi(pitch: number, roll: number, hdg: number, slip: number) {
+function drawAdi(pitch: number, roll: number, hdg: number, slip: number, nav: { loc: number; gs: number } | null) {
   const W = adi.width, H = adi.height, cx = W / 2, cy = H / 2, ppd = 4; // pixels per degree of pitch
   ac.save();
   ac.clearRect(0, 0, W, H);
@@ -302,6 +312,22 @@ function drawAdi(pitch: number, roll: number, hdg: number, slip: number) {
   ac.strokeStyle = '#f0b54a'; ac.lineWidth = 4; ac.lineCap = 'round';
   ac.beginPath(); ac.moveTo(cx - 52, cy); ac.lineTo(cx - 18, cy); ac.lineTo(cx - 9, cy + 9); ac.moveTo(cx + 52, cy); ac.lineTo(cx + 18, cy); ac.lineTo(cx + 9, cy + 9); ac.stroke();
   ac.fillStyle = '#f0b54a'; ac.beginPath(); ac.arc(cx, cy, 3.5, 0, Math.PI * 2); ac.fill();
+  // Approach needles: the magenta diamonds show where the glide path (right) and the centre line (bottom) are.
+  if (nav) {
+    ac.fillStyle = 'rgba(0,0,0,0.45)';
+    ac.fillRect(W - 30, cy - 46, 16, 92);
+    ac.fillRect(cx - 46, H - 56, 92, 16);
+    ac.fillStyle = '#fff';
+    for (const k of [-2, -1, 1, 2]) {
+      ac.beginPath(); ac.arc(W - 22, cy + k * 18, 2.5, 0, Math.PI * 2); ac.fill();
+      ac.beginPath(); ac.arc(cx + k * 18, H - 48, 2.5, 0, Math.PI * 2); ac.fill();
+    }
+    const diamond = (x: number, y: number) => { ac.beginPath(); ac.moveTo(x, y - 7); ac.lineTo(x + 6, y); ac.lineTo(x, y + 7); ac.lineTo(x - 6, y); ac.closePath(); ac.fill(); };
+    ac.fillStyle = '#ff4fd8';
+    // Half a degree per dot on the glide path, 1.25° per dot on the centre line.
+    diamond(W - 22, cy + clamp(nav.gs / 0.5, -2.3, 2.3) * 18);
+    diamond(cx + clamp(-nav.loc / 1.25, -2.3, 2.3) * 18, H - 48);
+  }
   // Slip ball and heading.
   ac.fillStyle = 'rgba(0,0,0,0.55)'; ac.fillRect(cx - 34, H - 34, 68, 13);
   ac.fillStyle = '#fff'; ac.beginPath(); ac.arc(cx + clamp(slip * 160, -28, 28), H - 27.5, 5.5, 0, Math.PI * 2); ac.fill();
@@ -311,11 +337,11 @@ function drawAdi(pitch: number, roll: number, hdg: number, slip: number) {
 }
 
 let toastT = 0;
-function toast(msg: string) {
+function toast(msg: string, seconds = 2.5) {
   const t = $('toast');
   t.textContent = msg;
   t.classList.add('show');
-  toastT = 2.5;
+  toastT = seconds;
 }
 
 function compass(deg: number) { return ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round((((deg % 360) + 360) % 360) / 45) % 8]; }
@@ -328,7 +354,7 @@ function wxText() {
 function updateHud() {
   if (!plane) return;
   const [hdg, pitch, roll] = attitude(plane);
-  drawAdi(pitch, roll, hdg, -plane.beta);
+  drawAdi(pitch, roll, hdg, -plane.beta, approachNeedles(hdg));
   const groundHere = groundAtRad(plane.lat, plane.lon);
   const agl = plane.alt - groundHere - spec.gear[1].at[2];
   $('h-ias').textContent = String(Math.round(plane.ias * KT));
@@ -350,6 +376,78 @@ function updateHud() {
   else if (!plane.onGround && agl < 150 && -plane.vel[2] > 2 && agl / -plane.vel[2] < 6 && pilot.notch < 2) warn = 'PULL UP';
   $('warn').textContent = warn;
   $('h-wx').textContent = wxText() + (pilot.pad ? ` · 🎮 ${pilot.pad}` : '');
+  const navEl = $('h-nav');
+  if (target && !plane.onGround) {
+    const lat = plane.lat / DEG, lon = plane.lon / DEG;
+    const d = distance(lat, lon, target.thrLat, target.thrLon);
+    const brg = bearing(lat, lon, target.thrLat, target.thrLon);
+    navEl.hidden = false;
+    // The arrow glyph points right, so turn it back a quarter.
+    $('h-nav-arrow').style.transform = `rotate(${brg - hdg / DEG - 90}deg)`;
+    $('h-nav-text').textContent = `${shortName(target.airport)} ${target.ident} · ${(d / 1852).toFixed(d < 18520 ? 1 : 0)} nm`;
+  } else navEl.hidden = true;
+}
+
+const shortName = (n: string) => n.replace(/International/g, 'Intl').replace(/ Airport$| Airfield$| Aerodrome$/, '');
+const angleDiff = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
+
+/** Picks the runway to guide to: close, and lined up with where the plane is heading. Sticks with it unless another is much better. */
+function updateTarget(dt: number) {
+  if (!plane || (navT -= dt) > 0) return;
+  navT = 1;
+  const lat = plane.lat / DEG, lon = plane.lon / DEG, hdg = attitude(plane)[0] / DEG;
+  const score = (r: Runway) => {
+    const d = distance(lat, lon, r.thrLat, r.thrLon);
+    return d * (1 + 1.5 * (1 - Math.cos(angleDiff(hdg, r.heading) * DEG))) * (1 + 0.5 * (1 - Math.cos(angleDiff(hdg, bearing(lat, lon, r.thrLat, r.thrLon)) * DEG)));
+  };
+  const near = runwaysNearNow(lat, lon, 45000);
+  let best: Runway | null = null;
+  for (const r of near) if (!best || score(r) < score(best)) best = r;
+  const keep = target && near.some((r) => r.key === target!.key && r.ident === target!.ident);
+  if (!best) { target = null; return; }
+  if (!keep || score(best) < 0.6 * score(target!)) setTarget(best);
+}
+
+function setTarget(r: Runway) {
+  if (target && target.key === r.key && target.ident === r.ident) return;
+  target = r;
+  const raw = rawNow(r.thrLat, r.thrLon);
+  targetAlt = (raw === undefined ? lastGround : surface(raw)) + groundOffset;
+  void rawAt(r.thrLat, r.thrLon).then((h) => { if (target === r) targetAlt = surface(h) + groundOffset; });
+}
+
+/** Glide path and centre-line errors in degrees, when lined up on final for the target runway. */
+function approachNeedles(hdg: number): { loc: number; gs: number } | null {
+  if (!plane || !target || plane.onGround) return null;
+  const at = runwayPos(target, plane.lat / DEG, plane.lon / DEG);
+  const dist = -at.s;
+  if (dist < 0 || dist > 18000 || angleDiff(hdg / DEG, target.heading) > 70) return null;
+  const loc = Math.atan2(at.t, dist) / DEG;
+  if (Math.abs(loc) > 12) return null;
+  // The glide path aims at the touchdown zone, 300 m past the threshold.
+  const gs = Math.atan2(plane.alt - targetAlt, dist + Math.min(300, target.length * 0.2)) / DEG - GLIDE;
+  return { loc, gs };
+}
+
+/** How good was that landing? Judged on the sink rate, the centre line, and where on the runway. */
+function judgeTouchdown(fpm: number) {
+  if (!plane) return;
+  const lat = plane.lat / DEG, lon = plane.lon / DEG;
+  const trk = Math.atan2(plane.vel[1], plane.vel[0]) / DEG;
+  let on: Runway | null = null, at = { s: 0, t: 0 };
+  for (const r of runwaysNearNow(lat, lon, 6000)) {
+    const p = runwayPos(r, lat, lon);
+    if (p.s >= -5 && p.s <= r.length && Math.abs(p.t) <= r.width / 2 + 3 && angleDiff(trk, r.heading) < 60) { on = r; at = p; break; }
+  }
+  landedOn = on;
+  stoppedShown = false;
+  if (!on) { toast(`Touchdown at ${fpm} ft/min, but not on a runway!`, 4); return; }
+  const pts = (fpm < 120 ? 40 : fpm < 250 ? 32 : fpm < 450 ? 20 : 8)
+    + (Math.abs(at.t) < 2 ? 30 : Math.abs(at.t) < 5 ? 22 : Math.abs(at.t) < 10 ? 12 : 4)
+    + (at.s > 120 && at.s < 500 ? 30 : at.s < 800 ? 18 : 8);
+  const stars = '★'.repeat(pts >= 90 ? 3 : pts >= 65 ? 2 : 1).padEnd(3, '☆');
+  const side = Math.abs(at.t) < 1 ? 'on the centre line' : `${Math.abs(at.t).toFixed(0)} m ${at.t > 0 ? 'right' : 'left'} of centre`;
+  toast(`${stars}  Runway ${on.ident}: ${fpm} ft/min, ${side}, ${Math.round(at.s)} m in. Score ${pts}/100`, 6);
 }
 
 // ---------- Weather and time ----------
@@ -427,6 +525,12 @@ async function begin(s: Start) {
   flyby = null;
   acc = 0; airT = 0;
   wasGround = plane.onGround;
+  landedOn = null; stoppedShown = true;
+  target = null; navT = 0;
+  if (s.rw) setTarget(s.rw);
+  runwayLayer.clear();
+  runwayLayer.enabled = !google;
+  cloudLayer.clear();
   setClock(s.lon);
   $('h-place').textContent = s.name;
   await Promise.race([refreshWeather(true), new Promise((r) => setTimeout(r, 4000))]);
@@ -488,7 +592,7 @@ async function choose(name: string, lat: number, lon: number, heading = 0, agl =
   $('results').innerHTML = '';
   for (const r of rws.slice(0, 10)) {
     $('results').append(listButton(`${r.airport} · Runway ${r.ident}`, `${Math.round(r.length)} m long, heading ${Math.round(r.heading)}°, ${(distance(lat, lon, r.lat, r.lon) / 1000).toFixed(0)} km away`,
-      () => void begin({ kind: mode, name: `${r.airport}, runway ${r.ident}`, lat: r.lat, lon: r.lon, heading: r.heading, agl: 0 })));
+      () => void begin({ kind: mode, name: `${r.airport}, runway ${r.ident}`, lat: r.lat, lon: r.lon, heading: r.heading, agl: 0, rw: r })));
   }
 }
 
@@ -587,15 +691,25 @@ scene.preUpdate.addEventListener(() => {
     if (plane.crashed) crashed(plane.crashed);
     else {
       // Touchdowns: how firm was it?
-      if (plane.onGround && !wasGround && airT > 3) {
-        const fpm = Math.round(Math.max(0, (plane.vel[2] * FT * 60)) / 10) * 10;
-        toast(fpm < 200 ? `Touchdown: ${fpm} ft/min. Butter!` : fpm < 450 ? `Touchdown: ${fpm} ft/min. Nice landing.` : `Touchdown: ${fpm} ft/min. Firm!`);
+      if (plane.onGround && !wasGround && airT > 3) judgeTouchdown(Math.round(Math.max(0, plane.vel[2] * FT * 60) / 10) * 10);
+      if (!stoppedShown && plane.onGround && len(plane.vel) < 0.5) {
+        stoppedShown = true;
+        if (landedOn) toast(`Stopped on runway ${landedOn.ident}. Welcome to ${shortName(landedOn.airport)}!`, 4);
       }
       airT = plane.onGround ? 0 : airT + dt;
       wasGround = plane.onGround;
       if (google) googleGround(dt);
       void refreshWeather();
+      updateTarget(dt);
     }
+  }
+  {
+    const lat = plane.lat / DEG, lon = plane.lon / DEG;
+    runwayLayer.update(lat, lon);
+    const sun = sunElevation(lat, lon, widget.clock.currentTime);
+    runwayLayer.updateLights(lat, lon, plane.alt, sun < 4);
+    cloudLayer.setLight(clamp((sun + 6) / 14, 0.15, 1));
+    cloudLayer.update(lat, lon, weather);
   }
   if (plane.crashed) look.yaw += dt * 0.15;
   placeCamera(dt);
@@ -603,6 +717,17 @@ scene.preUpdate.addEventListener(() => {
   updateSound(flying && !paused && !plane.crashed, pilot.ctl.throttle, plane.tas, plane.stall);
   updateTouch(pilot);
 });
+
+/** The sun's height above the horizon, in degrees (a simple formula; good to a degree or two). */
+function sunElevation(lat: number, lon: number, t: JulianDate) {
+  const d = JulianDate.toDate(t);
+  const day = (d.getTime() - Date.UTC(d.getUTCFullYear(), 0, 0)) / 86400000;
+  const decl = -23.44 * Math.cos((2 * Math.PI * (day + 10)) / 365);
+  const hour = d.getUTCHours() + d.getUTCMinutes() / 60 + lon / 15;
+  const ha = (hour - 12) * 15;
+  const s = Math.sin(lat * DEG) * Math.sin(decl * DEG) + Math.cos(lat * DEG) * Math.cos(decl * DEG) * Math.cos(ha * DEG);
+  return Math.asin(clamp(s, -1, 1)) / DEG;
+}
 
 /** Google mode: find the real ground (and buildings) under and ahead of the plane by casting rays into the 3D world. */
 // Ray picking is in Cesium but not in its published types.
@@ -632,6 +757,8 @@ function googleGround(dt: number) {
 }
 
 // ---------- Go ----------
+// While developing, tests can drive frames by hand (a hidden browser tab gets no animation frames).
+if (import.meta.env.DEV) (window as unknown as { flyover: object }).flyover = { widget, frames: (n: number) => { for (let i = 0; i < n; i++) { last -= 1000 / 30; widget.render(); } } };
 initInput();
 initTouch($('hud'), {
   flapsUp: () => { setNotch(pilot, pilot.notch - 1); toast(`Flaps ${FLAP_DEG[pilot.notch]}`); },

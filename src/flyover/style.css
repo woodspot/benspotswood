@@ -111,3 +111,6 @@ body.touch .warn { top: 150px; font-size: 1.3rem; }
   .tc-zone { width: 62%; height: 42%; bottom: 120px; }
   .tc-base { top: calc(100% - 80px); }
 }
+.hud .nav { margin-top: 5px; font-size: 0.9rem; font-weight: 600; display: flex; align-items: center; gap: 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hud .nav .arrow { display: inline-block; color: #ff4fd8; transform-origin: 50% 50%; }
+body.touch .hud .nav { font-size: 0.75rem; }

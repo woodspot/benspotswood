@@ -27,9 +27,11 @@ export interface Runway {
   airport: string;
   /** Runway number at the end you start from, e.g. "28L". */
   ident: string;
-  /** Start point (a little in from the end) and the far end, degrees. */
-  lat: number; lon: number; endLat: number; endLon: number;
-  heading: number; length: number;
+  /** The same physical runway in both directions shares a key. */
+  key: string;
+  /** Start point (a little in from the end), the threshold, and the far end, degrees. */
+  lat: number; lon: number; thrLat: number; thrLon: number; endLat: number; endLon: number;
+  heading: number; length: number; width: number;
 }
 
 const R = 6371000;
@@ -50,29 +52,57 @@ export function offset(lat: number, lon: number, brg: number, dist: number) {
   return { lat: lat + (dist * Math.cos(brg * r)) / R / r, lon: lon + (dist * Math.sin(brg * r)) / (R * Math.cos(lat * r)) / r };
 }
 
-type Row = [string, string, number, number, string, number, number, number];
+type Row = [string, string, number, number, string, number, number, number, number];
 let table: Promise<Row[]> | null = null;
+let loaded: Row[] | null = null;
 
-/** Paved runways within `radius` metres of a point, both directions of each, nearest first. From OurAirports (public domain). */
-export async function runwaysNear(lat: number, lon: number, radius = 40000): Promise<Runway[]> {
+export function loadRunways(): Promise<Row[]> {
   table ??= fetch('/flyover/runways.json').then((r) => {
     if (!r.ok) throw new Error('The runway list did not load. Try again in a moment.');
     return r.json();
-  });
-  let rows: Row[];
-  try { rows = await table; } catch (e) { table = null; throw e; }
+  }).then((rows: Row[]) => (loaded = rows));
+  return table.catch((e) => { table = null; throw e; });
+}
+
+/** Paved runways within `radius` metres of a point, both directions of each, nearest first. From OurAirports (public domain). */
+export async function runwaysNear(lat: number, lon: number, radius = 40000): Promise<Runway[]> {
+  await loadRunways();
+  return runwaysNearNow(lat, lon, radius);
+}
+
+/** The same, from the list if it has loaded already (empty if not). */
+export function runwaysNearNow(lat: number, lon: number, radius = 40000): Runway[] {
+  if (!loaded) { void loadRunways().catch(() => {}); return []; }
   const out: Runway[] = [];
   const dLat = radius / 111000, dLon = dLat / Math.max(Math.cos((lat * Math.PI) / 180), 0.05);
-  for (const [airport, leId, leLat, leLon, heId, heLat, heLon, length] of rows) {
+  for (const [airport, leId, leLat, leLon, heId, heLat, heLon, length, width] of loaded) {
     if (Math.abs(leLat - lat) > dLat || Math.abs(leLon - lon) > dLon) continue;
     if (distance(lat, lon, leLat, leLon) > radius) continue;
+    const key = `${airport}|${leId}|${leLat}|${leLon}`;
     for (const [id, aLat, aLon, bLat, bLon] of [[leId, leLat, leLon, heLat, heLon], [heId, heLat, heLon, leLat, leLon]] as const) {
       const hdg = bearing(aLat, aLon, bLat, bLon);
       // Start a little in from the end, on the centre line.
-      const s = offset(aLat, aLon, hdg, Math.min(60, length * 0.04));
-      out.push({ airport, ident: id || String(Math.round(hdg / 10) || 36).padStart(2, '0'), lat: s.lat, lon: s.lon, endLat: bLat, endLon: bLon, heading: hdg, length });
+      const s = offset(aLat, aLon, hdg, Math.min(15, length * 0.02));
+      out.push({
+        airport, key, ident: id || String(Math.round(hdg / 10) || 36).padStart(2, '0'),
+        lat: s.lat, lon: s.lon, thrLat: aLat, thrLon: aLon, endLat: bLat, endLon: bLon, heading: hdg, length, width: width || 30,
+      });
     }
   }
   out.sort((x, y) => distance(lat, lon, x.lat, x.lon) - distance(lat, lon, y.lat, y.lon));
   return out;
+}
+
+/** Where a point is relative to a runway end: s metres along it past the threshold, t metres right of the centre line. */
+export function runwayPos(rw: Runway, lat: number, lon: number) {
+  const r = Math.PI / 180;
+  const n = (lat - rw.thrLat) * r * R, e = (lon - rw.thrLon) * r * R * Math.cos(rw.thrLat * r);
+  const h = rw.heading * r;
+  return { s: n * Math.cos(h) + e * Math.sin(h), t: -n * Math.sin(h) + e * Math.cos(h) };
+}
+
+/** A point given in runway coordinates (s along from the threshold, t right of the centre line). */
+export function runwayPoint(rw: Runway, s: number, t: number) {
+  const a = offset(rw.thrLat, rw.thrLon, rw.heading, s);
+  return offset(a.lat, a.lon, rw.heading + 90, t);
 }

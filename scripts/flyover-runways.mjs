@@ -36,8 +36,8 @@ for (const r of runways) {
   if (+r.length_ft < 1800 || !r.le_latitude_deg || !r.he_latitude_deg) continue;
   const a = airports.get(r.airport_ident);
   if (!a || a.type === 'closed' || a.type === 'heliport') continue;
-  // [airport name, le ident, le lat, le lon, he ident, he lat, he lon, length m]
-  out.push([a.name, r.le_ident, r5(r.le_latitude_deg), r5(r.le_longitude_deg), r.he_ident, r5(r.he_latitude_deg), r5(r.he_longitude_deg), Math.round(+r.length_ft * 0.3048)]);
+  // [airport name, le ident, le lat, le lon, he ident, he lat, he lon, length m, width m]
+  out.push([a.name, r.le_ident, r5(r.le_latitude_deg), r5(r.le_longitude_deg), r.he_ident, r5(r.he_latitude_deg), r5(r.he_longitude_deg), Math.round(+r.length_ft * 0.3048), Math.round((+r.width_ft || 100) * 0.3048)]);
 }
 mkdirSync('public/flyover', { recursive: true });
 writeFileSync('public/flyover/runways.json', JSON.stringify(out));
