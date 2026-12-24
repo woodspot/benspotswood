@@ -74,6 +74,24 @@ export class Prison {
     const r: Room = { id: this.next++, type, x, y, w, h, watch: 1, doors: [] };
     this.rooms.push(r); this.relink(); return r;
   }
+  /** Pushing one wall out by a tile: 0 up (y-1), 1 down, 2 left (x-1), 3 right. */
+  checkGrow(r: Room, side: number): { cost: number; why?: string } {
+    const wide = side < 2, cost = ROOMS[r.type].cost * (wide ? r.w : r.h);
+    if (r.type === 'tower') return { cost, why: 'Lookouts come in one size' };
+    if ((wide ? r.h : r.w) >= 14) return { cost, why: 'As big as it can be' };
+    for (let k = 0; k < (wide ? r.w : r.h); k++) {
+      const x = wide ? r.x + k : side === 2 ? r.x - 1 : r.x + r.w, y = wide ? (side === 0 ? r.y - 1 : r.y + r.h) : r.y + k;
+      if (!this.inside(x, y)) return { cost, why: 'The fence is in the way' };
+      if (this.grid[y * S + x] >= 0) return { cost, why: 'Another room is in the way' };
+      if (this.path[y * S + x]) return { cost, why: 'A path is in the way' };
+    }
+    return { cost };
+  }
+  grow(r: Room, side: number): boolean {
+    const c = this.checkGrow(r, side); if (c.why || !this.spend(c.cost)) return false;
+    if (side === 0) r.y--; if (side === 2) r.x--; if (side < 2) r.h++; else r.w++;
+    this.relink(); return true;
+  }
   addPath(x: number, y: number, free = false): boolean {
     const i = y * S + x;
     if (!this.inside(x, y) || this.path[i] || this.grid[i] >= 0 || (!free && !this.spend(PATH_COST))) return false;
@@ -132,7 +150,12 @@ export class Prison {
     for (let left = pace; left > 0.01;) {
       const at = this.tileOf(p), r = this.room(p.goal); if (!r) return;
       let to: number;
-      if (this.grid[at] === p.goal) { p.room = p.goal; if (p.spot < 0) p.spot = (r.y + Math.floor(this.rand() * r.h)) * S + r.x + Math.floor(this.rand() * r.w); to = p.spot; }
+      if (this.grid[at] === p.goal) { p.room = p.goal; if (p.spot < 0) {
+          // Inmates in a cell wing go to a bed of their own; beds stand on every other row.
+          if (r.type === 'cells' && 'cell' in p) { const k = (p.id * 7) % (Math.ceil(r.h / 2) * r.w); p.spot = (r.y + Math.floor(k / r.w) * 2) * S + r.x + k % r.w; }
+          else p.spot = (r.y + Math.floor(this.rand() * r.h)) * S + r.x + Math.floor(this.rand() * r.w);
+        }
+        to = p.spot; }
       else {
         p.room = this.grid[at]; const f = this.steps(p.goal); if (f[at] < 0) { p.goal = -1; return; }
         to = at; for (const [dx, dy] of D4) { const b = at + dy * S + dx; if (b >= 0 && b < N && f[b] === f[at] - 1 && this.open(at, b)) { to = b; break; } }

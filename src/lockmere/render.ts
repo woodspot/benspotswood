@@ -2,7 +2,8 @@
 // The buildings are painted once onto a big canvas; people, light and trouble go on top each frame.
 import { LEVELS, MID, ROOMS, S, STAFF, TICKS, type RoomId } from './data';
 import type { Inmate, Person, Prison, Room } from './sim';
-const A = 24, B = 12, K = 1.5, TOP = 40, WIDE = S * A * 2, TALL = S * B * 2 + TOP + 30;
+const A = 24, B = 12, K = Math.min(screen.width, screen.height) < 700 ? 1.5 : 2, TOP = 60, WIDE = S * A * 2, TALL = S * B * 2 + TOP + 50;
+const SHORE = 4; // rows of lake along the far edge
 const px = (x: number, y: number) => (x - y) * A + S * A, py = (x: number, y: number) => (x + y) * B + TOP;
 const rnd = (a: number, b: number) => ((Math.imul(a * 73 + b * 1931 + 5, 2654435761) >>> 0) % 1000) / 1000;
 const SKIN = ['#f0cfae', '#d9a97e', '#b47f56', '#8a5a3b', '#5f3e2b'];
@@ -11,6 +12,7 @@ export interface Ghost { x: number; y: number; w: number; h: number; ok: boolean
 
 export class Model {
   cam = { x: px(MID, MID + 3), y: py(MID, MID + 3), z: 1.1 };
+  private lamps: [number, number][] = [];
   private sheet = document.createElement('canvas'); private s: CanvasRenderingContext2D; private g: CanvasRenderingContext2D;
   constructor(public canvas: HTMLCanvasElement) { this.sheet.width = WIDE * K; this.sheet.height = TALL * K; this.s = this.sheet.getContext('2d')!; this.g = canvas.getContext('2d')!; }
   toTile(cx: number, cy: number): [number, number] {
@@ -31,9 +33,9 @@ export class Model {
     this.quad(g, [px(x, y), py(x, y) - t, px(X, y), py(X, y) - t, px(X, Y), py(X, Y) - t, px(x, Y), py(x, Y) - t], col);
   }
   private furnish(t: RoomId, x: number, y: number, a: number, b: number, r: Room): void {
-    const q = (dx: number, dy: number, w: number, h: number, up: number, col: string, z = 0) => this.box(x + dx, y + dy, w, h, up, col, z);
+    const q = (dx: number, dy: number, w: number, h: number, up: number, col: string, z = 0) => { if (!z && up > 2) this.flat(this.s, x + dx + 0.05, y + dy + 0.04, w + Math.min(0.22, up * 0.018), h + 0.05, 'rgba(25,25,40,.2)'); this.box(x + dx, y + dy, w, h, up, col, z); };
     switch (t) {
-      case 'cells': if (b % 2 === 0) { q(0.15, 0.15, 0.7, 0.42, 5, '#6d7d94'); q(0.15, 0.15, 0.2, 0.42, 2, '#efe9db', 5); } else if (a % 3 === 0) q(0.2, 0.55, 0.3, 0.3, 5, '#c9cdd0'); break;
+      case 'cells': if (b % 2 === 0) { q(0.12, 0.14, 0.76, 0.46, 4, '#59636f'); q(0.14, 0.16, 0.72, 0.42, 2, '#e9e3d4', 4); q(0.36, 0.15, 0.5, 0.44, 1, ['#5f7f93', '#7d6f8c', '#6f8a78'][Math.floor(rnd(x, y) * 3)], 6); q(0.16, 0.2, 0.16, 0.34, 1.5, '#fbf8ef', 6); } else if (a % 3 === 0) q(0.2, 0.55, 0.3, 0.3, 5, '#c9cdd0'); break;
       case 'quiet': if (a % 2 === 0 && b % 2 === 0) q(0.15, 0.2, 0.7, 0.4, 4, '#59636f'); break;
       case 'reception': if (b === 1 && a < r.w - 1) q(0, 0.3, 1, 0.4, 9, '#8d6b4c'); else if (b === 0 && a % 2) q(0.2, 0.2, 0.5, 0.4, 13, '#77808a'); break;
       case 'kitchen': if (b === 0) { q(0, 0.12, 1, 0.55, 9, '#b9c0c2'); if (a % 2) { q(0.3, 0.25, 0.35, 0.3, 4, '#454b50', 9); } } else if (b % 2 === 0) q(0.1, 0.3, 0.8, 0.4, 8, '#caa476'); break;
@@ -50,6 +52,45 @@ export class Model {
       case 'tower': if (a === 0 && b === 0) { this.box(x + 0.35, y + 0.35, 1.3, 1.3, 40, '#7c8691'); this.box(x + 0.15, y + 0.15, 1.7, 1.7, 5, '#59636f', 40); this.box(x + 0.35, y + 0.35, 1.3, 1.3, 10, '#d8c98a', 45); this.box(x + 0.1, y + 0.1, 1.8, 1.8, 4, '#8d4f44', 55); } break;
     }
   }
+  /** Boards, tiles, turf or plain concrete, by kind of room. */
+  private floor(t: RoomId, x: number, y: number, col: string): void {
+    const s = this.s, v = rnd(x, y), L = (x1: number, y1: number, x2: number, y2: number, c: string, w = 0.6) => { s.strokeStyle = c; s.lineWidth = w; s.beginPath(); s.moveTo(px(x + x1, y + y1), py(x + x1, y + y1)); s.lineTo(px(x + x2, y + y2), py(x + x2, y + y2)); s.stroke(); };
+    if (t === 'yard') { this.flat(s, x, y, 1.02, 1.02, shade(col, 0.97 + v * 0.07)); for (let k = 0; k < 5; k++) { const a = rnd(x + k, y * 3), b = rnd(y + k * 7, x), X = px(x + a, y + b), Y = py(x + a, y + b); s.strokeStyle = k % 2 ? 'rgba(70,95,50,.45)' : 'rgba(190,205,130,.45)'; s.lineWidth = 0.7; s.beginPath(); s.moveTo(X, Y); s.lineTo(X + 0.8, Y - 2.4); s.stroke(); } return; }
+    this.flat(s, x, y, 1.02, 1.02, shade(col, 0.98 + v * 0.05));
+    if (['canteen', 'classroom', 'library', 'workshop', 'visiting', 'counsel'].includes(t)) { for (const k of [0, 0.25, 0.5, 0.75]) { L(0, k, 1, k, 'rgba(60,35,15,.2)'); const e = rnd(x * 5 + k * 40, y); L(e, k, e, k + 0.25, 'rgba(60,35,15,.22)'); } }
+    else if (['showers', 'kitchen', 'clinic'].includes(t)) for (const k of [0, 0.5]) { L(0, k, 1, k, 'rgba(255,255,255,.4)'); L(k, 0, k, 1, 'rgba(255,255,255,.4)'); if (v > 0.5) this.flat(s, x + k, y + (0.5 - k), 0.5, 0.5, 'rgba(40,80,90,.06)'); }
+    else { L(0, 0, 1, 0, 'rgba(40,40,50,.14)'); L(0, 0, 0, 1, 'rgba(40,40,50,.14)'); s.fillStyle = 'rgba(40,40,50,.12)'; for (let k = 0; k < 3; k++) s.fillRect(px(x + rnd(x, y + k * 9), y + rnd(y, x + k * 5)), py(x + rnd(x, y + k * 9), y + rnd(y, x + k * 5)), 1.2, 0.8); }
+  }
+  /** Half-size copy for zoomed-out views: shrinking the full picture every frame is slow. */
+  private half = document.createElement('canvas');
+  private land = document.createElement('canvas'); private landFor = -1;
+  private ground(p: Prison): void {
+    const s = this.s; this.box(0, 0, S, S, 0.01, '#7a9068');
+    // The model stands on a thick slab: turf over soil over a wooden base.
+    for (const [z, h, l, d] of [[0, 9, '#8a6d4d', '#6d553d'], [9, 14, '#6e5a49', '#574638'], [23, 7, '#a77c50', '#85613d']] as [number, number, string, string][]) { this.quad(s, [px(0, S), py(0, S) + z, px(S, S), py(S, S) + z, px(S, S), py(S, S) + z + h, px(0, S), py(0, S) + z + h], l); this.quad(s, [px(S, 0), py(S, 0) + z, px(S, S), py(S, S) + z, px(S, S), py(S, S) + z + h, px(S, 0), py(S, 0) + z + h], d); }
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const inn = p.inside(x, y), patch = Math.sin(x * 0.37 + y * 0.21) * 0.035 + Math.sin(x * 0.13 - y * 0.41) * 0.035;
+      this.flat(s, x, y, 1.03, 1.03, shade(inn ? '#93a878' : '#7a9068', 1 + patch + rnd(x, y) * 0.035));
+      for (let k = 0; k < (inn ? 3 : 6); k++) { const a = x + rnd(x * 3 + k, y), b = y + rnd(y * 5 + k, x), X = px(a, b), Y = py(a, b); if (k === 5 && rnd(x, y * 7) < 0.12) { s.fillStyle = ['#e9dfa6', '#d7a6b4', '#f1efe6'][x % 3]; s.fillRect(X, Y - 1.5, 1.7, 1.7); } else { s.strokeStyle = k % 2 ? 'rgba(52,76,48,.4)' : 'rgba(182,198,132,.4)'; s.lineWidth = 0.7; s.beginPath(); s.moveTo(X, Y); s.lineTo(X + 0.9, Y - 2.6); s.stroke(); } }
+    }
+    // The lake, as smooth bands from beach to deep water.
+    const shore = (x: number) => SHORE + Math.sin(x * 0.55) * 0.5 + Math.sin(x * 0.21) * 0.5;
+    for (const [off, col] of [[0.75, '#b9b58c'], [0.55, '#cbbd96'], [-0.35, '#a9b7a4'], [-0.6, '#6c9da3'], [-1.5, '#4d8191'], [-2.7, '#3f6f80']] as [number, string][]) {
+      s.fillStyle = col; s.beginPath(); s.moveTo(px(0, 0), py(0, 0)); for (let x = 0; x <= S; x += 0.25) { const y = Math.max(0, shore(x) + off + Math.sin(x * 1.7 + off * 3) * 0.12); s.lineTo(px(x, y), py(x, y)); } s.lineTo(px(S, 0), py(S, 0)); s.closePath(); s.fill();
+    }
+    for (let k = 0; k < 170; k++) { const x = rnd(k, 21) * S, y = shore(x) + rnd(k, 33) * 0.8 - 0.2; s.fillStyle = k % 3 ? '#a99d80' : '#8f8c80'; s.beginPath(); s.ellipse(px(x, y), py(x, y), 1.6, 1, 0, 0, 7); s.fill(); }
+    // The road in, with worn edges.
+    for (let y = MID + p.half; y < S; y++) { this.flat(s, MID - 0.6, y, 2.2, 1.02, '#a39a86'); this.flat(s, MID - 0.4, y, 1.8, 1.02, '#77757a'); if (y % 2) this.flat(s, MID + 0.45, y + 0.2, 0.1, 0.6, '#e6dfca'); }
+  }
+  /** A pine built from three lit cones, or a round broadleaf. */
+  private tree(x: number, y: number): void {
+    const s = this.s, X = px(x + 0.5, y + 0.5), Y = py(x + 0.5, y + 0.5), v = rnd(y, x), u = 26 + rnd(x + 3, y) * 18, g = s.createRadialGradient(X + 7, Y + 3, 1, X + 7, Y + 3, 17);
+    g.addColorStop(0, 'rgba(20,32,30,.36)'); g.addColorStop(1, 'rgba(20,32,30,0)'); s.fillStyle = g; s.beginPath(); s.ellipse(X + 7, Y + 3, 17, 7, 0.15, 0, 7); s.fill();
+    s.fillStyle = '#5b4534'; s.fillRect(X - 1.4, Y - 6, 2.8, 7);
+    if (v < 0.24) { const c = ['#6f8c4d', '#a0893f', '#82964f'][Math.floor(v * 12)]; for (const [a, b, q, f] of [[2, -13, 9, 0.72], [-4, -15, 8, 0.9], [2, -20, 8, 1], [-2, -23, 5, 1.2]]) { s.fillStyle = shade(c, f); s.beginPath(); s.arc(X + a, Y + b, q, 0, 7); s.fill(); } return; }
+    const c = ['#3f6250', '#486c4c', '#38594d'][Math.floor(rnd(y, x + 9) * 3)];
+    for (let k = 0; k < 3; k++) { const base = Y - 4 - k * u * 0.24, top = base - u * 0.46, w = 11 - k * 2.8; this.quad(s, [X - w, base, X, top, X + 1, base + 3.4], shade(c, 1.22 + k * 0.06)); this.quad(s, [X + w, base, X, top, X + 1, base + 3.4], shade(c, 0.78 + k * 0.05)); }
+  }
   private fence(p: Prison, back: boolean): void {
     const h = p.half, a = MID - h, z = MID + h, wall = p.fence === 2, s = this.s;
     const run = (x1: number, y1: number, dx: number, dy: number, gate: boolean) => {
@@ -62,56 +103,113 @@ export class Model {
     if (back) { run(a, a, 1, 0, false); run(a, a, 0, 1, false); } else { run(z, a, 0, 1, false); run(a, z, 1, 0, true); }
   }
   private paint(p: Prison): void {
-    const s = this.s; s.setTransform(K, 0, 0, K, 0, 0); s.clearRect(0, 0, WIDE, TALL);
-    this.flat(s, 0, 0, S, S, '#7f9472');
-    this.flat(s, 0, 0, S, 1.5, '#5f8896'); this.flat(s, 0, 1.5, S, 0.3, '#c9bd98'); // the lake shore
-    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-      const inn = p.inside(x, y);
-      if (inn) this.flat(s, x, y, 1, 1, (x + y) % 2 ? '#93a57e' : '#8ea07a');
-      else if (y > 2 && rnd(x, y) < 0.13 && !(x === MID || x === MID + 1)) { const c = ['#4f6b51', '#5b7855', '#486450'][Math.floor(rnd(y, x) * 3)], X = px(x + 0.5, y + 0.5), Y = py(x + 0.5, y + 0.5), u = 18 + rnd(x + 3, y) * 14; s.fillStyle = 'rgba(30,40,35,.2)'; s.beginPath(); s.ellipse(X + 4, Y + 1, 10, 4, 0, 0, 7); s.fill(); this.quad(s, [X - 8, Y, X, Y - u, X, Y + 3], shade(c, 1.15)); this.quad(s, [X + 8, Y, X, Y - u, X, Y + 3], shade(c, 0.85)); }
-      if (!inn && x === MID && y >= MID + p.half) this.flat(s, x - 0.5, y, 2, 1, '#8b877d');
-      if (p.path[y * S + x]) { this.flat(s, x, y, 1, 1, '#cdc5b2'); this.flat(s, x + 0.05, y + 0.05, 0.9, 0.9, (x + y) % 2 ? '#d9d2c0' : '#d3cbb8'); }
+    const s = this.s; s.setTransform(K, 0, 0, K, 0, 0); s.clearRect(0, 0, WIDE, TALL); this.lamps = [];
+    // Bare ground only changes when land is bought, so it is kept as a picture.
+    if (this.landFor === p.half) { s.setTransform(1, 0, 0, 1, 0, 0); s.drawImage(this.land, 0, 0); s.setTransform(K, 0, 0, K, 0, 0); }
+    else { this.ground(p); this.landFor = p.half; this.land.width = this.sheet.width; this.land.height = this.sheet.height; this.land.getContext('2d')!.drawImage(this.sheet, 0, 0); }
+    // Paths: a soft edge, then paving slabs.
+    for (let i = 0; i < p.path.length; i++) if (p.path[i]) { const x = i % S, y = (i / S) | 0; this.flat(s, x - 0.08, y - 0.08, 1.16, 1.16, '#a7a78a'); }
+    for (let i = 0; i < p.path.length; i++) if (p.path[i]) {
+      const x = i % S, y = (i / S) | 0; this.flat(s, x, y, 1.01, 1.01, '#b5ad9b');
+      for (const [a, b] of [[0, 0], [0.5, 0], [0, 0.5], [0.5, 0.5]]) this.flat(s, x + a + 0.03, y + b + 0.03, 0.45, 0.45, shade('#d6cebb', 0.95 + rnd(x * 2 + a * 2, y * 2 + b * 2) * 0.08));
     }
+    for (let n = 0; n < S * 2; n++) for (let x = Math.max(0, n - S + 1); x <= Math.min(n, S - 1); x++) { const y = n - x; if (y > SHORE + 1 && !p.inside(x, y) && !p.inside(x + 1, y) && !p.inside(x, y + 1) && !(x >= MID - 1 && x <= MID + 2 && y > MID) && rnd(x, y) < 0.16 && y < MID + p.half) this.tree(x, y); }
     this.fence(p, true);
+    // Buildings throw soft shade on the ground beside them.
+    for (const r of p.rooms) if (r.type !== 'yard') { this.flat(s, r.x + 0.25, r.y + r.h, r.w + 0.2, 0.38, 'rgba(28,34,44,.24)'); this.flat(s, r.x + r.w, r.y + 0.25, 0.42, r.h, 'rgba(28,34,44,.3)'); }
     const order = p.rooms.flatMap((r) => { const o: [Room, number, number][] = []; for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) o.push([r, x, y]); return o; }).sort((m, n) => m[1] + m[2] - n[1] - n[2]);
     for (const [r, x, y] of order) {
-      const q = ROOMS[r.type], yard = r.type === 'yard' || r.type === 'tower', a = x - r.x, b = y - r.y, col = yard ? '#a58f6a' : '#e4dcc8', door = (k: number) => r.doors.includes((y * S + x) * 4 + k), high = yard ? 5 : 15, low = yard ? 4 : 5;
-      this.flat(s, x, y, 1, 1, q.floor); this.flat(s, x + 0.03, y + 0.03, 0.94, 0.94, shade(q.floor, (x + y) % 2 ? 1.06 : 1.01));
-      if (a === 0) { if (door(2)) this.flat(s, x, y + 0.15, 0.3, 0.7, '#7d4b39'); else this.box(x, y, 0.13, 1, high, col); }
-      if (b === 0) { if (door(0)) this.flat(s, x + 0.15, y, 0.7, 0.3, '#7d4b39'); else this.box(x, y, 1, 0.13, high, col); }
+      const q = ROOMS[r.type], yard = r.type === 'yard' || r.type === 'tower', a = x - r.x, b = y - r.y, col = yard ? '#a9865c' : '#e9e1cf', door = (k: number) => r.doors.includes((y * S + x) * 4 + k), high = yard ? 6 : 22, low = yard ? 5 : 6;
+      this.floor(r.type, x, y, q.floor);
+      if (!yard && a === 0) { this.flat(s, x, y, 0.42, 1, 'rgba(25,28,45,.13)'); this.flat(s, x, y, 0.24, 1, 'rgba(25,28,45,.15)'); }
+      if (!yard && b === 0) { this.flat(s, x, y, 1, 0.42, 'rgba(25,28,45,.13)'); this.flat(s, x, y, 1, 0.24, 'rgba(25,28,45,.15)'); }
+      const pane = (west: boolean) => { // a barred window in a back wall
+        const at = (u: number, z: number) => (west ? [px(x + 0.15, y + u), py(x + 0.15, y + u) - z] : [px(x + u, y + 0.15), py(x + u, y + 0.15) - z]);
+        const poly = (u1: number, u2: number, z1: number, z2: number, c: string) => this.quad(s, [...at(u1, z1), ...at(u2, z1), ...at(u2, z2), ...at(u1, z2)], c);
+        poly(0.2, 0.8, 9, 19, '#f7f2e4'); poly(0.26, 0.74, 10, 18, '#8fb4c0'); poly(0.26, 0.5, 13, 18, '#b9d3d6'); if (r.type === 'cells' || r.type === 'quiet' || r.type === 'reception') for (const u of [0.38, 0.5, 0.62]) poly(u - 0.015, u + 0.015, 10, 18, '#4b535c');
+      };
+      const skirt = (west: boolean) => { const X = west ? [x + 0.14, y, x + 0.14, y + 1] : [x, y + 0.14, x + 1, y + 0.14]; this.quad(s, [px(X[0], X[1]), py(X[0], X[1]), px(X[2], X[3]), py(X[2], X[3]), px(X[2], X[3]), py(X[2], X[3]) - 7, px(X[0], X[1]), py(X[0], X[1]) - 7], shade(q.floor, west ? 0.62 : 0.74)); };
+      const sill = (dx: number, dy: number, w: number, h: number) => this.flat(s, x + dx, y + dy, w, h, '#7d4b39');
+      if (a === 0) { if (door(2)) { sill(0, 0.12, 0.34, 0.76); if (!yard) { this.box(x, y, 0.16, 0.12, high, '#a9674b'); this.box(x, y + 0.12, 0.16, 0.76, 4, '#a9674b', high - 4); this.box(x, y + 0.88, 0.16, 0.12, high, '#a9674b'); } } else { this.box(x, y, 0.14, 1, high, col); if (!yard) { skirt(true); if (b % 2 === 1) pane(true); } } }
+      if (b === 0) { if (door(0)) { sill(0.12, 0, 0.76, 0.34); if (!yard) { this.box(x, y, 0.12, 0.16, high, '#a9674b'); this.box(x + 0.12, y, 0.76, 0.16, 4, '#a9674b', high - 4); this.box(x + 0.88, y, 0.12, 0.16, high, '#a9674b'); } } else { this.box(x, y, 1, 0.14, high, col); if (!yard) { skirt(false); if (a % 2 === 1) pane(false); } } }
       this.furnish(r.type, x, y, a, b, r);
-      if (a === r.w - 1) { if (door(3)) this.flat(s, x + 0.7, y + 0.15, 0.3, 0.7, '#7d4b39'); else this.box(x + 0.87, y, 0.13, 1, low, col); }
-      if (b === r.h - 1) { if (door(1)) this.flat(s, x + 0.15, y + 0.7, 0.7, 0.3, '#7d4b39'); else this.box(x, y + 0.87, 1, 0.13, low, col); }
+      if (a === r.w - 1) { if (door(3)) sill(0.66, 0.12, 0.34, 0.76); else this.box(x + 0.86, y, 0.14, 1, low, col); }
+      if (b === r.h - 1) { if (door(1)) sill(0.12, 0.66, 0.76, 0.34); else this.box(x, y + 0.86, 1, 0.14, low, col); }
+    }
+    // Lamp posts on open ground beside the paths.
+    for (let i = 0; i < p.path.length; i++) if (p.path[i]) {
+      const x = i % S, y = (i / S) | 0; if ((x + y * 2) % 7) continue;
+      for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) { const a = x + dx, b = y + dy; if (!p.inside(a, b) || p.path[b * S + a] || p.roomAt(a, b)) continue; const lx = a + 0.5 - dx * 0.36, ly = b + 0.5 - dy * 0.36; this.box(lx - 0.04, ly - 0.04, 0.08, 0.08, 27, '#3b444c'); this.box(lx - 0.1, ly - 0.1, 0.2, 0.2, 4, '#f4dfa0', 27); this.lamps.push([px(lx, ly), py(lx, ly)]); break; }
     }
     this.fence(p, false);
+    for (let n = 0; n < S * 2; n++) for (let x = Math.max(0, n - S + 1); x <= Math.min(n, S - 1); x++) { const y = n - x; if (y >= MID + p.half + 1 && !(x >= MID - 2 && x <= MID + 3) && rnd(x, y) < 0.16) this.tree(x, y); }
   }
-  private person(p: Person, f: number, now: number, coat: string, kind: 'inmate' | 'staff', zoomed: boolean): [number, number] {
-    const g = this.g, x = p.px + (p.x - p.px) * f + ((p.id * 37) % 11 - 5) * 0.045, y = p.py + (p.y - p.py) * f + ((p.id * 53) % 11 - 5) * 0.045, X = px(x + 0.5, y + 0.5), Y = py(x + 0.5, y + 0.5), go = Math.hypot(p.x - p.px, p.y - p.py) > 0.03, hop = go ? Math.abs(Math.sin(now / 70 + p.id)) * 1.6 : 0;
-    g.fillStyle = 'rgba(25,30,35,.28)'; g.beginPath(); g.ellipse(X, Y, 4.6, 2.3, 0, 0, 7); g.fill();
-    g.fillStyle = shade(coat.startsWith('#') ? coat : '#888888', 0.7); g.fillRect(X - 2.8, Y - 4 - hop, 2.2, 4); g.fillRect(X + 0.6, Y - 4, 2.2, 4 - hop * 0.4);
-    g.fillStyle = coat; g.beginPath(); g.moveTo(X - 3.6, Y - 3.4 - hop); g.quadraticCurveTo(X - 3.4, Y - 11.5 - hop, X, Y - 11.5 - hop); g.quadraticCurveTo(X + 3.4, Y - 11.5 - hop, X + 3.6, Y - 3.4 - hop); g.fill();
-    if (kind === 'inmate' && zoomed) { g.fillStyle = 'rgba(255,255,255,.5)'; g.fillRect(X - 3.3, Y - 7.6 - hop, 6.6, 1.2); }
-    g.fillStyle = SKIN[(p.id * 7) % 5]; g.beginPath(); g.arc(X, Y - 14 - hop, 3.1, 0, 7); g.fill();
-    g.fillStyle = kind === 'staff' ? coat : ['#2c2320', '#4a3424', '#8b8680', '#6b4a2c'][(p.id * 13) % 4]; g.beginPath(); g.arc(X, Y - 14.6 - hop, 3.2, Math.PI, 0); g.fill();
+  private person(p: Person, f: number, now: number, coat: string, kind: 'inmate' | 'staff', near: boolean, asleep: boolean): [number, number] {
+    const g = this.g, off = asleep ? 0 : 0.045, x = p.px + (p.x - p.px) * f + ((p.id * 37) % 11 - 5) * off, y = p.py + (p.y - p.py) * f + ((p.id * 53) % 11 - 5) * off, dx = p.x - p.px, dy = p.y - p.py, go = Math.hypot(dx, dy) > 0.03, X = px(x + 0.5, y + 0.5), Y = py(x + 0.5, y + 0.5);
+    const skin = SKIN[(p.id * 7) % 5], hair = ['#2c2320', '#4a3424', '#9a948c', '#7a5230', '#1d1b1e'][(p.id * 13) % 5];
+    if (asleep) { // tucked up along the bed, head on the pillow
+      const hx = px(x + 0.25, y + 0.37), hy = py(x + 0.25, y + 0.37) - 9, tx = px(x + 0.8, y + 0.38), ty = py(x + 0.8, y + 0.38) - 8, b = Math.sin(now / 900 + p.id) * 0.4;
+      g.lineCap = 'round'; g.strokeStyle = shade(coat, 0.75); g.lineWidth = 7 + b; g.beginPath(); g.moveTo(hx + 5, hy + 2.6); g.lineTo(tx, ty); g.stroke(); g.strokeStyle = coat; g.lineWidth = 5 + b; g.beginPath(); g.moveTo(hx + 5, hy + 1.6); g.lineTo(tx, ty - 1); g.stroke(); g.lineCap = 'butt';
+      g.fillStyle = skin; g.beginPath(); g.arc(hx, hy, 2.9, 0, 7); g.fill(); g.fillStyle = hair; g.beginPath(); g.arc(hx - 0.7, hy - 0.6, 2.9, 2.4, 5.6); g.fill(); return [hx, hy + 8];
+    }
+    const side = dx - dy >= 0 ? 1 : -1, away = go && dx + dy < -0.02, w = now / 85 + p.id, sw = go ? Math.sin(w) * 2.3 : 0, hop = go ? Math.abs(Math.cos(w)) * 1.1 : Math.sin(now / 700 + p.id) * 0.25, dark = shade(coat, 0.72), top = Y - 13.5 - hop;
+    const gr = g.createRadialGradient(X + 1.5, Y, 0.5, X + 1.5, Y, 7); gr.addColorStop(0, 'rgba(20,24,34,.42)'); gr.addColorStop(1, 'rgba(20,24,34,0)'); g.fillStyle = gr; g.beginPath(); g.ellipse(X + 1.5, Y, 7, 3.4, 0, 0, 7); g.fill();
+    g.lineCap = 'round'; g.strokeStyle = kind === 'staff' ? '#2a2f3a' : dark; g.lineWidth = 2.5; g.beginPath(); g.moveTo(X - 1.4, Y - 6 - hop); g.lineTo(X - 1.4 + sw * side, Y - 0.8); g.moveTo(X + 1.4, Y - 6 - hop); g.lineTo(X + 1.4 - sw * side, Y - 0.8); g.stroke();
+    g.strokeStyle = dark; g.lineWidth = 2.1; g.beginPath(); g.moveTo(X - 3.2 * side, top + 2.4); g.lineTo(X - 3.9 * side + sw * 0.8, top + 7.4); g.stroke();
+    g.fillStyle = coat; g.beginPath(); g.moveTo(X - 3.2, Y - 5 - hop); g.lineTo(X - 3.5, top + 2.2); g.quadraticCurveTo(X - 3.2, top, X, top); g.quadraticCurveTo(X + 3.2, top, X + 3.5, top + 2.2); g.lineTo(X + 3.2, Y - 5 - hop); g.closePath(); g.fill();
+    g.fillStyle = 'rgba(20,20,40,.16)'; g.fillRect(X + 0.9, top + 1.2, 2.4, 7);
+    if (near) { if (kind === 'inmate') { g.fillStyle = 'rgba(255,255,255,.62)'; g.fillRect(X - 3.3, top + 4, 6.6, 1.1); g.fillRect(X - 3.2, top + 6.4, 6.4, 0.7); } else { g.fillStyle = '#e2c15e'; g.fillRect(X - 1.9, top + 2.6, 1.3, 1.3); g.fillStyle = 'rgba(15,18,28,.7)'; g.fillRect(X - 3.2, top + 7.2, 6.4, 1.1); } }
+    g.strokeStyle = shade(coat, 0.9); g.lineWidth = 2.1; g.beginPath(); g.moveTo(X + 3.2 * side, top + 2.4); g.lineTo(X + 3.9 * side - sw * 0.8, top + 7.2); g.stroke(); g.fillStyle = skin; g.beginPath(); g.arc(X + 3.9 * side - sw * 0.8, top + 8, 1.1, 0, 7); g.fill(); g.lineCap = 'butt';
+    const hy = top - 2.6; g.fillStyle = skin; g.beginPath(); g.arc(X, hy, 3.2, 0, 7); g.fill();
+    g.fillStyle = kind === 'staff' ? shade(coat, coat === '#2f4468' ? 0.8 : 1) : hair; g.beginPath(); if (away) g.arc(X, hy - 0.2, 3.35, 0, 7); else g.arc(X, hy - 0.5, 3.4, Math.PI * 0.96, Math.PI * 0.04); g.fill();
+    if (kind === 'staff' && !away) { g.fillStyle = '#1c2536'; g.fillRect(X - 3.6 + side * 0.8, hy - 1.1, 7.2, 1); }
+    if (near && !away) { g.fillStyle = '#2a211d'; g.fillRect(X + side * 1.5 - 0.35, hy + 0.2, 0.8, 1); g.fillRect(X - side * 0.5 - 0.35, hy + 0.2, 0.8, 1); }
     return [X, Y - hop];
   }
+  /** A pool of warm light. */
+  private glow(x: number, y: number, r: number, a: number): void { const g = this.g, q = g.createRadialGradient(x, y, 0, x, y, r); q.addColorStop(0, `rgba(255,205,125,${a})`); q.addColorStop(0.45, `rgba(255,175,90,${a * 0.38})`); q.addColorStop(1, 'rgba(255,160,70,0)'); g.fillStyle = q; g.save(); g.translate(0, y * 0.5); g.scale(1, 0.5); g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.restore(); }
+  private light(p: Prison, now: number, h: number, dark: number, view: () => void, screenful: () => void): void {
+    const g = this.g; g.save();
+    // Glints on the lake and slow cloud shadows by day.
+    for (let k = 0; k < 46; k++) { const x = rnd(k, 3) * S, y = 0.3 + rnd(k, 8) * (SHORE - 1.5), t = Math.sin(now / 900 + k * 2.1); if (t < 0) continue; g.strokeStyle = `rgba(225,242,245,${t * 0.5})`; g.lineWidth = 0.9; const X = px(x, y) + Math.sin(now / 2400 + k) * 5, Y = py(x, y); g.beginPath(); g.moveTo(X - 5, Y); g.quadraticCurveTo(X, Y - 1.6, X + 5, Y); g.stroke(); }
+    if (dark < 0.1) for (let k = 0; k < 4; k++) { const X = ((now / 90 + k * 760) % (WIDE + 900)) - 450, Y = 220 + k * 270, q = g.createRadialGradient(X, Y, 20, X, Y, 260); q.addColorStop(0, 'rgba(30,45,70,.13)'); q.addColorStop(1, 'rgba(30,45,70,0)'); g.fillStyle = q; g.beginPath(); g.ellipse(X, Y, 260, 120, 0, 0, 7); g.fill(); }
+    screenful(); const cw = this.canvas.clientWidth, ch = this.canvas.clientHeight, low = Math.max(0, 1 - Math.abs(h - 6.6) / 1.6, 1 - Math.abs(h - 18.7) / 1.8);
+    if (low > 0) { g.globalCompositeOperation = 'soft-light'; g.fillStyle = `rgba(255,150,70,${low * 0.5})`; g.fillRect(0, 0, cw, ch); }
+    if (dark > 0) {
+      g.globalCompositeOperation = 'multiply'; g.fillStyle = `rgba(42,56,108,${dark * 1.65})`; g.fillRect(0, 0, cw, ch); view(); g.globalCompositeOperation = 'lighter'; const v = dark / 0.42;
+      for (const r of p.rooms) { if (r.type === 'yard' || r.type === 'tower' || (r.type === 'cells' && p.plan[0][p.hour] === 'sleep')) continue; g.fillStyle = `rgba(255,185,95,${0.1 * v})`; g.beginPath(); g.moveTo(px(r.x, r.y), py(r.x, r.y) - 20); g.lineTo(px(r.x + r.w, r.y), py(r.x + r.w, r.y) - 10); g.lineTo(px(r.x + r.w, r.y + r.h), py(r.x + r.w, r.y + r.h)); g.lineTo(px(r.x, r.y + r.h), py(r.x, r.y + r.h) - 10); g.fill(); this.glow(px(r.x + r.w / 2, r.y + r.h / 2), py(r.x + r.w / 2, r.y + r.h / 2), (r.w + r.h) * 11, 0.26 * v); }
+      for (const [x, y] of this.lamps) { this.glow(x, y, 62, 0.55 * v); const q = g.createRadialGradient(x, y - 29, 0, x, y - 29, 9); q.addColorStop(0, `rgba(255,236,180,${0.9 * v})`); q.addColorStop(1, 'rgba(255,200,110,0)'); g.fillStyle = q; g.beginPath(); g.arc(x, y - 29, 9, 0, 7); g.fill(); }
+      for (const r of p.rooms) if (r.type === 'tower') { const a = now / 2600 + r.id, X = px(r.x + 1, r.y + 1), Y = py(r.x + 1, r.y + 1), ex = X + Math.cos(a) * 230, ey = Y + Math.sin(a) * 115, q = g.createLinearGradient(X, Y - 50, ex, ey); q.addColorStop(0, `rgba(255,248,215,${0.42 * v})`); q.addColorStop(1, 'rgba(255,248,215,0)'); g.fillStyle = q; g.beginPath(); g.moveTo(X, Y - 50); g.lineTo(ex - Math.sin(a) * 38, ey + Math.cos(a) * 19); g.lineTo(ex + Math.sin(a) * 38, ey - Math.cos(a) * 19); g.fill(); this.glow(ex * 0.8 + X * 0.2, ey * 0.8 + Y * 0.2, 48, 0.3 * v); }
+    }
+    // Rain on some days: grey light, falling streaks and rings on the ground. Only for looks.
+    const day = Math.floor(p.t / TICKS / 24), from = 8 + rnd(day, 41) * 8, wet = rnd(day, 17) < 0.28 ? Math.max(0, Math.min(1, h - from, from + 5 - h)) : 0;
+    if (wet > 0) {
+      g.globalCompositeOperation = 'source-over'; screenful(); g.fillStyle = `rgba(70,88,108,${wet * 0.24})`; g.fillRect(0, 0, cw, ch);
+      g.strokeStyle = `rgba(215,228,238,${wet * 0.36})`; g.lineWidth = 1; g.beginPath();
+      for (let k = 0; k < 170; k++) { const v = 0.75 + rnd(k, 5) * 0.5, Y = (rnd(k, 2) * ch + now * v) % (ch + 30) - 15, X = (rnd(k, 9) * (cw + 80) - Y * 0.16 + cw + 80) % (cw + 80) - 20; g.moveTo(X, Y); g.lineTo(X - 2.4, Y + 13 * v); } g.stroke();
+      view(); g.lineWidth = 0.8; for (let k = 0; k < 160; k++) { const u = now / 600 + rnd(k, 6), n = Math.floor(u), t = u - n, x = rnd(k, n % 997) * S, y = rnd(n % 991, k + 3) * S; g.strokeStyle = `rgba(220,232,240,${wet * (1 - t) * 0.45})`; g.beginPath(); g.ellipse(px(x, y), py(x, y), 1 + t * 6, 0.5 + t * 3, 0, 0, 7); g.stroke(); }
+    }
+    g.globalCompositeOperation = 'source-over'; screenful(); const q = g.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.45, cw / 2, ch / 2, Math.max(cw, ch) * 0.75); q.addColorStop(0, 'rgba(15,22,32,0)'); q.addColorStop(1, 'rgba(15,22,32,.3)'); g.fillStyle = q; g.fillRect(0, 0, cw, ch); g.restore();
+  }
   draw(p: Prison, now: number, f: number, ghost: Ghost | null, pick: { person?: Person; room?: Room }, plans: boolean): void {
-    if (p.changed) { this.paint(p); p.changed = false; }
+    if (p.changed) { this.paint(p); p.changed = false; const c = this.half; c.width = this.sheet.width >> 1; c.height = this.sheet.height >> 1; const q = c.getContext('2d')!; q.imageSmoothingQuality = 'medium'; q.drawImage(this.sheet, 0, 0, c.width, c.height); }
     const g = this.g, cv = this.canvas, d = Math.min(2, devicePixelRatio || 1), cw = cv.clientWidth, ch = cv.clientHeight, { x, y, z } = this.cam;
     if (cv.width !== Math.round(cw * d) || cv.height !== Math.round(ch * d)) { cv.width = Math.round(cw * d); cv.height = Math.round(ch * d); }
-    g.setTransform(d, 0, 0, d, 0, 0); g.fillStyle = '#4c6470'; g.fillRect(0, 0, cw, ch);
-    g.setTransform(d * z, 0, 0, d * z, d * (cw / 2 - x * z), d * (ch / 2 - y * z)); g.imageSmoothingQuality = 'high'; g.drawImage(this.sheet, 0, 0, WIDE, TALL);
+    const screenful = () => g.setTransform(d, 0, 0, d, 0, 0), view = () => g.setTransform(d * z, 0, 0, d * z, d * (cw / 2 - x * z), d * (ch / 2 - y * z));
+    screenful(); const bg = g.createLinearGradient(0, 0, 0, ch); bg.addColorStop(0, '#5b7480'); bg.addColorStop(1, '#33444f'); g.fillStyle = bg; g.fillRect(0, 0, cw, ch);
+    view(); g.imageSmoothingQuality = 'low'; g.drawImage(d * z < K * 0.62 ? this.half : this.sheet, 0, 0, WIDE, TALL);
     if (pick.room) { const r = pick.room; g.strokeStyle = '#f2c14e'; g.lineWidth = 2; g.beginPath(); g.moveTo(px(r.x, r.y), py(r.x, r.y)); g.lineTo(px(r.x + r.w, r.y), py(r.x + r.w, r.y)); g.lineTo(px(r.x + r.w, r.y + r.h), py(r.x + r.w, r.y + r.h)); g.lineTo(px(r.x, r.y + r.h), py(r.x, r.y + r.h)); g.closePath(); g.stroke(); }
     if (ghost) { this.flat(g, ghost.x, ghost.y, ghost.w, ghost.h, ghost.ok ? 'rgba(120,220,190,.55)' : 'rgba(225,85,65,.55)'); }
     const crowd: [Person, string, 'inmate' | 'staff'][] = [...p.inmates.map((i): [Person, string, 'inmate'] => [i, LEVELS[i.level].coat, 'inmate']), ...p.workers.map((w): [Person, string, 'staff'] => [w, STAFF[w.type].coat, 'staff'])];
     crowd.sort((a, b) => a[0].x + a[0].y - b[0].x - b[0].y);
     for (const [who, coat, kind] of crowd) {
-      const [X, Y] = this.person(who, f, now, coat, kind, z > 1.4); const i = who as Inmate;
+      const i = who as Inmate, at = kind === 'inmate' && i.state === 'ok' && i.goal === i.cell && i.room === i.cell && i.spot >= 0 && i.x === i.spot % S && i.y === ((i.spot / S) | 0) && p.hourFor(i) === 'sleep';
+      const [X, Y] = this.person(who, f, now, coat, kind, z > 1.1, at);
       if (kind === 'inmate' && i.state !== 'ok') { const u = Math.sin(now / 110 + i.id) * 1.5; g.fillStyle = i.state === 'run' ? '#f2c14e' : '#dd3f2c'; g.beginPath(); g.arc(X, Y - 24 + u, 4.2, 0, 7); g.fill(); g.fillStyle = '#fff'; g.fillRect(X - 0.8, Y - 26.8 + u, 1.6, 3.6); g.fillRect(X - 0.8, Y - 22.6 + u, 1.6, 1.4); }
       if (pick.person === who) { g.strokeStyle = '#f2c14e'; g.lineWidth = 1.6; g.beginPath(); g.ellipse(X, Y, 8, 4, 0, 0, 7); g.stroke(); }
     }
     const h = (p.t / TICKS) % 24, dark = h < 5 || h > 21 ? 0.42 : h < 7 ? 0.42 * (7 - h) / 2 : h > 18.5 ? 0.42 * (h - 18.5) / 2.5 : 0;
-    if (dark > 0) { g.save(); g.setTransform(d, 0, 0, d, 0, 0); g.globalCompositeOperation = 'multiply'; g.fillStyle = `rgba(48,62,110,${dark * 1.5})`; g.fillRect(0, 0, cw, ch); g.restore(); }
-    if (plans || z > 0.75) { g.textAlign = 'center'; for (const r of p.rooms) { if (r.w * r.h < 9 && z < 1.3 && !plans) continue; const X = px(r.x + r.w / 2, r.y + r.h / 2), Y = py(r.x + r.w / 2, r.y + r.h / 2), t = ROOMS[r.type].name + (r.doors.length ? '' : ' (no path)'), u = 11 / Math.max(0.8, Math.min(1.5, z)); g.font = `600 ${u}px system-ui, sans-serif`; const w = g.measureText(t).width; g.globalAlpha = plans ? 0.95 : 0.7; g.fillStyle = r.doors.length ? '#26323c' : '#a83a2a'; g.fillRect(X - w / 2 - 4, Y - u * 0.8 - 1, w + 8, u + 4); g.fillStyle = '#fff'; g.fillText(t, X, Y + u * 0.15); g.globalAlpha = 1; } }
+    this.light(p, now, h, dark, view, screenful); view();
+    if (plans || z > 0.75) { g.textAlign = 'center'; for (const r of p.rooms) { if (r.w * r.h < 9 && z < 1.3 && !plans) continue; const X = px(r.x + r.w / 2, r.y + r.h / 2), Y = py(r.x + r.w / 2, r.y + r.h / 2), t = ROOMS[r.type].name + (r.doors.length || r.type === 'tower' ? '' : ' (no path)'), u = 11 / Math.max(0.8, Math.min(1.5, z)); g.font = `600 ${u}px system-ui, sans-serif`; const w = g.measureText(t).width; g.globalAlpha = plans ? 0.95 : 0.7; g.fillStyle = r.doors.length || r.type === 'tower' ? '#26323c' : '#a83a2a'; g.beginPath(); g.roundRect(X - w / 2 - 6, Y - u * 0.8 - 2, w + 12, u + 6, 5); g.fill(); g.fillStyle = '#fff'; g.fillText(t, X, Y + u * 0.15); g.globalAlpha = 1; } }
   }
 }
