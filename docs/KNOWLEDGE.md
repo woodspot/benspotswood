@@ -25,10 +25,9 @@ What someone needs to know before changing this site. The [README](../README.md)
 
 ## Publishing
 
-- **Merging to `main` publishes the site.** `deploy.yml` tests, builds and uploads every push to `main`.
-- Pull requests are tested and built by `ci.yml`.
-- In the eng-org workflow, `eng deploy` does not upload anything: it confirms that the publish run for the release commit succeeded. Release approval therefore comes after the change is live.
-- The picture, voice and sound workflows are run by hand. They commit to `main` and start a publish themselves.
+- **eng-org work stays on the owner's computer.** The owner does not want GitHub used: no pushes, pull requests or workflow runs. Finished items are merged into the local `main`.
+- The existing `deploy.yml` publishes the site whenever `main` is pushed to GitHub, so a push would put all local work live.
+- No other publishing method is set up yet, so `eng deploy` stops with a message.
 
 ## Gotchas
 

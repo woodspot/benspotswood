@@ -2,14 +2,14 @@
   "project": "games.benspotswood.com",
   "stack": "TypeScript, Vite, Vitest, CesiumJS; small PHP API; Hostinger over FTP",
   "baseBranch": "main",
-  "mode": "pr",
+  "mode": "local",
   "mergeMethod": "merge",
   "env": {},
   "commands": {
     "install": "npm ci",
     "test": "npm test -- --testTimeout=30000",
     "build": "npm run build",
-    "production": "set -e; sha=$(git rev-parse HEAD); id=$(gh run list --workflow deploy.yml --commit \"$sha\" --limit 1 --json databaseId --jq '.[0].databaseId // empty'); if [ -z \"$id\" ]; then echo \"No publish run found for $sha\"; exit 1; fi; gh run watch \"$id\" --exit-status"
+    "production": "echo 'No publishing method is set up: the owner does not want GitHub used. Ask the owner.'; exit 1"
   },
   "verify": ["test", "build"],
   "staging": ["test", "build"],
@@ -22,7 +22,7 @@
     "docs": ["README.md", "docs/**", "*/DESIGN.md"]
   },
   "gated": {
-    "commands": ["gh\\s+workflow\\s+run", "git\\s+push\\b.*\\bmain\\b", "\\b(lftp|ftp)\\b"],
+    "commands": ["\\bgh\\s", "git\\s+push\\b", "\\b(lftp|ftp)\\b"],
     "securityPaths": ["public/api/**", ".github/**"],
     "paths": []
   },
