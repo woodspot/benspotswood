@@ -11,6 +11,32 @@ import type { Action, Beat, GameState, Op, Player, Rules } from './types';
 import { hideTip, initTips, maybeTip } from './tips';
 import { buildShip, setPlates } from './ship';
 import { $, cardFace, esc, ICON, relicChip, toast } from './ui';
+import type { Skies } from './skies';
+
+/** The 3D sky. Loaded after the page is ready; without it the drawn ships are used. */
+let skies: Skies | null = null;
+const crewUp = (i: 0 | 1) => {
+  const p = state.players[i];
+  skies?.crew(i, { faction: p.faction, tower: p.tower, wall: p.wall, ward: p.ward, burn: p.burnTurns, modules: p.buildings.length });
+};
+async function loadSkies(): Promise<void> {
+  try {
+    const { Skies } = await import('./skies');
+    skies = new Skies($<HTMLCanvasElement>('sky'));
+    document.body.classList.add('sky3d');
+    if (import.meta.env.DEV) Object.assign(window, { skies });
+    if (config) {
+      skies.start();
+      render();
+    }
+  } catch (e) {
+    console.warn('The 3D sky could not start; using the drawn one.', e);
+  }
+}
+export const skyQuality = (q?: 'low' | 'medium' | 'high') => {
+  if (q) skies?.setQuality(q);
+  return skies?.stage.quality;
+};
 
 let rules: Rules = DEFAULT_RULES; // per battle: some campaign fights change the weather more often
 const HUMAN = 0 as const;
@@ -137,6 +163,7 @@ function renderShip(i: 0 | 1): void {
   el.querySelector<HTMLElement>('.armor-num')!.dataset.info = ARMOR_INFO;
   el.querySelector<HTMLElement>('.armor-num')!.textContent = p.wall ? `🛡️${p.wall}` : '';
   setPlates(el, p.wall);
+  if (config) crewUp(i);
   el.classList.toggle('warded', p.ward > 0);
   el.classList.toggle('burning', p.burnTurns > 0);
   el.querySelector<HTMLElement>('.modules')!.innerHTML = p.buildings
@@ -363,6 +390,7 @@ function turnsUntilNextEvent(): number {
 function renderEvent(): void {
   const el = $('event-banner');
   const e = state.event ? EVENT_MAP[state.event] : null;
+  if (config) skies?.weather(state.event, rules.eventEvery > 0 && rules.eventEvery <= 2);
   const next = turnsUntilNextEvent();
   const when = next === 1 ? 'next turn' : `in ${next} turns`;
   if (e) {
@@ -584,13 +612,23 @@ function effects(prev: [Player, Player], next: [Player, Player], b: Beat): void 
   // hammering where a ship is repaired, a clunk where a module is fitted.
   for (const i of [0, 1] as const) {
     const d = 110 + i * 60;
+    const own = b.player === i;
+    if (loss[i] > 0) {
+      if (b.kind !== 'burn') skies?.strike(i, loss[i] + (dent[i] ? 3 : 0), type === 'mana' || b.kind === 'relic' || b.kind === 'power', own);
+    } else if (dent[i]) skies?.clang(i, own);
+    else if (fitted[i]) skies?.fit(i);
+    else if (shield[i]) skies?.shieldUp(i);
+    else if (gain[i]) skies?.mend(i);
     if (loss[i] > 0) setTimeout(() => (type === 'mana' || b.kind === 'relic' ? sfx.spell(loss[i], i) : sfx.hit(loss[i] + (dent[i] ? 3 : 0), i)), d);
     else if (dent[i]) setTimeout(() => sfx.armor(i), d);
     else if (fitted[i]) setTimeout(() => sfx.module(i), 80);
     else if (shield[i]) setTimeout(() => sfx.ward(i), 80);
     else if (gain[i]) setTimeout(() => sfx.build(i), 80);
   }
-  if (b.kind === 'burn') sfx.burn(b.player);
+  if (b.kind === 'burn') {
+    sfx.burn(b.player);
+    skies?.flare(b.player);
+  }
   if (hitMe && !isMuted()) navigator.vibrate?.(40);
 }
 
@@ -674,6 +712,7 @@ async function apply(action: Action): Promise<void> {
   render();
   if (state.winner !== null) {
     const done = state;
+    skies?.finish();
     narrate({ turn: done.turn, player: done.winner === HUMAN ? HUMAN : AI, icon: done.winner === HUMAN ? '🏆' : '💥', text: done.winReason ?? 'The battle is over' });
     setTimeout(() => {
       if (gen !== generation) return;
@@ -773,6 +812,8 @@ export function startBattle(cfg: BattleConfig, done: (s: GameState) => void): vo
   renderLastTurn();
   renderLog();
   $('narration').className = 'narration';
+  document.body.classList.add('fighting');
+  skies?.start();
   render();
   const tipGen = generation;
   setTimeout(() => tipGen === generation && maybeTip(), 1200);
@@ -791,6 +832,8 @@ export function startBattle(cfg: BattleConfig, done: (s: GameState) => void): vo
 export function abandonBattle(): void {
   stopAmbience();
   hideTip();
+  document.body.classList.remove('fighting');
+  skies?.leave();
   generation++;
   busy = false;
   config = null;
@@ -832,6 +875,7 @@ export function initBattleChrome(): void {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') setLog(false);
   });
+  void loadSkies();
   initTips(() => state, () => myTurn(), () => busy);
   $('btn-log').addEventListener('click', () => {
     const el = $('log');
@@ -844,7 +888,8 @@ export function initBattleChrome(): void {
     panel.innerHTML = `<b>Sound</b>
       <label><span>Effects</span><input type="range" min="0" max="100" value="${Math.round(v.fx * 100)}" data-v="fx"></label>
       <label><span>Atmosphere</span><input type="range" min="0" max="100" value="${Math.round(v.amb * 100)}" data-v="amb"></label>
-      <button class="ghost small" data-v="mute">${isMuted() ? '🔊 Turn sound on' : '🔇 Mute everything'}</button>`;
+      <button class="ghost small" data-v="mute">${isMuted() ? '🔊 Turn sound on' : '🔇 Mute everything'}</button>
+      ${skyQuality() ? `<b>Graphics</b><div class="seg">${(['low', 'medium', 'high'] as const).map((q) => `<button class="ghost small ${q === skyQuality() ? 'sel' : ''}" data-q="${q}">${cap(q)}</button>`).join('')}</div>` : ''}`;
   };
   $('btn-mute').addEventListener('click', (e) => {
     e.stopPropagation();
@@ -862,6 +907,13 @@ export function initBattleChrome(): void {
     if ((e.target as HTMLInputElement).dataset.v === 'fx') sfx.hit(6, 1);
   });
   panel.addEventListener('click', (e) => {
+    const q = (e.target as HTMLElement).dataset.q as 'low' | 'medium' | 'high' | undefined;
+    if (q) {
+      skyQuality(q);
+      sfx.click();
+      renderSound();
+      return;
+    }
     if ((e.target as HTMLElement).dataset.v !== 'mute') return;
     setMuted(!isMuted());
     if (!isMuted()) {

@@ -13,6 +13,8 @@
   <link rel="stylesheet" href="/src/nova/style.css" />
 </head>
 <body>
+  <canvas id="view"></canvas>
+  <canvas id="hud" aria-hidden="true"></canvas>
   <section id="menu" class="menu">
     <a class="back" href="/">⬅ Games</a>
     <h1>Nova Frontier</h1>
@@ -84,7 +86,6 @@
   </section>
 
   <section id="game" class="game" hidden>
-    <canvas id="view"></canvas>
     <div class="top">
       <span class="pill" id="r-food" title="Crystal"></span>
       <span class="pill" id="r-wood" title="Alloy"></span>

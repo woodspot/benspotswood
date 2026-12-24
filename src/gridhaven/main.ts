@@ -2,13 +2,15 @@
 import { AVENUE, BUILDING, BUILDINGS, DAYS, EMPTY, H, HOLDS, HOMES, LANE, MONTHS, MUD, RIDGE, SEA, STAGES, TRADE, W, WALL, type ToolId } from './data';
 import { City, isPlot, isRoad, newCity, xy } from './sim';
 import { Chart, VIEWS } from './render';
+import { portraits } from '../gfx/portrait';
+import { plotModel, townModel } from './models';
 import { SCENARIOS, judge } from './towns';
 import { hasMusic, hum, isMuted, play, setMusic, setMuted, unlock } from './sound';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (n: number) => Math.round(n).toLocaleString('en-US');
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
-const SAVE = 'gridhaven.save', DONE = 'gridhaven.done', SEEN = 'gridhaven.seen';
+const SAVE = 'gridhaven.save', DONE = 'gridhaven.done', SEEN = 'gridhaven.seen', NIGHTS = 'gridhaven.nights';
 const read = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const write = (k: string, v: string) => { try { localStorage.setItem(k, v); return true; } catch { return false; } };
 const done = new Set<string>(JSON.parse(read(DONE) ?? '[]'));
@@ -16,7 +18,14 @@ const done = new Set<string>(JSON.parse(read(DONE) ?? '[]'));
 let city = newCity(Date.now() % 100000), playing = false, speed = 0, last = 0, owed = 0, tool: ToolId = 'pan', group = '', pick = -1, heard = 0;
 let saveFailed = false;
 const undo: { day: number; text: string }[] = [];
-const chart = new Chart($<HTMLCanvasElement>('map'));
+const chart = new Chart($<HTMLCanvasElement>('map')); chart.nights = read(NIGHTS) !== '0';
+/** Behind the title: your own town if there is one, or else a finished village. */
+let show: City | null = null;
+function stageShow(): void {
+  if (show) return; try { const t = read(SAVE); show = t ? City.load(t) : null; } catch { show = null; } if (!show || show.pop < 200) show = SCENARIOS[1].setup();
+  chart.view = ''; chart.repaint(show); let sx = 0, sy = 0, n = 0; for (let i = 0; i < W * H; i++) if (show.lvl[i]) { const [x, y] = xy(i); sx += x; sy += y; n++; } chart.cam = { x: n ? sx / n : W / 2, y: n ? sy / n : H / 2, z: 40 }; heart = { x: chart.cam.x, y: chart.cam.y };
+}
+let heart = { x: W / 2, y: H / 2 };
 
 // ── Tools ──────────────────────────────────────────────────────
 const b = (...n: number[]) => n.map((k): [ToolId, string, string] => [`b${k}`, BUILDINGS[k]!.name, `${num(BUILDINGS[k]!.cost)}`]);
@@ -27,12 +36,18 @@ const GROUPS: [string, [ToolId, string, string][]][] = [
   ['Supply', b(1, 2, 3, 4, 5)], ['Services', b(6, 7, 8, 9, 10, 11)],
   ['Shore', [...b(12), ['wall', 'Sea wall', '45 a tile'], ['clear', 'Clear', '4 a tile']]],
 ];
+/** Pictures for the tool buttons, taken from the real models. */
+const pics: Partial<Record<ToolId, string>> = {};
+function snap(): void {
+  try { const list = Array.from({ length: 12 }, (_, k) => k + 1), all = portraits([...list.map((k) => ({ geo: townModel(k), a: 0xf0e2c4, b: Number.parseInt(BUILDINGS[k]!.roof.slice(1), 16) || 0x8f3d2a, fill: 1.25, cut: -0.06 })), { geo: plotModel(0, 2, 0), a: 0xf0e2c4, b: 0x9c4b30, cut: -0.02, fill: 1.2 }, { geo: plotModel(1, 3, 1), a: 0xe2c7a0, b: 0x3d5563, cut: -0.02, fill: 1.2 }, { geo: plotModel(2, 3, 0), a: 0xd8c4a4, b: 0x7a5230, cut: -0.02, fill: 1.2 }]);
+    list.forEach((k, n) => (pics[`b${k}` as ToolId] = all[n])); [pics.homes, pics.trade, pics.yards] = all.slice(12); setTool(tool); } catch { /* the buttons work without pictures */ }
+}
 const SWATCH: Partial<Record<ToolId, string>> = { homes: '#c4694c', trade: '#4f7d92', yards: '#a88645' };
 function setTool(t: ToolId, g = group): void {
   tool = t; group = g; ghost = null; $('tag').hidden = true;
   const items = GROUPS.find(([n]) => n === g)?.[1] ?? [];
   $('groups').innerHTML = GROUPS.map(([n]) => `<button data-g="${n}" class="${n === g ? 'on' : ''}">${n}</button>`).join('');
-  $('items').innerHTML = items.map(([id, n, p]) => `<button data-t="${id}" class="${id === t ? 'on' : ''}" title="${esc(id[0] === 'b' ? BUILDINGS[+id.slice(1)]!.about : n)}">${SWATCH[id] ? `<i class="sw" style="background:${SWATCH[id]}"></i>` : ''}${n}<small>${p}</small></button>`).join('');
+  $('items').innerHTML = items.map(([id, n, p]) => `<button data-t="${id}" class="${id === t ? 'on' : ''}" title="${esc(id[0] === 'b' ? BUILDINGS[+id.slice(1)]!.about : n)}">${pics[id] ? `<img src="${pics[id]}" alt="">` : ''}${SWATCH[id] ? `<i class="sw" style="background:${SWATCH[id]}"></i>` : ''}${n}<small>${p}</small></button>`).join('');
 }
 $('groups').onclick = (e) => {
   const g = (e.target as HTMLElement).closest('button')?.dataset.g; if (!g) return;
@@ -44,7 +59,7 @@ $('items').onclick = (e) => {
 };
 
 // ── Drawing strokes ────────────────────────────────────────────
-let ghost: { tiles: number[]; ok: boolean; size?: number } | null = null;
+let ghost: { tiles: number[]; ok: boolean; size?: number; type?: number } | null = null;
 let start = -1, plan: number[] = [], cost = 0;
 const sizeOf = (t: ToolId) => (t[0] === 'b' ? BUILDINGS[+t.slice(1)]!.size : 1);
 /** The tiles a drag covers: a bent line for roads and walls, a box for plots and clearing. */
@@ -64,7 +79,7 @@ function aim(from: number, to: number, px: number, py: number): void {
   const tiles = one ? [to] : cover(from, to), checks = tiles.map((i) => city.check(tool, i));
   plan = tiles.filter((_, n) => checks[n].cost >= 0); cost = checks.reduce((s, q) => s + Math.max(0, q.cost), 0);
   const poor = !city.sandbox && cost > city.money, why = checks.find((q) => q.why)?.why;
-  ghost = { tiles: plan.length ? plan : tiles, ok: plan.length > 0 && !poor, size: sizeOf(tool) };
+  ghost = { tiles: plan.length ? plan : tiles, ok: plan.length > 0 && !poor, size: sizeOf(tool), type: one ? +tool.slice(1) : 0 };
   const tag = $('tag'); tag.hidden = false; tag.style.left = `${Math.max(80, Math.min(innerWidth - 80, px))}px`; tag.style.top = `${Math.max(130, py)}px`;
   tag.textContent = !plan.length ? why ?? 'Nothing to do here' : poor ? `Costs ${num(cost)}: too much` : `${num(cost)} crowns`;
 }
@@ -86,11 +101,11 @@ function takeBack(): void {
 
 // ── Pointer, wheel and keys ────────────────────────────────────
 const map = $('map'), hands = new Map<number, { x: number; y: number }>();
-let moved = 0, mode: '' | 'pan' | 'build' | 'pinch' = '', gap = 0;
+let moved = 0, mode: '' | 'pan' | 'build' | 'pinch' = '', gap = 0, twist = 0;
 map.oncontextmenu = (e) => e.preventDefault();
 map.onpointerdown = (e) => {
   unlock(); map.setPointerCapture(e.pointerId); hands.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (hands.size === 2) { mode = 'pinch'; ghost = null; plan = []; $('tag').hidden = true; const [p, q] = [...hands.values()]; gap = Math.hypot(p.x - q.x, p.y - q.y); return; }
+  if (hands.size === 2) { mode = 'pinch'; ghost = null; plan = []; $('tag').hidden = true; const [p, q] = [...hands.values()]; gap = Math.hypot(p.x - q.x, p.y - q.y); twist = 0; return; }
   if (hands.size > 1) return;
   moved = 0; const i = chart.toTile(e.clientX, e.clientY);
   if (tool === 'pan' || tool === 'ask' || e.button || i < 0) { mode = 'pan'; return; }
@@ -101,11 +116,12 @@ map.onpointermove = (e) => {
   if (!h) { if (e.pointerType === 'mouse' && tool !== 'pan' && tool !== 'ask') { const i = chart.toTile(e.clientX, e.clientY); if (i >= 0) aim(i, i, e.clientX, e.clientY); } return; }
   const dx = e.clientX - h.x, dy = e.clientY - h.y; moved += Math.abs(dx) + Math.abs(dy);
   if (mode === 'pinch' && hands.size >= 2) {
-    chart.cam.x -= dx / 2 / chart.cam.z; chart.cam.y -= dy / 2 / chart.cam.z; h.x = e.clientX; h.y = e.clientY;
-    const [p, q] = [...hands.values()], g = Math.hypot(p.x - q.x, p.y - q.y); zoom(g / Math.max(1, gap), (p.x + q.x) / 2, (p.y + q.y) / 2); gap = g; return;
+    const [a, z] = [...hands.values()], ox = (a.x + z.x) / 2, oy = (a.y + z.y) / 2, was = Math.atan2(z.y - a.y, z.x - a.x); h.x = e.clientX; h.y = e.clientY;
+    const [p, q] = [...hands.values()], g = Math.hypot(p.x - q.x, p.y - q.y), mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2; let tw = Math.atan2(q.y - p.y, q.x - p.x) - was; if (Math.abs(tw) > 3) tw = 0;
+    chart.drag(ox, oy, mx, my); chart.zoom(g / Math.max(1, gap), mx, my); twist += tw; if (Math.abs(twist) > 0.2) { chart.turn += tw; chart.yaw = chart.turn; } gap = g; return;
   }
-  h.x = e.clientX; h.y = e.clientY;
-  if (mode === 'pan') { chart.cam.x -= dx / chart.cam.z; chart.cam.y -= dy / chart.cam.z; chart.limit(); }
+  const fx = h.x, fy = h.y; h.x = e.clientX; h.y = e.clientY;
+  if (mode === 'pan') chart.drag(fx, fy, e.clientX, e.clientY);
   else if (mode === 'build') { const i = chart.toTile(e.clientX, e.clientY); if (i >= 0) aim(tool[0] === 'b' ? i : start, i, e.clientX, e.clientY); }
 };
 map.onpointerup = (e) => {
@@ -115,18 +131,14 @@ map.onpointerup = (e) => {
 };
 map.onpointercancel = (e) => { hands.delete(e.pointerId); mode = ''; ghost = null; plan = []; $('tag').hidden = true; };
 map.onpointerleave = () => { if (!hands.size) { ghost = null; $('tag').hidden = true; } };
-function zoom(f: number, px: number, py: number): void {
-  const c = chart.cam, ox = px - innerWidth / 2, oy = py - innerHeight / 2, z = c.z; c.z = Math.max(5, Math.min(64, z * f));
-  c.x += ox / z - ox / c.z; c.y += oy / z - oy / c.z; chart.limit();
-}
-map.addEventListener('wheel', (e) => { e.preventDefault(); zoom(Math.exp(-e.deltaY * 0.0012), e.clientX, e.clientY); }, { passive: false });
+map.addEventListener('wheel', (e) => { e.preventDefault(); chart.zoom(Math.exp(-e.deltaY * 0.0012), e.clientX, e.clientY); }, { passive: false });
 const keys = new Set<string>();
 onkeydown = (e) => {
   if ((e.target as HTMLElement).tagName === 'INPUT' || !playing) return;
   const k = e.key.toLowerCase();
   if (!$('sheet').hidden) { if (k === 'escape') close(); return; }
   if (k === ' ') { e.preventDefault(); setSpeed(speed ? 0 : 1); } else if ('123'.includes(k)) setSpeed(+k);
-  else if (k === 'escape') { setTool('pan', 'Move'); inspect(-1); } else if (k === 'z') takeBack(); else keys.add(k);
+  else if (k === 'escape') { setTool('pan', 'Move'); inspect(-1); } else if (k === 'z') takeBack(); else if (k === 'q') chart.turn -= Math.PI / 4; else if (k === 'e') chart.turn += Math.PI / 4; else keys.add(k);
 };
 onkeyup = (e) => keys.delete(e.key.toLowerCase());
 onblur = () => keys.clear();
@@ -204,7 +216,7 @@ function ledger(): void {
   }
   on('borrow', () => { c.borrow(); ledger(); }); on('repay', () => { const p = Math.min(c.loan, Math.max(0, c.money)); c.loan -= p; c.money -= p; ledger(); }); on('ok', () => { keep(); close(); });
   const g = $<HTMLCanvasElement>('graph').getContext('2d')!, d = c.history, top = Math.max(10, ...d);
-  g.strokeStyle = '#2f4a4d'; g.lineWidth = 2; g.beginPath(); d.forEach((v, n) => g.lineTo(d.length < 2 ? 0 : n / (d.length - 1) * 498 + 1, 86 - v / top * 80)); g.stroke();
+  g.strokeStyle = '#e0a94a'; g.lineWidth = 2; g.beginPath(); d.forEach((v, n) => g.lineTo(d.length < 2 ? 0 : n / (d.length - 1) * 498 + 1, 86 - v / top * 80)); g.stroke();
 }
 function views(): void {
   open(`<h2>Map views</h2><div class="grid2">${VIEWS.map(([v, n, t]) => `<button data-v="${v}" class="${chart.view === v ? 'on' : ''}">${n}<br><small>${t}</small></button>`).join('')}</div>`)
@@ -222,20 +234,24 @@ function help(back: () => void): void {
     <p><b>4. Tap any plot</b> with Move or Inspect to learn what is holding it back.</p>
     <p><b>5. Grow up.</b> Schools, infirmaries, watch houses and gardens let plots grow taller. Keep smoky yards and peat burners away from homes, and widen jammed lanes to avenues.</p>
     <p><b>Mind the water.</b> Mudflats flood first; ridges never do. Sea walls hold a surge back.</p>
-    <p><b>Moving around:</b> two fingers to move and zoom, or the mouse wheel and right-drag. Keys: WASD or arrows to move, space to pause, 1 to 3 for speed, Z to undo, Esc to put a tool down.</p>
+    <p><b>Moving around:</b> two fingers to move and zoom, or the mouse wheel and right-drag. Keys: WASD or arrows to move, space to pause, 1 to 3 for speed, Q and E to turn the view (or twist with two fingers), Z to undo, Esc to put a tool down.</p>
     <div class="row"><button id="ok" class="on">Got it</button></div>`); on('ok', back);
 }
 function title(): void {
-  const saved = playing || !!read(SAVE);
+  const saved = playing || !!read(SAVE); document.body.classList.toggle('home', !playing); if (!playing) stageShow();
   open(`<h1>Gridhaven</h1><p>Raise a harbor town on a tidal delta, one lane at a time.</p>
     <div class="list">${saved ? `<button id="go" class="on">${playing ? 'Back to town' : 'Continue your town'}</button>` : ''}
     <button id="new" class="${saved ? '' : 'on'}">New town<small>An open-ended game on a fresh delta</small></button>
     <button id="tales">Scenarios<small>${done.size} of ${SCENARIOS.length} finished</small></button><button id="how">How to play</button></div>
-    <label class="tick"><input type="checkbox" id="snd" ${isMuted() ? '' : 'checked'}> Sound</label><label class="tick"><input type="checkbox" id="mus" ${hasMusic() ? 'checked' : ''}> Music</label>
+    <div class="pair"><label class="tick"><input type="checkbox" id="snd" ${isMuted() ? '' : 'checked'}> Sound</label><label class="tick"><input type="checkbox" id="mus" ${hasMusic() ? 'checked' : ''}> Music</label></div>
+    <label class="tick"><input type="checkbox" id="sky" ${chart.nights ? 'checked' : ''}> Let night fall</label>
+    <div class="row">Graphics <span class="seg" id="look">${(['low', 'medium', 'high'] as const).map((q) => `<button data-q="${q}" class="${chart.stage.quality === q ? 'on' : ''}">${q[0].toUpperCase() + q.slice(1)}</button>`).join('')}</span></div>
     ${playing ? `<label class="tick"><input type="checkbox" id="dis" ${city.disasters ? 'checked' : ''}> Storms, fires, fog and sinking ground</label>` : ''}
     <div class="row"><a href="/">⬅ All games</a></div>`);
   on('go', () => { if (!playing) { try { begin(City.load(read(SAVE)!)); } catch { say('That save could not be opened.', true); freshSheet(); } } else close(); });
   on('new', freshSheet); on('tales', tales); on('how', () => help(title));
+  $<HTMLInputElement>('sky').onchange = (e) => { chart.nights = (e.target as HTMLInputElement).checked; write(NIGHTS, chart.nights ? '1' : '0'); };
+  $('look').onclick = (e) => { const q = (e.target as HTMLElement).closest('button')?.dataset.q as 'low' | 'medium' | 'high' | undefined; if (!q) return; play.tap(); chart.setQuality(q); $('look').querySelectorAll('button').forEach((el) => el.classList.toggle('on', el.dataset.q === q)); };
   $<HTMLInputElement>('snd').onchange = (e) => setMuted(!(e.target as HTMLInputElement).checked);
   $<HTMLInputElement>('mus').onchange = (e) => setMusic((e.target as HTMLInputElement).checked);
   const d = document.getElementById('dis') as HTMLInputElement | null; if (d) d.onchange = () => { city.disasters = d.checked; };
@@ -273,7 +289,7 @@ function keep(): void {
 }
 function adopt(c: City): void { city = c; heard = c.day; chart.repaint(c); pick = -1; showCard(); hud(); }
 function begin(c: City): void {
-  playing = true; undo.length = 0; chart.view = ''; $('views-btn').classList.remove('on'); adopt(c); setTool('pan', 'Move');
+  playing = true; show = null; chart.turn = chart.yaw = 0; document.body.classList.remove('home'); undo.length = 0; chart.view = ''; $('views-btn').classList.remove('on'); adopt(c); setTool('pan', 'Move');
   let sx = 0, sy = 0, n = 0; for (let i = 0; i < W * H; i++) if (c.kind[i] !== EMPTY && c.kind[i] <= AVENUE + 4) { const [x, y] = xy(i); sx += x; sy += y; n++; }
   chart.cam = { x: n ? sx / n : W / 2, y: n ? sy / n : H / 2, z: n ? 18 : Math.max(9, Math.min(innerWidth, innerHeight) / 46) };
   held = 0; close(); keep();
@@ -285,17 +301,16 @@ const PACE = [0, 2.5, 8, 26];
 function frame(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   const push = 14 * dt * 20 / chart.cam.z;
-  if (keys.has('a') || keys.has('arrowleft')) chart.cam.x -= push; if (keys.has('d') || keys.has('arrowright')) chart.cam.x += push;
-  if (keys.has('w') || keys.has('arrowup')) chart.cam.y -= push; if (keys.has('s') || keys.has('arrowdown')) chart.cam.y += push;
-  if (keys.size) chart.limit();
+  if (keys.size) chart.push(((keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0)) * push, ((keys.has('s') || keys.has('arrowdown') ? 1 : 0) - (keys.has('w') || keys.has('arrowup') ? 1 : 0)) * push);
   if (playing && speed && $('sheet').hidden) {
     owed += dt * PACE[speed]; const until = performance.now() + 12; let ran = false;
     while (owed >= 1 && performance.now() < until) { owed--; city.tick(); ran = true; if (city.day % DAYS === 0) { judge(city); keep(); if (city.result) { hud(); finish(); break; } } }
     owed = Math.min(owed, 3);
     if (ran) { hud(); gossip(); if (pick >= 0) showCard(); }
   }
-  chart.draw(city, now, dt, ghost, pick, !playing || (!speed && !!$('sheet').hidden)); hum();
+  if (show) { chart.turn = chart.yaw = Math.sin(now / 60000) * 0.9 - 0.35; const side = innerWidth > 640 ? -5 : 0, c = Math.cos(chart.yaw), s = Math.sin(chart.yaw), down = innerWidth > 640 ? 0 : 4; chart.cam.x = heart.x + Math.sin(now / 23000) * 4 + side * c + down * s; chart.cam.y = heart.y + Math.cos(now / 29000) * 4 - side * s + down * c; }
+  chart.draw(show ?? city, now, dt, ghost, show ? -1 : pick, !playing || (!speed && !!$('sheet').hidden) ? !show : false); hum();
   requestAnimationFrame(frame);
 }
-chart.repaint(city); setTool('pan', 'Move'); setSpeed(0); hud(); title(); requestAnimationFrame(frame);
+setTool('pan', 'Move'); setSpeed(0); hud(); title(); requestAnimationFrame(frame); setTimeout(snap, 600);
 if (import.meta.env.DEV) Object.assign(window, { gridhaven: { get city() { return city; }, chart, begin, City } });

@@ -1,210 +1,174 @@
-// Draws the town as a hand-inked survey chart, seen from straight above. The chart is painted once onto a
-// big canvas and only the tiles that change are inked again; boats, carts, smoke and fires go on top.
-import { AVENUE, BUILDING, BUILDINGS, EMPTY, H, HOMES, LANE, MUD, N, RIDGE, SEA, SERVICES, TRADE, W, WALL, YARDS, type Service } from './data';
+// Draws Gridhaven in 3D: a slab of tidal delta seen from above, with real light, water, seasons and nights.
+import * as THREE from 'three';
+import { AVENUE, BUILDING, BUILDINGS, DAYS, EMPTY, H, HOMES, LANE, MEADOW, MUD, N, RIDGE, SEA, SERVICES, TRADE, W, WALL, YARDS, type Service } from './data';
 import { isPlot, isRoad, step, xy, type City } from './sim';
+import { Flock } from '../gfx/flock';
+import { Puffs } from '../gfx/puffs';
+import { Stage, patch, type Quality } from '../gfx/stage';
+import { BUILT, EARTH, LAND, LEAF, SKY, WATER } from './ground';
+import * as M from './models';
 
-const P = 28;
-const INK = '#3d3a34';
 export type View = '' | 'power' | 'water' | 'traffic' | 'smoke' | 'crime' | 'value' | Service;
 export const VIEWS: [View, string, string][] = [
-  ['', 'Chart', 'The plain map'], ['power', 'Power', 'Lit plots are supplied; red plots are not'], ['water', 'Water', 'Blue plots are supplied; red plots are not'],
+  ['', 'Town', 'The town as it is'], ['power', 'Power', 'Lit plots are supplied; red plots are not'], ['water', 'Water', 'Blue plots are supplied; red plots are not'],
   ['traffic', 'Traffic', 'Green flows, red is jammed'], ['smoke', 'Smoke', 'Darker is dirtier air'], ['crime', 'Crime', 'Redder is less safe'], ['value', 'Land value', 'Greener is worth more'],
   ['watch', 'Watch', 'Reach of watch houses'], ['fire', 'Fire crews', 'Reach of bucket houses'], ['health', 'Health', 'Reach of infirmaries'], ['school', 'Schools', 'Reach of schoolhouses'], ['joy', 'Leisure', 'Reach of gardens and pavilions'],
 ];
 const rnd = (i: number, n: number) => ((Math.imul(i * 31 + n * 977 + 13, 2654435761) >>> 0) % 1000) / 1000;
-const ROOFS: Record<number, string[]> = {
-  [HOMES]: ['#c4694c', '#b85a44', '#cf8057', '#a9573f'], [TRADE]: ['#4f7d92', '#5d8fa0', '#456c86', '#6c9c9f'], [YARDS]: ['#a88645', '#94763f', '#b8964f', '#86704a'],
-};
-const WASH: Record<number, string> = { [HOMES]: '#eec7b0', [TRADE]: '#c3d8da', [YARDS]: '#e6d29c' };
+const hex = (h: number | string) => new THREE.Color(h), clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v)), smooth = (a: number, b: number, x: number) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const WALLS: Record<number, THREE.Color[]> = { [HOMES]: ['#f0e2c4', '#e7c79a', '#dba88a', '#c9d3c0', '#e9d9d0', '#d7b56d', '#b9c7cf'].map(hex), [TRADE]: ['#f3ead8', '#cfd9dc', '#e2c7a0', '#b6cbc4', '#e7b8a0', '#dfe0cf'].map(hex), [YARDS]: ['#d8c4a4', '#c0a98c', '#b9b3a4', '#d9b38a'].map(hex) };
+const ROOFS: Record<number, THREE.Color[]> = { [HOMES]: ['#8f3d2a', '#7c3325', '#9c4b30', '#6e3229', '#63402f'].map(hex), [TRADE]: ['#3d5563', '#324a58', '#4a6467', '#4a5566', '#3a4a4e'].map(hex), [YARDS]: ['#8a6a35', '#6f5a3c', '#7a5230', '#59524a'].map(hex) };
+const HULLS = ['#5a3a26', '#2f4c5c', '#7a2f27', '#34503f'].map(hex), COATS = ['#8c3f32', '#33576b', '#6a5a2f', '#5b4a6b', '#3f6a4c', '#a8763a'].map(hex);
+const RES = 4, GW = W * RES + 1, GH = H * RES + 1, DEEP = 2.9, V = THREE.Vector3;
+interface Cart { i: number; j: number; t: number; c: THREE.Color; walk: boolean; side: number }
+interface Boat { x: number; y: number; a: number; big: boolean; c: THREE.Color; c2: THREE.Color }
 
 export class Chart {
   cam = { x: W / 2, y: H / 2, z: 16 };
-  view: View = '';
-  private sheet = document.createElement('canvas');
-  private s: CanvasRenderingContext2D;
-  private tint = document.createElement('canvas');
-  private tintDay = -1; private tintView: View = '';
-  private g: CanvasRenderingContext2D;
-  private carts: { i: number; j: number; t: number; c: string }[] = [];
-  private boats: { x: number; y: number; a: number }[] = [];
+  view: View = ''; yaw = 0; turn = 0; nights = true; stage: Stage;
+  private hour = 0.36; private built = -1; private stale = true; private bare = true; private tintDay = -1; private tintView: View | null = null; private elev = new Uint8Array(N).fill(255); private born = new Float32Array(N).fill(-99); private was = new Uint16Array(N); private fresh = true;
+  private hgt = new Float32Array(GW * GH); private hgtTex: THREE.DataTexture; private mapTex: THREE.DataTexture; private softTex: THREE.DataTexture; private litTex: THREE.DataTexture; private tintTex: THREE.DataTexture;
+  private land!: THREE.Mesh; private flood!: THREE.Mesh; private skirt!: THREE.Mesh; private sky!: THREE.Mesh; private world = new THREE.Group(); private plots: Flock[] = []; private towns: Flock[] = []; private kit: Record<string, Flock> = {}; private puffs: Puffs; private sparks: Puffs; private ghosts = new THREE.Group(); private ghostTiles!: THREE.InstancedMesh; private ghostModel: THREE.Mesh | null = null; private ghostType = 0; private ghostMat: THREE.MeshStandardMaterial; private ring!: THREE.Mesh; private bolts!: THREE.InstancedMesh; private rain!: THREE.LineSegments;
+  private carts: Cart[] = []; private boats: Boat[] = []; private season = new THREE.Vector4(0, 1, 0, 0); private snow = 0; private wet = 0; private haze = 0; private envAt = -9; private emit = 0; private mats: Record<'built' | 'leaf' | 'land' | 'water', THREE.MeshStandardMaterial>; private tmp = new THREE.Matrix4(); private q = new THREE.Quaternion(); private pitch = 0.9; private smoking: number[] = []; private fires: number[] = [];
+
   constructor(public canvas: HTMLCanvasElement) {
-    this.sheet.width = W * P; this.sheet.height = H * P; this.s = this.sheet.getContext('2d')!;
-    this.tint.width = W; this.tint.height = H; this.g = canvas.getContext('2d')!;
+    const st = this.stage = new Stage(canvas, 26, 1, 900, [0.32, 0.55, 1.0]);
+    const tex = (type: THREE.TextureDataType, f: THREE.PixelFormat, w: number, h: number, d: Uint8Array | Uint16Array, near = false) => { const t = new THREE.DataTexture(d as unknown as Uint8Array<ArrayBuffer>, w, h, f, type); t.magFilter = t.minFilter = near ? THREE.NearestFilter : THREE.LinearFilter; t.unpackAlignment = 1; t.needsUpdate = true; return t; };
+    const four = (near = false) => tex(THREE.UnsignedByteType, THREE.RGBAFormat, W, H, new Uint8Array(N * 4), near); this.mapTex = four(true); this.softTex = four(); this.litTex = four(); this.tintTex = four(true); this.hgtTex = tex(THREE.HalfFloatType, THREE.RedFormat, GW, GH, new Uint16Array(GW * GH));
+    Object.assign(st.shared, { uMap: { value: this.mapTex }, uSoft: { value: this.softTex }, uLit: { value: this.litTex }, uTint: { value: this.tintTex }, uHgt: { value: this.hgtTex }, uSeason: { value: this.season }, uSnow: { value: 0 }, uNight: { value: 0 }, uWet: { value: 0 }, uView: { value: 0 }, uLampCol: { value: new THREE.Color(1, 0.62, 0.28) }, uFloodMode: { value: 0 } });
+    const std = (o: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ roughness: 0.9, envMapIntensity: 0.55, ...o });
+    this.mats = { built: patch(std({ vertexColors: true }), st.shared, BUILT), leaf: patch(std({ vertexColors: true, envMapIntensity: 0.4 }), st.shared, LEAF), land: patch(std(), st.shared, LAND), water: patch(std({ transparent: true, envMapIntensity: 1.25 }), st.shared, WATER) };
+    st.scene.add(this.world, this.ghosts); st.scene.fog = new THREE.Fog(0xffffff, 100, 300); this.puffs = new Puffs(1400, false, st.noise); this.sparks = new Puffs(500, true, st.noise); st.scene.add(this.puffs.points, this.sparks.points);
+    this.ghostMat = new THREE.MeshStandardMaterial({ color: 0x6fd0a8, transparent: true, opacity: 0.6, emissive: 0x1f6a50, depthWrite: false }); this.buildLand(); this.buildThings(); st.setQuality(this.saved()); st.onQuality = (q) => this.setQuality(q, false);
+    new ResizeObserver(() => st.resize(canvas.clientWidth, canvas.clientHeight)).observe(canvas); st.resize(canvas.clientWidth, canvas.clientHeight);
   }
-  reset(c: City): void {
-    for (let i = 0; i < N; i++) this.tile(c, i);
-    for (let i = 0; i < N; i++) if (c.own[i] === i) this.tile(c, i);
-    c.dirty.clear(); this.carts = []; this.boats = []; this.tintDay = -1;
+  private saved(): Quality { try { const q = localStorage.getItem('gridhaven.look') as Quality | null; if (q === 'low' || q === 'medium' || q === 'high') { this.stage.auto = false; return q; } } catch { /* private mode */ } return matchMedia('(pointer: coarse)').matches ? 'medium' : 'high'; }
+  setQuality(q: Quality, keep = true): void { if (keep) { this.stage.auto = false; try { localStorage.setItem('gridhaven.look', q); } catch { /* private mode */ } } this.stage.setQuality(q); this.bare = this.stale = true; }
+
+  // ---------- the slab
+  private buildLand(): void {
+    const g = new THREE.BufferGeometry(), pos = new Float32Array(GW * GH * 3), ix = new Uint32Array(W * RES * H * RES * 6); let k = 0;
+    for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) { const o = (y * GW + x) * 3; pos[o] = x / RES; pos[o + 2] = y / RES; }
+    for (let y = 0; y < GH - 1; y++) for (let x = 0; x < GW - 1; x++) { const a = y * GW + x, b = a + 1, c = a + GW, d = c + 1; ix[k++] = a; ix[k++] = c; ix[k++] = b; ix[k++] = b; ix[k++] = c; ix[k++] = d; }
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(GW * GH * 3), 3)); g.setIndex(new THREE.BufferAttribute(ix, 1)); this.land = new THREE.Mesh(g, this.mats.land); this.land.receiveShadow = true; this.land.castShadow = true; this.land.frustumCulled = false; this.world.add(this.land);
+    const fm = patch(new THREE.MeshStandardMaterial({ transparent: true, roughness: 0.2, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), { ...this.stage.shared, uFloodMode: { value: 1 } }, WATER); this.flood = new THREE.Mesh(g, fm); this.flood.position.y = 0.045; this.flood.frustumCulled = false; this.flood.visible = false; this.flood.renderOrder = 2; this.world.add(this.flood);
+    this.skirt = new THREE.Mesh(new THREE.BufferGeometry(), patch(new THREE.MeshStandardMaterial({ roughness: 0.95, side: THREE.DoubleSide }), this.stage.shared, EARTH)); this.world.add(this.skirt);
+    const water = new THREE.PlaneGeometry(W, H).rotateX(-Math.PI / 2).translate(W / 2, 0, H / 2), wm = new THREE.Mesh(water, this.mats.water); wm.receiveShadow = true; wm.renderOrder = 1; this.world.add(wm);
+    for (const [x, z, ry, w] of [[W / 2, H, 0, W], [W / 2, 0, Math.PI, W], [W, H / 2, Math.PI / 2, H], [0, H / 2, -Math.PI / 2, H]]) { const s = new THREE.Mesh(new THREE.PlaneGeometry(w, 1.2).translate(0, -0.6, 0.002), this.mats.water); s.rotation.y = ry; s.position.set(x, 0, z); s.renderOrder = 1; this.world.add(s); }
+    this.sky = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ ...SKY, depthTest: false, depthWrite: false, uniforms: { uTop: { value: hex(0xbfd8e6) }, uLow: { value: hex(0xe9dfc8) }, uNoise: { value: this.stage.noise }, uTime: this.stage.shared.uTime as { value: number }, uAspect: { value: 1 } } })); this.sky.frustumCulled = false; this.sky.renderOrder = -10; this.stage.scene.add(this.sky);
   }
-  toTile(px: number, py: number): number {
-    const r = this.canvas.getBoundingClientRect(), x = Math.floor((px - r.left - r.width / 2) / this.cam.z + this.cam.x), y = Math.floor((py - r.top - r.height / 2) / this.cam.z + this.cam.y);
-    return x < 0 || y < 0 || x >= W || y >= H ? -1 : y * W + x;
+  private lift(c: City): void {
+    const base = new Float32Array(N), far = new Float32Array(N).fill(9), sea = (i: number) => c.elev[i] === SEA; const q: number[] = []; for (let i = 0; i < N; i++) if (!sea(i)) { far[i] = 0; q.push(i); } for (let k = 0; k < q.length; k++) for (const d of [1, -1, W, -W]) { const j = step(q[k], d); if (j >= 0 && far[j] === 9 && far[q[k]] < 5) { far[j] = far[q[k]] + 1; q.push(j); } }
+    const raw = new Float32Array(N); for (let i = 0; i < N; i++) raw[i] = sea(i) ? -0.2 - Math.min(5, far[i]) * 0.13 : c.elev[i] === MUD ? 0.17 : c.elev[i] === RIDGE ? 0.72 : 0.3;
+    for (let i = 0; i < N; i++) { let v = raw[i] * 4, n = 4; for (const [d, w] of [[1, 1], [-1, 1], [W, 1], [-W, 1]]) { const j = step(i, d); if (j >= 0) { v += raw[j] * w; n += w; } } base[i] = v / n; if (isRoad(c.kind[i]) || c.kind[i] >= HOMES) base[i] = raw[i]; }
+    const at = (x: number, y: number) => base[clamp(y, 0, H - 1) * W + clamp(x, 0, W - 1)], ease = (t: number) => t * t * (3 - 2 * t), n = this.stage.noise.image.data as Uint8Array, nz = (x: number, y: number, k: number) => n[(((y & 255) * 256) + (x & 255)) * 4 + k] / 255 - 0.5, half = this.hgtTex.image.data as unknown as Uint16Array;
+    for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+      const wx = x / RES, wy = y / RES, a = wx + nz(x * 2, y * 2, 0) * 0.9 - 0.5, b = wy + nz(x * 2 + 90, y * 2 + 40, 0) * 0.9 - 0.5, ix = Math.floor(a), iy = Math.floor(b), u = ease(a - ix), v = ease(b - iy);
+      let h = (at(ix, iy) * (1 - u) + at(ix + 1, iy) * u) * (1 - v) + (at(ix, iy + 1) * (1 - u) + at(ix + 1, iy + 1) * u) * v; h += nz(x * 3, y * 3, 0) * (h > 0.5 ? 0.16 : h > 0.25 ? 0.07 : 0.03); const o = y * GW + x; this.hgt[o] = h; half[o] = THREE.DataUtils.toHalfFloat(h);
+    }
+    const g = this.land.geometry, p = g.attributes.position.array as Float32Array, m = g.attributes.normal.array as Float32Array, hh = (x: number, y: number) => this.hgt[clamp(y, 0, GH - 1) * GW + clamp(x, 0, GW - 1)]; for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) { const o = (y * GW + x) * 3; p[o + 1] = this.hgt[o / 3]; const dx = (hh(x - 1, y) - hh(x + 1, y)) * RES / 2, dz = (hh(x, y - 1) - hh(x, y + 1)) * RES / 2, l = Math.hypot(dx, 1, dz); m[o] = dx / l; m[o + 1] = 1 / l; m[o + 2] = dz / l; }
+    g.attributes.position.needsUpdate = g.attributes.normal.needsUpdate = this.hgtTex.needsUpdate = true;
+    const sk: number[] = [], wall = (ax: number, ay: number, bx: number, by: number) => { const A = [ax / RES, hh(ax, ay), ay / RES], B = [bx / RES, hh(bx, by), by / RES]; sk.push(...A, A[0], -DEEP, A[2], ...B, ...B, A[0], -DEEP, A[2], B[0], -DEEP, B[2]); }; for (let x = 0; x < GW - 1; x++) { wall(x, GH - 1, x + 1, GH - 1); wall(x + 1, 0, x, 0); } for (let y = 0; y < GH - 1; y++) { wall(GW - 1, y + 1, GW - 1, y); wall(0, y, 0, y + 1); } const s = new THREE.BufferGeometry(); s.setAttribute('position', new THREE.Float32BufferAttribute(sk, 3)); s.computeVertexNormals(); this.skirt.geometry.dispose(); this.skirt.geometry = s;
   }
-  limit(): void {
-    const c = this.cam; c.z = Math.max(5, Math.min(64, c.z)); c.x = Math.max(0, Math.min(W, c.x)); c.y = Math.max(0, Math.min(H, c.y));
+  heightAt(x: number, y: number): number { const a = clamp(x, 0, W - 0.001) * RES, b = clamp(y, 0, H - 0.001) * RES, ix = Math.floor(a), iy = Math.floor(b), u = a - ix, v = b - iy, o = iy * GW + ix, h = this.hgt; return (h[o] * (1 - u) + h[o + 1] * u) * (1 - v) + (h[o + GW] * (1 - u) + h[o + GW + 1] * u) * v; }
+
+  private buildThings(): void {
+    const w = this.world, b = this.mats.built; for (let k = 0; k < 3; k++) for (let l = 1; l <= 5; l++) for (let v = 0; v < 3; v++) this.plots.push(new Flock(M.plotModel(k, l, v), b, w)); for (let t = 1; t <= 12; t++) this.towns.push(new Flock(M.townModel(t), b, w, true, 4));
+    const f = (n: string, g: THREE.BufferGeometry, mat: THREE.Material, shade = true) => (this.kit[n] = new Flock(g, mat, w, shade)); f('rotor', M.rotorModel(), b); f('wheel', M.wheelModel(), b); for (let i = 0; i < 3; i++) f(`tree${i}`, M.treeModel(i), this.mats.leaf); const blade = this.mats.leaf; f('tuft', M.tuftModel(false), blade, false); f('reed', M.tuftModel(true), blade, false);
+    f('arm', M.bridgeArm(), b); f('hub', M.bridgeHub(), b); f('wall', M.wallArm(false), b); f('post', M.wallArm(true), b); f('lamp', M.lampModel(), b, false); f('cart', M.cartModel(), b); f('folk', M.folkModel(), b); f('boat', M.boatModel(false), b); f('ship', M.boatModel(true), b); const gm = b.clone(); gm.side = THREE.DoubleSide; gm.onBeforeCompile = b.onBeforeCompile; gm.customProgramCacheKey = () => 'gfx-gh-gull'; f('gull', M.gullModel(), gm, false);
+    this.ghostTiles = new THREE.InstancedMesh(new THREE.BoxGeometry(0.94, 0.1, 0.94), this.ghostMat, 5200); this.ghostTiles.count = 0; this.ghostTiles.frustumCulled = false; this.ghosts.add(this.ghostTiles); const s = new THREE.Shape([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, c]) => new THREE.Vector2(a * 0.5, c * 0.5))); s.holes.push(new THREE.Path([[-1, -1], [-1, 1], [1, 1], [1, -1]].map(([a, c]) => new THREE.Vector2(a * 0.44, c * 0.44)))); this.ring = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: 0.05, bevelEnabled: false }).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, depthTest: false })); this.ring.renderOrder = 8; this.ghosts.add(this.ring);
+    const bolt = new THREE.Shape([[0.05, 0.3], [-0.18, -0.05], [-0.02, -0.05], [-0.08, -0.32], [0.2, 0.05], [0.03, 0.05]].map(([a, c]) => new THREE.Vector2(a, c))); this.bolts = new THREE.InstancedMesh(new THREE.ShapeGeometry(bolt), new THREE.MeshBasicMaterial({ color: 0xff5a3a, side: THREE.DoubleSide }), 1200); this.bolts.count = 0; this.bolts.frustumCulled = false; w.add(this.bolts);
+    const r: number[] = []; for (let i = 0; i < 1600; i++) { const x = Math.random() * 2 - 1, y = Math.random(), z = Math.random() * 2 - 1; r.push(x, y, z, x, y - 0.045, z + 0.004); } const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.Float32BufferAttribute(r, 3)); this.rain = new THREE.LineSegments(rg, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uTime: this.stage.shared.uTime as { value: number }, uA: { value: 0 } }, vertexShader: 'uniform float uTime; void main() { vec3 p = position; float o = uTime * 1.7; float tail = 0.0; p.y = fract(position.y - o) + tail; gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }', fragmentShader: 'uniform float uA; void main() { gl_FragColor = vec4(0.8, 0.88, 0.95, uA * 0.3); }' })); this.rain.frustumCulled = false; this.rain.visible = false; this.stage.scene.add(this.rain);
   }
 
-  private line(x1: number, y1: number, x2: number, y2: number, wide = 1, col = INK): void {
-    const s = this.s; s.strokeStyle = col; s.lineWidth = wide; s.beginPath(); s.moveTo(x1, y1); s.lineTo(x2, y2); s.stroke();
+  // ---------- where things are on screen
+  private ray = new THREE.Raycaster();
+  /** The spot on the ground under a point of the page. */
+  ground(px: number, py: number, flat = false): THREE.Vector3 {
+    this.aim(); const r = this.canvas.getBoundingClientRect(); this.ray.setFromCamera(new THREE.Vector2((px - r.left) / r.width * 2 - 1, 1 - (py - r.top) / r.height * 2), this.stage.cam); const { origin: o, direction: d } = this.ray.ray, p = new V(); let y = 0.25; const dy = Math.min(-0.02, d.y);
+    for (let k = 0; k < (flat ? 1 : 5); k++) { p.copy(d).multiplyScalar((y - o.y) / dy).add(o); if (!flat && p.x >= 0 && p.z >= 0 && p.x < W && p.z < H) y = Math.max(0, this.heightAt(p.x, p.z)); } return p;
   }
-  /** A pitched roof from above: two slopes, one in shade, with an inked outline. */
-  private roof(x: number, y: number, w: number, h: number, col: string): void {
-    const s = this.s;
-    s.fillStyle = 'rgba(50,40,30,.25)'; s.fillRect(x + 1.5, y + 2, w, h);
-    s.fillStyle = col; s.fillRect(x, y, w, h);
-    s.fillStyle = 'rgba(255,245,220,.25)';
-    if (w >= h) { s.fillRect(x, y, w, h / 2); this.line(x + 1, y + h / 2, x + w - 1, y + h / 2, 0.7); } else { s.fillRect(x, y, w / 2, h); this.line(x + w / 2, y + 1, x + w / 2, y + h - 1, 0.7); }
-    s.strokeStyle = INK; s.lineWidth = 0.9; s.strokeRect(x, y, w, h);
+  toTile(px: number, py: number): number { const p = this.ground(px, py), x = Math.floor(p.x), y = Math.floor(p.z); return x < 0 || y < 0 || x >= W || y >= H ? -1 : y * W + x; }
+  drag(x0: number, y0: number, x1: number, y1: number): void { const a = this.ground(x0, y0, true), b = this.ground(x1, y1, true), m = 60; this.cam.x += clamp(a.x - b.x, -m, m); this.cam.y += clamp(a.z - b.z, -m, m); this.limit(); }
+  zoom(f: number, px: number, py: number): void { const a = this.ground(px, py, true); this.cam.z *= f; this.limit(); const b = this.ground(px, py, true); this.cam.x += clamp(a.x - b.x, -20, 20); this.cam.y += clamp(a.z - b.z, -20, 20); this.limit(); }
+  /** Move by screen directions: right and down. */
+  push(dx: number, dy: number): void { const s = Math.sin(this.yaw), c = Math.cos(this.yaw); this.cam.x += dx * c + dy * s; this.cam.y += -dx * s + dy * c; this.limit(); }
+  limit(): void { const c = this.cam; c.z = clamp(c.z, Math.min(7, this.stage.h / 105), 130); c.x = clamp(c.x, 0, W); c.y = clamp(c.y, 0, H); }
+  private aim(): void {
+    const c = this.stage.cam, { x, y, z } = this.cam, d = this.stage.h / (2 * Math.tan(c.fov * Math.PI / 360) * z); this.pitch = 0.62 + 0.3 * smooth(70, 12, z); const cp = Math.cos(this.pitch) * d, ty = 0.2; c.position.set(x + Math.sin(this.yaw) * cp, ty + Math.sin(this.pitch) * d, y + Math.cos(this.yaw) * cp); c.near = Math.max(0.3, d * 0.08); c.far = d * 6 + 200; c.up.set(0, 1, 0); c.lookAt(x, ty, y); c.updateProjectionMatrix(); c.updateMatrixWorld();
   }
-  private ground(c: City, i: number, X: number, Y: number): void {
-    const s = this.s, e = c.elev[i];
-    s.fillStyle = e === SEA ? '#a8c6c2' : e === MUD ? '#d0c19c' : e === RIDGE ? '#d9cfa4' : '#e6e2bd';
-    s.fillRect(X, Y, P, P);
-    if (e === SEA) { if (rnd(i, 1) < 0.35) { const a = X + rnd(i, 2) * 14, b = Y + 5 + rnd(i, 3) * 18; s.strokeStyle = 'rgba(70,110,115,.4)'; s.lineWidth = 1; s.beginPath(); s.moveTo(a, b); s.quadraticCurveTo(a + 4, b - 3, a + 8, b); s.stroke(); } }
-    else if (e === MUD) { s.fillStyle = 'rgba(110,85,50,.35)'; for (let n = 0; n < 4; n++) s.fillRect(X + rnd(i, n) * 26, Y + rnd(i, n + 9) * 26, 1.6, 1.6); }
-    else if (e === RIDGE && c.kind[i] === EMPTY) for (let n = 0; n < 3; n++) { const a = X + 4 + n * 8 + rnd(i, n) * 3, b = Y + 5 + rnd(i, n + 5) * 12; this.line(a, b, a - 2, b + 7, 0.8, 'rgba(100,80,45,.5)'); }
-    if (e !== SEA) for (const [d, x1, y1, x2, y2] of [[1, P, 0, P, P], [-1, 0, 0, 0, P], [W, 0, P, P, P], [-W, 0, 0, P, 0]]) {
-      const j = step(i, d);
-      if (j >= 0 && c.elev[j] === SEA) { const w = rnd(i, d + 80) * 2 - 1; s.strokeStyle = INK; s.lineWidth = 1.8; s.beginPath(); s.moveTo(X + x1, Y + y1); s.quadraticCurveTo(X + (x1 + x2) / 2 + w, Y + (y1 + y2) / 2 + w, X + x2, Y + y2); s.stroke(); }
-    }
-    if (c.wood[i]) for (let n = 0; n < 4; n++) {
-      const a = X + 6 + rnd(i, n + 20) * 16, b = Y + 6 + rnd(i, n + 30) * 16;
-      s.fillStyle = n % 2 ? '#8fae78' : '#7c9d6a'; s.beginPath(); s.arc(a, b, 4.2, 0, 7); s.fill(); s.strokeStyle = 'rgba(50,70,40,.7)'; s.lineWidth = 0.8; s.stroke();
-    }
-  }
-  private road(c: City, i: number, X: number, Y: number): void {
-    const s = this.s, wide = c.kind[i] === AVENUE ? 20 : 12, m = P / 2, h = wide / 2, sea = c.elev[i] === SEA;
-    const open = [1, -1, W, -W].map((d) => { const j = step(i, d); return j >= 0 && isRoad(c.kind[j]); });
-    const part = (g: number) => {
-      s.fillRect(X + m - g, Y + m - g, g * 2, g * 2);
-      if (open[0]) s.fillRect(X + m, Y + m - g, m, g * 2); if (open[1]) s.fillRect(X, Y + m - g, m, g * 2);
-      if (open[2]) s.fillRect(X + m - g, Y + m, g * 2, m); if (open[3]) s.fillRect(X + m - g, Y, g * 2, m);
-    };
-    s.fillStyle = INK; part(h + 1.1); s.fillStyle = sea ? '#c9a878' : '#f4ecd6'; part(h);
-    if (sea) for (let n = 3; n < P; n += 5) if (open[0] || open[1]) this.line(X + n, Y + m - h, X + n, Y + m + h, 0.6); else this.line(X + m - h, Y + n, X + m + h, Y + n, 0.6);
-    else if (wide > 12) { s.fillStyle = '#9cba7f'; for (const [a, b] of [[open[0], 20], [open[1], 4]] as const) if (a) s.fillRect(X + b, Y + m - 1.5, 5, 3); for (const [a, b] of [[open[2], 20], [open[3], 4]] as const) if (a) s.fillRect(X + m - 1.5, Y + b, 3, 5); }
-  }
-  private plot(c: City, i: number, X: number, Y: number): void {
-    const s = this.s, k = c.kind[i], l = c.lvl[i];
-    s.fillStyle = WASH[k]; s.globalAlpha = l ? 0.95 : 0.75; s.fillRect(X + 1, Y + 1, P - 2, P - 2); s.globalAlpha = 1;
-    if (!l) {
-      s.setLineDash([3, 3]); s.strokeStyle = 'rgba(61,58,52,.55)'; s.lineWidth = 0.9; s.strokeRect(X + 2.5, Y + 2.5, P - 5, P - 5); s.setLineDash([]);
-      // A small mark as well as a color, so the kinds can be told apart either way.
-      s.strokeStyle = 'rgba(61,58,52,.6)'; s.lineWidth = 1.2; s.beginPath();
-      if (k === HOMES) { s.moveTo(X + 9, Y + 15); s.lineTo(X + 14, Y + 10); s.lineTo(X + 19, Y + 15); } else if (k === TRADE) s.arc(X + 14, Y + 13, 4, 0, 7); else { s.moveTo(X + 10, Y + 10); s.lineTo(X + 18, Y + 18); s.moveTo(X + 18, Y + 10); s.lineTo(X + 10, Y + 18); }
-      s.stroke(); return;
-    }
-    const col = (n: number) => ROOFS[k][Math.floor(rnd(i, n) * 4)];
-    if (l === 1) { this.roof(X + 5 + rnd(i, 1) * 7, Y + 6 + rnd(i, 2) * 6, 10, 8, col(1)); }
-    else if (l === 2) { this.roof(X + 3, Y + 4 + rnd(i, 1) * 3, 10, 8, col(1)); this.roof(X + 15, Y + 14 + rnd(i, 2) * 3, 10, 8, col(2)); }
-    else if (l === 3) { this.roof(X + 3, Y + 3, 9, 12, col(1)); this.roof(X + 15, Y + 4, 10, 8, col(2)); this.roof(X + 5, Y + 18, 9, 7, col(3)); this.roof(X + 16, Y + 15, 9, 10, col(4)); }
-    else if (l === 4) { this.roof(X + 2.5, Y + 2.5, 23, 8, col(1)); this.roof(X + 2.5, Y + 12, 9, 13, col(1)); this.roof(X + 14, Y + 13, 11.5, 12, col(2)); }
-    else { this.roof(X + 2, Y + 2, 24, 8, col(1)); this.roof(X + 2, Y + 18, 24, 8, col(1)); this.roof(X + 2, Y + 10, 7, 8, col(1)); this.roof(X + 19, Y + 10, 7, 8, col(1)); s.fillStyle = k === HOMES ? '#9cba7f' : '#efe6cc'; s.fillRect(X + 9, Y + 10, 10, 8); }
-    if (k === YARDS && l > 1) { s.fillStyle = '#5c5248'; s.beginPath(); s.arc(X + 22, Y + 6, 2.4, 0, 7); s.fill(); s.stroke(); }
-  }
-  private building(c: City, o: number): void {
-    const s = this.s, b = BUILDINGS[c.type[o]]!, [x, y] = xy(o), X = x * P, Y = y * P, z = b.size * P, m = z / 2, r = z * 0.23;
-    s.fillStyle = b.mark === 'tree' || b.mark === 'note' ? '#c3d3a0' : '#ece3cb'; s.fillRect(X + 1, Y + 1, z - 2, z - 2); s.strokeStyle = INK; s.lineWidth = 1.2; s.strokeRect(X + 1.5, Y + 1.5, z - 3, z - 3);
-    if (b.mark !== 'tree') this.roof(X + z * 0.13, Y + z * 0.16, z * 0.74, z * 0.66, b.roof);
-    s.save(); s.translate(X + m, Y + m); s.strokeStyle = INK; s.fillStyle = '#fbf6e6'; s.lineWidth = Math.max(1.2, z / 28); s.lineCap = 'round';
-    if (b.mark !== 'tree' && b.mark !== 'sails') { s.beginPath(); s.arc(0, 0, r * 1.15, 0, 7); s.fill(); s.stroke(); }
-    s.beginPath();
-    switch (b.mark) {
-      case 'sails': for (let n = 0; n < 4; n++) { s.rotate(Math.PI / 2); s.fillStyle = '#fbf6e6'; s.fillRect(0, 1, 11, 4); s.strokeRect(0, 1, 11, 4); } break;
-      case 'wheel': for (let n = 0; n < 8; n++) { s.moveTo(0, 0); s.lineTo(Math.cos(n * 0.785) * r, Math.sin(n * 0.785) * r); } s.stroke(); break;
-      case 'stack': s.fillStyle = '#4a423b'; s.arc(0, 0, r * 0.6, 0, 7); s.fill(); break;
-      case 'drop': s.fillStyle = '#5d9bb0'; s.moveTo(0, -r * 0.8); s.quadraticCurveTo(r * 1.1, r * 0.6, 0, r * 0.7); s.quadraticCurveTo(-r * 1.1, r * 0.6, 0, -r * 0.8); s.fill(); break;
-      case 'lamp': s.fillStyle = '#e8b83e'; s.arc(0, 0, r * 0.55, 0, 7); s.fill(); s.stroke(); break;
-      case 'bell': s.fillStyle = '#b9543f'; s.arc(0, 0, r * 0.65, Math.PI, 0); s.lineTo(r * 0.8, r * 0.5); s.lineTo(-r * 0.8, r * 0.5); s.closePath(); s.fill(); s.stroke(); break;
-      case 'cross': s.strokeStyle = '#4c8a76'; s.lineWidth *= 2.4; s.moveTo(-r * 0.6, 0); s.lineTo(r * 0.6, 0); s.moveTo(0, -r * 0.6); s.lineTo(0, r * 0.6); s.stroke(); break;
-      case 'book': s.moveTo(0, -r * 0.4); s.lineTo(0, r * 0.5); s.moveTo(0, -r * 0.4); s.quadraticCurveTo(-r * 0.5, -r * 0.8, -r * 0.8, -r * 0.3); s.lineTo(-r * 0.8, r * 0.5); s.lineTo(r * 0.8, r * 0.5); s.lineTo(r * 0.8, -r * 0.3); s.quadraticCurveTo(r * 0.5, -r * 0.8, 0, -r * 0.4); s.stroke(); break;
-      case 'tree': for (const [a, q] of [[-6, -5], [6, -4], [-4, 6], [7, 7]]) { s.beginPath(); s.fillStyle = '#7fa56a'; s.arc(a, q, 4.6, 0, 7); s.fill(); s.stroke(); } break;
-      case 'note': s.arc(-r * 0.2, r * 0.4, r * 0.26, 0, 7); s.moveTo(r * 0.06, r * 0.4); s.lineTo(r * 0.06, -r * 0.7); s.lineTo(r * 0.55, -r * 0.4); s.stroke(); break;
-      case 'anchor': s.moveTo(0, -r * 0.8); s.lineTo(0, r * 0.7); s.moveTo(-r * 0.45, -r * 0.35); s.lineTo(r * 0.45, -r * 0.35); s.moveTo(-r * 0.7, r * 0.15); s.quadraticCurveTo(0, r * 1.2, r * 0.7, r * 0.15); s.stroke(); break;
-    }
-    s.restore();
-  }
-  private tile(c: City, i: number): void {
-    const [x, y] = xy(i), X = x * P, Y = y * P, k = c.kind[i];
-    this.ground(c, i, X, Y);
-    if (isRoad(k)) this.road(c, i, X, Y); else if (isPlot(k)) this.plot(c, i, X, Y);
-    else if (k === WALL) { this.s.fillStyle = '#b3aa98'; this.s.fillRect(X + 3, Y + 3, P - 6, P - 6); this.s.strokeStyle = INK; this.s.lineWidth = 1.2; this.s.strokeRect(X + 3, Y + 3, P - 6, P - 6); this.line(X + 3, Y + P / 2, X + P - 3, Y + P / 2, 0.8); this.line(X + P / 2, Y + 3, X + P / 2, Y + P / 2, 0.8); this.line(X + 9, Y + P / 2, X + 9, Y + P - 3, 0.8); }
-    if (c.flood[i] && c.elev[i] !== SEA) { this.s.fillStyle = 'rgba(95,150,160,.6)'; this.s.fillRect(X, Y, P, P); }
-  }
-  private flush(c: City): void {
-    if (!c.dirty.size) return;
-    const big = new Set<number>();
-    for (const i of c.dirty) { this.tile(c, i); if (c.kind[i] === BUILDING) big.add(c.own[i]); }
-    for (const o of big) { for (const t of c.footprint(o, BUILDINGS[c.type[o]]!.size)!) this.tile(c, t); this.building(c, o); if (c.flood[o]) { const [x, y] = xy(o), z = BUILDINGS[c.type[o]]!.size * P; this.s.fillStyle = 'rgba(95,150,160,.5)'; this.s.fillRect(x * P, y * P, z, z); } }
-    c.dirty.clear();
-  }
-  repaint(c: City): void { this.reset(c); for (let i = 0; i < N; i++) if (c.own[i] === i) this.building(c, i); }
 
+  // ---------- keeping the picture in step with the town
+  reset(_c: City): void { this.carts = []; this.boats = []; this.tintDay = -1; this.stale = this.bare = this.fresh = true; }
+  repaint(c: City): void { c.dirty.clear(); this.elev.fill(255); this.puffs.clear(); this.sparks.clear(); this.reset(c); }
+  private front(c: City, i: number, size: number): number { const [x, y] = xy(i); let best = 0, far = 99; for (const [k, dx, dy] of [[0, 0, 1], [1, 1, 0], [2, 0, -1], [3, -1, 0]]) for (let n = 1; n <= 3; n++) for (let s = 0; s < size; s++) { const a = x + (dx > 0 ? size - 1 + n : dx < 0 ? -n : s), b = y + (dy > 0 ? size - 1 + n : dy < 0 ? -n : s); if (a < 0 || b < 0 || a >= W || b >= H || !isRoad(c.kind[b * W + a])) continue; if (n < far) { far = n; best = k; } } return best; }
+  private place(x: number, y: number, z: number, ry: number, s = 1, sy = s): THREE.Matrix4 { return this.tmp.compose(new V(x, y, z), this.q.setFromAxisAngle(new V(0, 1, 0), ry), new V(s, sy, s)); }
+  private refill(c: City): void {
+    if (this.elev.some((e, i) => e !== c.elev[i])) { this.elev.set(c.elev); this.lift(c); this.bare = true; }
+    const t = this.stage.time, low = this.stage.quality === 'low', mp = this.mapTex.image.data as Uint8Array, so = this.softTex.image.data as Uint8Array, lit = new Float32Array(N * 4), K = this.kit; for (const f of [...this.plots, ...this.towns, K.arm, K.hub, K.wall, K.post, K.lamp]) f.begin(); this.smoking = []; this.fires = []; let floods = 0, cut = 0;
+    for (let i = 0; i < N; i++) {
+      const [x, y] = xy(i), k = c.kind[i], l = c.lvl[i], e = c.elev[i], cx = x + 0.5, cy = y + 0.5; let arms = 0; if (isRoad(k) || k === WALL) [1, -1, W, -W].forEach((d, n) => { const j = step(i, d); if (j >= 0 && (k === WALL ? c.kind[j] === WALL : isRoad(c.kind[j]))) arms |= 1 << n; });
+      mp.set([k, arms, isPlot(k) && l ? 255 : isRoad(k) && e === SEA ? 255 : 0, 0], i * 4); const used = (isPlot(k) && l > 0) || k === BUILDING; so.set([e === MUD ? 255 : e === SEA ? 200 : 0, e === RIDGE ? 255 : 0, used ? 255 : isPlot(k) || k === WALL ? 90 : 0, c.wood[i] ? 255 : 0], i * 4);
+      const sig = k * 4096 + (k === BUILDING ? c.type[i] : l) * 16 + c.wood[i]; if (this.was[i] !== sig) { this.was[i] = sig; cut++; this.born[i] = this.fresh ? -99 : t + rnd(i, 7) * 0.25; } const born = this.born[i]; if (c.flood[i] && e !== SEA) { lit[i * 4 + 3] = 1; floods++; } if (c.fire[i]) this.fires.push(i); const burn = c.fire[i] ? 1 : 0;
+      if (isPlot(k) && l) { const kd = k - HOMES, v = Math.floor(rnd(i, 1) * 3), h = this.heightAt(cx, cy), wc = WALLS[k][Math.floor(rnd(i, 2) * WALLS[k].length)], rc = ROOFS[k][Math.floor(rnd(i, 3) * ROOFS[k].length)]; this.plots[kd * 15 + (l - 1) * 3 + v].put(this.place(cx, h, cy, this.front(c, i, 1) * Math.PI / 2, 0.98), wc, rc, i % 977, c.powered[i] ? 1 : 0.12, born, burn); if (c.powered[i]) { const g = (kd === 1 ? 0.6 : 0.34) * (0.5 + l * 0.12); lit[i * 4] += g; lit[i * 4 + 1] += g; lit[i * 4 + 2] += g; } if (k === YARDS && l > 1 && (l > 2 || i % 2)) this.smoking.push(i); }
+      else if (k === BUILDING && c.own[i] === i) { const b = BUILDINGS[c.type[i]]!, s = b.size, m = s / 2, bx = x + m, by = y + m; let h = this.heightAt(bx, by); if (s > 1) h = Math.max(h, 0.16); const ry = this.front(c, i, s) * Math.PI / 2; this.towns[c.type[i] - 1].put(this.place(bx, h, by, ry), WALLS[HOMES][i % 4], hex(b.roof).multiplyScalar(0.8), i % 977, 1, born, burn); for (const j of c.footprint(i, s)!) for (let a = 0; a < 3; a++) lit[j * 4 + a] += b.mark === 'note' || b.mark === 'lamp' ? 1 : 0.55; if (c.type[i] === 3) this.smoking.push(i); }
+      if (isRoad(k)) { const h = this.heightAt(cx, cy), wide = k === AVENUE ? 1.45 : 1; if (e === SEA) { K.hub.put(this.place(cx, 0, cy, 0, wide, 1)); [0, Math.PI, -Math.PI / 2, Math.PI / 2].forEach((a, n) => { if (arms >> n & 1) { this.place(cx, 0, cy, a); this.tmp.multiply(new THREE.Matrix4().makeScale(1, 1, wide)); K.arm.put(this.tmp); } }); }
+        const many = (arms & 1) + (arms >> 1 & 1) + (arms >> 2 & 1) + (arms >> 3 & 1); if ((x + y) % 2 === 0 || many > 2) { const off = k === AVENUE ? 0.34 : 0.2, ew = (arms & 3) > 0, sd = (x * 7 + y * 3) % 4 < 2 ? 1 : -1; K.lamp.put(this.place(cx + (ew ? (many > 2 ? off * sd : 0) : off * sd), e === SEA ? 0.32 : h, cy + (ew ? off * sd : 0), 0, 1), undefined, undefined, i, 1, -99); for (let a = 0; a < 3; a++) lit[i * 4 + a] += 1; } else for (let a = 0; a < 3; a++) lit[i * 4 + a] += 0.25; }
+      else if (k === WALL) { const h = Math.max(0.05, this.heightAt(cx, cy)); K.post.put(this.place(cx, h, cy, 0), undefined, undefined, 0, 0, born); [0, Math.PI, -Math.PI / 2, Math.PI / 2].forEach((a, n) => { if (arms >> n & 1) K.wall.put(this.place(cx, h, cy, a), undefined, undefined, 0, 0, born); }); }
+    }
+    for (const f of [...this.plots, ...this.towns, K.arm, K.hub, K.wall, K.post, K.lamp]) f.end(); const lt = this.litTex.image.data as Uint8Array; for (let i = 0; i < N; i++) for (let a = 0; a < 4; a++) { let v = lit[i * 4 + a] * (a === 3 ? 1 : 0.62); if (a < 3) for (const d of [1, -1, W, -W]) { const j = step(i, d); if (j >= 0) v += lit[j * 4 + a] * 0.12; } lt[i * 4 + a] = Math.min(255, v * 200 + (a === 3 && v ? 55 : 0)); } this.mapTex.needsUpdate = this.softTex.needsUpdate = this.litTex.needsUpdate = true; this.flood.visible = floods > 0; this.wetWant = floods > 0 ? 1 : 0;
+    if (this.bare || cut) { this.bare = false; for (const n of ['tree0', 'tree1', 'tree2', 'tuft', 'reed']) K[n].begin(); for (let i = 0; i < N; i++) { if (c.kind[i] !== EMPTY || c.elev[i] === SEA) { if (c.kind[i] === AVENUE && c.elev[i] !== SEA && i % 2 === 0) { const [x, y] = xy(i); K.tree1.put(this.place(x + 0.5, this.heightAt(x + 0.5, y + 0.5), y + 0.5, i, 0.62), undefined, undefined, i % 313, 1, 0); } continue; } const [x, y] = xy(i); const spot = (n: number, m = 0.1) => [x + m + rnd(i, n) * (1 - m * 2), y + m + rnd(i, n + 50) * (1 - m * 2)];
+        if (c.wood[i]) for (let n = 0; n < (low ? 3 : 5); n++) { const [a, b] = spot(n), kd = c.elev[i] === RIDGE || (n + i) % 7 === 0 ? 2 : n % 5 === 4 ? 1 : 0; K[`tree${kd}`].put(this.place(a, this.heightAt(a, b), b, rnd(i, n + 9) * 6.28, 0.85 + rnd(i, n + 14) * 0.7), undefined, undefined, i % 313 + n * 0.37, 1, 1); }
+        else { if (rnd(i, 77) < 0.06 && c.elev[i] === MEADOW) { const [a, b] = spot(78); K.tree0.put(this.place(a, this.heightAt(a, b), b, i, 0.7 + rnd(i, 4) * 0.5), undefined, undefined, i % 313, 1, 1); } if (!low) for (let n = 0; n < (this.stage.quality === 'high' ? 7 : 3); n++) { const [a, b] = spot(n + 20, 0), h = this.heightAt(a, b); if (h < 0.07) continue; if (c.elev[i] === MUD) { if (rnd(i, n + 31) < 0.45) K.reed.put(this.place(a, h - 0.01, b, n + i, 0.7 + rnd(i, n) * 0.8), undefined, undefined, i % 313, 2, 0); } else if (rnd(i, n + 41) < 0.75) K.tuft.put(this.place(a, h - 0.01, b, n * 2 + i, 0.7 + rnd(i, n) * 0.9), undefined, undefined, i % 313 + n, 3, 0); } } } for (const n of ['tree0', 'tree1', 'tree2', 'tuft', 'reed']) K[n].end(); }
+    this.fresh = false; this.stage.renderer.shadowMap.needsUpdate = true;
+  }
+  private wetWant = 0;
   private overlay(c: City): void {
-    if (this.tintDay === c.day && this.tintView === this.view) return;
-    this.tintDay = c.day; this.tintView = this.view;
-    const t = this.tint.getContext('2d')!, im = t.createImageData(W, H), v = this.view;
+    if (this.tintDay === c.day && this.tintView === this.view) return; this.tintDay = c.day; this.tintView = this.view; const d = this.tintTex.image.data as Uint8Array, v = this.view; this.stage.shared.uView.value = v ? 1 : 0; if (!v) return;
     for (let i = 0; i < N; i++) {
-      let r = 0, g = 0, b = 0, a = 0; const k = c.kind[i], used = isPlot(k) || k === BUILDING;
-      const heat = (q: number) => { q = Math.max(0, Math.min(1, q)); r = q < 0.5 ? 80 + q * 300 : 225; g = q < 0.5 ? 165 : 165 - (q - 0.5) * 250; b = 75; a = 200; };
-      if (v === 'power' || v === 'water') { if (used) { const on = v === 'power' ? c.powered[i] : c.watered[i]; [r, g, b, a] = on ? (v === 'power' ? [240, 190, 50, 205] : [70, 140, 200, 205]) : [205, 60, 45, 215]; } }
-      else if (v === 'traffic') { if (isRoad(k)) { heat(c.traffic[i] / 1.4); a = 235; } }
-      else if (v === 'smoke') { r = 70; g = 52; b = 48; a = Math.min(225, c.smoke[i] * 5); }
-      else if (v === 'crime') { if (c.lvl[i]) heat(c.crime[i] / 65); }
-      else if (v === 'value') { if (c.elev[i] !== SEA) heat(1 - (c.value[i] - 15) / 65); a *= 0.8; }
-      else if ((SERVICES as string[]).includes(v)) { r = 60; g = 120; b = 150; a = Math.min(190, c.cover[v as Service][i] * 180); }
-      im.data.set([r, g, b, a], i * 4);
-    }
-    t.putImageData(im, 0, 0);
+      let r = 0, g = 0, b = 0, a = 0; const k = c.kind[i], used = isPlot(k) || k === BUILDING, heat = (q: number) => { q = clamp(q, 0, 1); r = q < 0.5 ? 60 + q * 380 : 245; g = q < 0.5 ? 175 : 175 - (q - 0.5) * 300; b = 45; a = 235; };
+      if (v === 'power' || v === 'water') { if (used) [r, g, b, a] = (v === 'power' ? c.powered[i] : c.watered[i]) ? (v === 'power' ? [250, 185, 30, 235] : [40, 130, 225, 235]) : [220, 35, 25, 240]; } else if (v === 'traffic') { if (isRoad(k)) heat(c.traffic[i] / 1.4); } else if (v === 'smoke') { r = 95; g = 45; b = 40; a = Math.min(240, c.smoke[i] * 5); } else if (v === 'crime') { if (c.lvl[i]) heat(c.crime[i] / 65); } else if (v === 'value') { if (c.elev[i] !== SEA) heat(1 - (c.value[i] - 15) / 65); a *= 0.85; } else if ((SERVICES as string[]).includes(v)) { r = 45; g = 140; b = 215; a = Math.min(230, c.cover[v as Service][i] * 230); }
+      d.set([r, g, b, a], i * 4);
+    } this.tintTex.needsUpdate = true;
   }
 
-  draw(c: City, now: number, dt: number, ghost: { tiles: number[]; ok: boolean; size?: number } | null, pick: number, still: boolean): void {
-    this.flush(c);
-    const g = this.g, cv = this.canvas, ratio = Math.min(2, window.devicePixelRatio || 1), cw = cv.clientWidth, ch = cv.clientHeight;
-    if (cv.width !== Math.round(cw * ratio) || cv.height !== Math.round(ch * ratio)) { cv.width = Math.round(cw * ratio); cv.height = Math.round(ch * ratio); }
-    const { x, y, z } = this.cam;
-    g.setTransform(ratio, 0, 0, ratio, 0, 0); g.fillStyle = '#cfc4a4'; g.fillRect(0, 0, cw, ch);
-    g.setTransform(ratio * z, 0, 0, ratio * z, ratio * (cw / 2 - x * z), ratio * (ch / 2 - y * z));
-    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(this.sheet, 0, 0, W, H);
-    g.strokeStyle = INK; g.lineWidth = 0.15; g.strokeRect(-0.2, -0.2, W + 0.4, H + 0.4);
-    if (!still) this.life(c, g, dt);
-    if (this.view) { g.fillStyle = 'rgba(245,238,218,.55)'; g.fillRect(0, 0, W, H); this.overlay(c); g.imageSmoothingEnabled = false; g.drawImage(this.tint, 0, 0, W, H); }
-    for (let i = 0; i < N; i++) {
-      const [a, b] = xy(i);
-      if (c.fire[i]) for (let n = 0; n < 3; n++) { g.fillStyle = ['#d8472b', '#ee8a2c', '#f6cf57'][n]; g.beginPath(); g.arc(a + 0.5 + Math.sin(now / 130 + i + n) * 0.1, b + 0.55 - n * 0.12, 0.42 - n * 0.12 + Math.sin(now / 90 + n * 2 + i) * 0.04, 0, 7); g.fill(); }
-      const smoky = !this.view && ((c.own[i] === i && c.type[i] === 3) || (c.kind[i] === YARDS && c.lvl[i] > 3 && i % 3 === 0));
-      if (smoky && z > 9) for (let n = 0; n < 3; n++) { const t = (now / 2600 + n / 3 + rnd(i, 1)) % 1; g.fillStyle = `rgba(85,75,70,${0.35 * (1 - t)})`; g.beginPath(); g.arc(a + 0.9 + t * 0.9, b + 0.4 - t * 1.1, 0.12 + t * 0.35, 0, 7); g.fill(); }
-      if (!this.view && z > 13 && isPlot(c.kind[i]) && c.net[i] >= 0 && !c.powered[i] && now % 1400 < 900) { g.fillStyle = '#c23a2c'; g.beginPath(); g.moveTo(a + 0.55, b + 0.2); g.lineTo(a + 0.32, b + 0.55); g.lineTo(a + 0.48, b + 0.55); g.lineTo(a + 0.42, b + 0.82); g.lineTo(a + 0.7, b + 0.45); g.lineTo(a + 0.53, b + 0.45); g.fill(); }
-    }
-    if (ghost) for (const i of ghost.tiles) { const [a, b] = xy(i), q = ghost.size ?? 1; g.fillStyle = ghost.ok ? 'rgba(60,130,110,.45)' : 'rgba(195,60,45,.45)'; g.fillRect(a, b, q, q); }
-    if (pick >= 0) { const o = c.own[pick] >= 0 ? c.own[pick] : pick, [a, b] = xy(o), q = c.own[pick] >= 0 ? BUILDINGS[c.type[pick]]!.size : 1; g.strokeStyle = '#c23a2c'; g.lineWidth = 0.12; g.strokeRect(a, b, q, q); }
-    if (c.fog) { g.setTransform(ratio, 0, 0, ratio, 0, 0); g.fillStyle = `rgba(228,230,224,${Math.min(0.5, c.fog / 14)})`; g.fillRect(0, 0, cw, ch); }
+  // ---------- light, seasons and weather
+  private weather(c: City, dt: number): void {
+    const S = this.stage, sh = S.shared, ease = 1 - Math.exp(-dt * 0.8), m = c.day < 75 ? 3.2 : (c.day / DAYS) % 12, bump = (a: number) => { let d = Math.abs(m - a); d = Math.min(d, 12 - d); return smooth(2.6, 0.7, d); }; const w = [bump(3.5), bump(6.6), bump(9.6), bump(0.6)], sum = w[0] + w[1] + w[2] + w[3]; const s = this.season; s.x += (w[0] / sum - s.x) * ease; s.y += (w[1] / sum - s.y) * ease; s.z += (w[2] / sum - s.z) * ease; s.w += (w[3] / sum - s.w) * ease; let dw = Math.abs(m - 0.5); dw = Math.min(dw, 12 - dw); this.snow += (smooth(1.9, 1.1, dw) * 0.72 - this.snow) * ease; this.wet += (this.wetWant - this.wet) * ease; this.haze += ((c.fog ? 1 : 0) - this.haze) * ease * 0.6;
+    if (this.nights) this.hour = (this.hour + dt / 210) % 1; else this.hour += (0.4 - this.hour) * Math.min(1, dt * 2); const h = this.hour, day = smooth(0.17, 0.3, h) * smooth(0.83, 0.7, h), low = day * (1 - smooth(0.24, 0.4, h) * smooth(0.76, 0.6, h)), night = this.view ? 0 : 1 - day;
+    const lookDay = this.view ? 1 : day, gold = this.view ? 0 : low; const az = -0.95 + (h - 0.5) * 2.2, el = 0.42 + 0.62 * Math.sin(clamp((h - 0.2) / 0.6, 0, 1) * Math.PI), dir = new V(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)); if (night > 0.5) dir.set(0.55, 0.75, -0.2).normalize();
+    const mix = (a: number, b: number, t: number) => hex(a).lerp(hex(b), t), grim = Math.max(this.wet * 0.6, this.haze * 0.55); S.sun.color.copy(mix(0xfff0d8, 0xff9a4e, gold)); if (night > 0.5) S.sun.color.set(0x8fb0ff); S.sun.intensity = (night > 0.5 ? 0.85 * smooth(0.5, 0.95, night) : 3.5 * smooth(0.5, 0.95, lookDay)) * (1 - grim); S.hemi.color.copy(mix(0x27407a, 0xcfe4ff, lookDay)); S.hemi.groundColor.copy(mix(0x141a2a, 0x8a7a58, lookDay)); S.hemi.intensity = 0.5 + 0.55 * lookDay; sh.uNight.value = this.view ? 0 : smooth(0.35, 0.9, night) + grim * 0.35 * (1 - night); sh.uSnow.value = this.snow; sh.uWet.value = this.wet;
+    const top = mix(0x0c1530, 0x8fbfdc, lookDay).lerp(hex(0x9a86a8), gold * 0.5), hz = mix(0x24304f, 0xe4e4d6, lookDay).lerp(hex(0xffb27a), gold * 0.75).lerp(hex(lookDay > 0.5 ? 0x8b969b : 0x222a38), grim); const u = (this.sky.material as THREE.ShaderMaterial).uniforms; u.uTop.value.copy(top.lerp(hz, grim * 0.8)); u.uLow.value.copy(hz); u.uAspect.value = S.w / S.h;
+    const d = S.cam.position.distanceTo(new V(this.cam.x, 0.2, this.cam.y)), fog = S.scene.fog as THREE.Fog; fog.color.copy(hz); fog.near = d * (1.05 - this.haze * 0.75); fog.far = d * (4.2 - this.haze * 2.35); S.renderer.toneMappingExposure = 0.96 + night * 0.25; if (Math.abs(this.envAt - (lookDay * 3 + gold + grim * 2)) > 0.12 || this.envAt < 0) { this.envAt = lookDay * 3 + gold + grim * 2; S.light(top.clone().multiplyScalar(0.95), hz.clone().multiplyScalar(0.9), mix(0x0a0d14, 0x4c4632, lookDay), S.sun.color.clone().multiplyScalar(night > 0.5 ? 1.5 : 7 * (1 - grim)), dir); }
+    const span = clamp(S.h / this.cam.z * 0.85 + 3, 7, 52), sun = S.sun, sc = sun.shadow.camera, tx = Math.round(this.cam.x / span * 24) * span / 24, tz = Math.round((this.cam.y - Math.cos(this.yaw) * span * 0.12) / span * 24) * span / 24; sun.position.set(tx, 0, tz).addScaledVector(dir, 90); sun.target.position.set(tx, 0, tz); if (sc.right !== span) { sc.left = -span * Math.max(1, S.w / S.h * 0.75); sc.right = -sc.left; sc.top = span; sc.bottom = -span; sc.near = 10; sc.far = 190; sc.updateProjectionMatrix(); } sun.shadow.normalBias = span * 0.0016; S.lens.uniforms.uBlur.value = S.quality === 'high' && !this.view ? 0.75 * smooth(14, 40, this.cam.z) : 0; S.lens.uniforms.uDark.value = 0.34; S.lens.uniforms.uSat.value = 1.14; S.lens.uniforms.uLow.value.set(night > 0.5 ? 0x9fb4ff : 0xf0f2ff); S.lens.uniforms.uHigh.value.set(0xfffaf0);
+    this.rain.visible = this.wet > 0.05; if (this.rain.visible) { (this.rain.material as THREE.ShaderMaterial).uniforms.uA.value = this.wet; const r = d * 0.35; this.rain.scale.set(r, r * 1.3, r); this.rain.position.set(this.cam.x, 0, this.cam.y); }
+    this.puffs.mat.uniforms.uSun.value.copy(mix(0x2a3350, 0xffffff, lookDay)).lerp(hex(0xffb27a), gold * 0.4); this.puffs.mat.uniforms.uShade.value.copy(mix(0x0f1424, 0x7d8796, lookDay));
   }
-  private life(c: City, g: CanvasRenderingContext2D, dt: number): void {
-    if (this.view) return;
-    const want = Math.min(110, Math.floor(c.pop / 60));
-    for (let n = 0; n < 6 && this.carts.length < want; n++) { const i = Math.floor(Math.random() * N); if (isRoad(c.kind[i]) && c.traffic[i] > 0.05) this.carts.push({ i, j: i, t: 1, c: ['#8c3f32', '#33576b', '#6a5a2f', '#3d3a34'][n % 4] }); }
+
+  draw(c: City, now: number, dt: number, ghost: { tiles: number[]; ok: boolean; size?: number; type?: number } | null, pick: number, still: boolean): void {
+    const S = this.stage; this.yaw += (this.turn - this.yaw) * Math.min(1, dt * 7); this.aim(); if (c.dirty.size) { c.dirty.clear(); this.stale = true; } const at = performance.now(); if ((this.stale && at - this.built > 90) || c.day !== this.seenDay && at - this.built > 700) { this.stale = false; this.built = at; this.seenDay = c.day; this.refill(c); } this.overlay(c); this.weather(c, dt); this.life(c, still ? 0 : dt, now / 1000, dt);
+    const T = this.ghostTiles; T.count = 0; if (this.ghostModel) this.ghostModel.visible = false; if (ghost) { const s = ghost.size ?? 1, col = ghost.ok ? 0x5fe0ae : 0xff5a40; this.ghostMat.color.set(col).multiplyScalar(0.55); this.ghostMat.emissive.set(col).multiplyScalar(0.1); for (const i of ghost.tiles.slice(0, 5000)) { const [x, y] = xy(i), h = Math.max(0.03, this.heightAt(x + s / 2, y + s / 2)); T.setMatrixAt(T.count++, this.place(x + s / 2, h + 0.04, y + s / 2, 0, s, 1)); if (ghost.type && ghost.tiles.length === 1) { if (this.ghostType !== ghost.type) { this.ghostType = ghost.type; if (this.ghostModel) { this.ghosts.remove(this.ghostModel); this.ghostModel.geometry.dispose(); } this.ghostModel = new THREE.Mesh(M.townModel(ghost.type), this.ghostMat); this.ghosts.add(this.ghostModel); } this.ghostModel!.visible = true; this.ghostModel!.position.set(x + s / 2, Math.max(h, 0.12), y + s / 2); this.ghostModel!.rotation.y = this.front(c, i, s) * Math.PI / 2; } } T.instanceMatrix.needsUpdate = true; }
+    this.ring.visible = pick >= 0; if (pick >= 0) { const o = c.own[pick] >= 0 ? c.own[pick] : pick, [x, y] = xy(o), s = c.own[pick] >= 0 ? BUILDINGS[c.type[pick]]!.size : 1; this.ring.position.set(x + s / 2, Math.max(0.02, this.heightAt(x + s / 2, y + s / 2)) + 0.03, y + s / 2); this.ring.scale.set(s * 1.06, 1, s * 1.06); (this.ring.material as THREE.MeshBasicMaterial).opacity = 0.75 + Math.sin(now / 220) * 0.25; }
+    const px = S.px; this.puffs.step(dt, px); this.sparks.step(dt, px); S.draw(dt);
+  }
+  private seenDay = -1;
+  private life(c: City, dt: number, now: number, real: number): void {
+    const K = this.kit, night = this.stage.shared.uNight.value as number, close = this.cam.z > 11; for (const n of ['cart', 'folk', 'boat', 'ship', 'rotor', 'wheel', 'gull']) K[n].begin();
+    const want = close ? Math.min(this.stage.quality === 'low' ? 90 : 260, Math.floor(c.pop / 22)) : Math.min(80, Math.floor(c.pop / 60)); for (let n = 0; n < 14 && this.carts.length < want; n++) { const i = Math.floor(Math.random() * N); if (isRoad(c.kind[i]) && c.traffic[i] > 0.03) { const walk = Math.random() < 0.62; this.carts.push({ i, j: i, t: 1, c: COATS[n % COATS.length], walk, side: Math.random() < 0.5 ? 1 : -1 }); } }
     this.carts = this.carts.filter((k) => {
-      k.t += dt * 1.6 / (1 + Math.max(0, c.traffic[k.i] - 0.6));
-      if (k.t >= 1) {
-        const from = k.i; k.i = k.j; k.t = 0;
-        const next = [1, -1, W, -W].map((d) => step(k.i, d)).filter((j) => j >= 0 && isRoad(c.kind[j]) && j !== from);
-        k.j = next.length ? next[Math.floor(Math.random() * next.length)] : from;
-        if (!isRoad(c.kind[k.i]) || !isRoad(c.kind[k.j]) || Math.random() < 0.02 || this.carts.length > want + 5) return false;
-      }
-      const [a, b] = xy(k.i), [p, q] = xy(k.j), dx = p - a, dy = q - b, X = a + dx * k.t + 0.5 - dy * 0.11, Y = b + dy * k.t + 0.5 + dx * 0.11;
-      g.fillStyle = k.c; if (dx) g.fillRect(X - 0.13, Y - 0.07, 0.26, 0.14); else g.fillRect(X - 0.07, Y - 0.13, 0.14, 0.26);
-      return true;
+      k.t += dt * (k.walk ? 0.42 : 1.15) / (1 + Math.max(0, c.traffic[k.i] - 0.6) * (k.walk ? 0 : 1)); if (k.t >= 1) { const from = k.i; k.i = k.j; k.t = 0; const next = [1, -1, W, -W].map((d) => step(k.i, d)).filter((j) => j >= 0 && isRoad(c.kind[j]) && j !== from); k.j = next.length ? next[Math.floor(Math.random() * next.length)] : from; if (!isRoad(c.kind[k.i]) || !isRoad(c.kind[k.j]) || Math.random() < 0.02 || this.carts.length > want + 9) return false; }
+      const [a, b] = xy(k.i), [p, q] = xy(k.j), dx = p - a, dy = q - b, av = c.kind[k.i] === AVENUE, off = (k.walk ? (av ? 0.33 : 0.185) * k.side : av ? 0.17 : 0.075), X = a + dx * k.t + 0.5 - dy * off, Y = b + dy * k.t + 0.5 + dx * off, sea = c.elev[Y < 0 ? 0 : Math.floor(Y) * W + Math.floor(X)] === SEA; K[k.walk ? 'folk' : 'cart'].put(this.place(X, (sea ? 0.33 : Math.max(this.heightAt(X, Y), 0)) + (k.walk ? Math.abs(Math.sin(now * 9 + a)) * 0.007 : 0), Y, Math.atan2(-dy, dx), k.walk ? 1.15 : 1.1), k.c, HULLS[a % 4], 0, 1, -99); return true;
     });
-    const fleet = c.fog ? 0 : 3 + Math.min(6, Math.floor(c.exports / 200));
-    for (let n = 0; n < 8 && this.boats.length < fleet; n++) { const i = Math.floor(Math.random() * N); if (c.elev[i] === SEA && c.kind[i] === EMPTY) { const [a, b] = xy(i); this.boats.push({ x: a + 0.5, y: b + 0.5, a: Math.random() * 6 }); } }
-    if (this.boats.length > fleet) this.boats.length = fleet;
-    for (const b of this.boats) {
-      const X = b.x + Math.cos(b.a) * dt * 0.5, Y = b.y + Math.sin(b.a) * dt * 0.5, L = Math.floor(b.y + Math.sin(b.a) * 0.7) * W + Math.floor(b.x + Math.cos(b.a) * 0.7);
-      if (X > 0.7 && Y > 0.7 && X < W - 0.7 && Y < H - 0.7 && c.elev[L] === SEA && c.kind[L] !== LANE && c.kind[L] !== AVENUE) { b.x = X; b.y = Y; b.a += (Math.random() - 0.5) * dt; } else b.a += dt * 2;
-      g.save(); g.translate(b.x, b.y); g.rotate(b.a); g.fillStyle = '#7a5637'; g.strokeStyle = INK; g.lineWidth = 0.04;
-      g.beginPath(); g.moveTo(0.42, 0); g.quadraticCurveTo(0.1, 0.24, -0.35, 0.14); g.lineTo(-0.35, -0.14); g.quadraticCurveTo(0.1, -0.24, 0.42, 0); g.fill(); g.stroke();
-      g.fillStyle = '#f7f0dc'; g.beginPath(); g.moveTo(0.12, -0.32); g.quadraticCurveTo(0.3, 0, 0.12, 0.32); g.lineTo(0.02, 0); g.fill(); g.stroke(); g.restore();
-    }
+    const fleet = c.fog ? 0 : 4 + Math.min(9, Math.floor(c.exports / 160)); for (let n = 0; n < 12 && this.boats.length < fleet; n++) { const i = Math.floor(Math.random() * N); if (c.elev[i] === SEA && c.kind[i] === EMPTY) { const [a, b] = xy(i); this.boats.push({ x: a + 0.5, y: b + 0.5, a: Math.random() * 6, big: n % 3 === 0, c: HULLS[Math.floor(Math.random() * 4)], c2: COATS[Math.floor(Math.random() * 6)] }); } } if (this.boats.length > fleet) this.boats.length = fleet;
+    for (const b of this.boats) { const see = (r: number, l: number) => { const x = b.x + Math.cos(b.a + r) * l, y = b.y + Math.sin(b.a + r) * l, i = Math.floor(y) * W + Math.floor(x); return x > 0.4 && y > 0.4 && x < W - 0.4 && y < H - 0.4 && c.elev[i] === SEA && !isRoad(c.kind[i]) && this.heightAt(x, y) < -0.08; }; if (see(0, 0.95)) { b.x += Math.cos(b.a) * dt * 0.32; b.y += Math.sin(b.a) * dt * 0.32; const l = see(0.7, 1.2), r = see(-0.7, 1.2); b.a += l && !r ? dt * 0.5 : r && !l ? -dt * 0.5 : (Math.sin(now * 0.3 + b.c.r * 40) * 0.15) * dt; } else b.a += dt * 0.9; this.place(b.x, Math.sin(now * 1.3 + b.x) * 0.008 - 0.008, b.y, -b.a, b.big ? 1.15 : 1); this.tmp.multiply(new THREE.Matrix4().makeRotationX(Math.sin(now * 1.1 + b.y) * 0.05 + 0.07)); K[b.big ? 'ship' : 'boat'].put(this.tmp, b.c, b.c2, 0, 1, -99); if (dt && close && Math.random() < dt * 5) this.puffs.add({ x: b.x - Math.cos(b.a) * 0.25, y: 0.01, z: b.y - Math.sin(b.a) * 0.25, life: 1.6, size: 0.12, grow: 1.6, c: hex(0xe6f1ef), alpha: 0.22 }); }
+    for (let i = 0; i < N; i++) if (c.own[i] === i && c.type[i] < 3) { const [x, y] = xy(i), ry = this.front(c, i, BUILDINGS[c.type[i]]!.size) * Math.PI / 2, go = c.flood[i] || c.fire[i] ? 0 : 1; if (c.type[i] === 1) { this.place(x + 0.5, this.heightAt(x + 0.5, y + 0.5), y + 0.5, ry); this.tmp.multiply(new THREE.Matrix4().makeTranslation(0, 0.73, 0.27)).multiply(new THREE.Matrix4().makeRotationZ(now * 1.1 * go + i)); K.rotor.put(this.tmp, undefined, undefined, 0, 1, this.born[i]); } else { this.place(x + 1, Math.max(0.16, this.heightAt(x + 1, y + 1)), y + 1, ry); this.tmp.multiply(new THREE.Matrix4().makeTranslation(0.6, 0.26, 0.65)).multiply(new THREE.Matrix4().makeRotationZ(-now * 0.8 * go)); K.wheel.put(this.tmp, undefined, undefined, 0, 1, this.born[i]); } }
+    if (!c.fog) for (let g = 0; g < 14; g++) { const a = now * (0.16 + (g % 5) * 0.02) + g * 2.3, r = 2.2 + (g % 4) * 0.9, cx = ((g * 17.3 + now * 0.22) % (W + 12)) - 6, cy = (g * 29.7) % H; this.place(cx + Math.cos(a) * r, 2.1 + Math.sin(a * 2 + g) * 0.4 + (g % 3) * 0.5, cy + Math.sin(a) * r, -a - Math.PI / 2, 1.5); this.tmp.multiply(new THREE.Matrix4().makeRotationX(0.35)); this.tmp.multiply(new THREE.Matrix4().makeScale(1, 1, 0.75 + 0.3 * Math.abs(Math.sin(now * 5 + g)))); K.gull.put(this.tmp, undefined, undefined, 0, 1, -99); }
+    for (const n of ['cart', 'folk', 'boat', 'ship', 'rotor', 'wheel', 'gull']) K[n].end();
+    // Chimneys, fires, and the sign that a plot has no power.
+    this.emit += real; if (this.emit > 0.1) { const el = this.emit; this.emit = 0; const wide = this.stage.h / this.cam.z * 1.3, by = (i: number) => { const [x, y] = xy(i); return Math.abs(x - this.cam.x) < wide * this.stage.w / this.stage.h && Math.abs(y - this.cam.y) < wide; }; if (dt) for (const i of this.smoking) { if (!by(i)) continue; const [x, y] = xy(i), peat = c.type[i] === 3 && c.own[i] === i, s = peat ? 1 : 0.5; if (Math.random() > el * (peat ? 9 : 2.2)) continue; const ry = this.front(c, i, peat ? 2 : 1) * Math.PI / 2, lx = peat ? (Math.random() < 0.5 ? 0.7 : 0.28) : 0.32, lz = peat ? -0.67 : -0.27, X = x + s + lx * Math.cos(ry) + lz * Math.sin(ry), Y = y + s - lx * Math.sin(ry) + lz * Math.cos(ry); this.puffs.add({ x: X, y: this.heightAt(X, Y) + (peat ? 1.85 : 0.5 + c.lvl[i] * 0.12), z: Y, vx: 0.13 + Math.random() * 0.05, vy: 0.24, vz: 0.03, life: peat ? 5.5 : 3.6, size: peat ? 0.3 : 0.14, grow: 3.2, c: hex(peat ? 0x6b6460 : 0xb9b2aa), alpha: peat ? 0.6 : 0.34, spin: 0.3 }); }
+      for (const i of this.fires) { if (!by(i)) continue; const [x, y] = xy(i), h = this.heightAt(x + 0.5, y + 0.5) + 0.1; for (let n = 0; n < 3; n++) this.puffs.add({ x: x + 0.2 + Math.random() * 0.6, y: h + Math.random() * 0.35, z: y + 0.2 + Math.random() * 0.6, vx: 0.05, vy: 0.4 + Math.random() * 0.3, life: 0.8 + Math.random() * 0.4, size: 0.34, grow: 0.5, c: hex(0x2b2624), alpha: 0.9, heat: 1.3 }); this.puffs.add({ x: x + 0.5, y: h + 0.6, z: y + 0.5, vx: 0.18, vy: 0.5, life: 3.6, size: 0.4, grow: 2.6, c: hex(0x3a3532), alpha: 0.6 }); this.sparks.add({ x: x + 0.3 + Math.random() * 0.4, y: h + 0.3, z: y + 0.3 + Math.random() * 0.4, vx: (Math.random() - 0.3) * 0.5, vy: 0.8 + Math.random() * 0.6, life: 1.1, size: 0.045, c: hex(0xff8a2a) }); this.sparks.add({ x: x + 0.5, y: h + 0.3, z: y + 0.5, life: 0.35, size: 2.2, c: hex(0xff5a14), alpha: 0.16 }); }
+      if (dt && night > 0.5 && this.cam.z > 24) for (let n = 0; n < 1; n++) { const x = this.cam.x + (Math.random() - 0.5) * 14, y = this.cam.y + (Math.random() - 0.5) * 9; if (x > 0 && y > 0 && x < W && y < H && c.elev[Math.floor(y) * W + Math.floor(x)] === MEADOW && this.season.y > 0.3) this.sparks.add({ x, y: this.heightAt(x, y) + 0.15, z: y, vx: 0.05, vy: 0.03, vz: 0.05, life: 3, size: 0.05, c: hex(0xb8ff6a), alpha: 0.7 }); } }
+    const B = this.bolts; B.count = 0; if (!this.view && this.cam.z > 13 && now % 1.4 < 0.95) { this.q.copy(this.stage.cam.quaternion); for (let i = 0; i < N && B.count < 1200; i++) if (isPlot(c.kind[i]) && c.net[i] >= 0 && !c.powered[i]) { const [x, y] = xy(i); B.setMatrixAt(B.count++, this.tmp.compose(new V(x + 0.5, this.heightAt(x + 0.5, y + 0.5) + 0.35 + c.lvl[i] * 0.16, y + 0.5), this.q, new V(0.75, 0.75, 0.75))); } B.instanceMatrix.needsUpdate = true; }
   }
 }
+void LANE;

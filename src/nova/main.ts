@@ -4,7 +4,8 @@ import { DIFFS, Diff } from './ai';
 import { CAPS, MapSize, SIZES, STYLES, SkirmishOpts, advance, newSkirmish } from './game';
 import { MapStyle } from './map';
 import { MISSIONS, Mission, missionOf, newMission, objText } from './missions';
-import { Quality, Renderer, View, icon } from './render';
+import { Quality, Renderer, View, icon, lean, prepIcons, toScreen as project, toWorld as unproject } from './render';
+import { Showcase } from './showcase';
 import {
   Bld, Ent, RALLY_CD, State, Unit, bMaxHp, buildWhy, cmdAbility, cmdBuild, cmdCancel, cmdCancelBuild, cmdHold, cmdMove, cmdRally,
   cmdResearch, cmdReturn, cmdSmart, cmdStop, cmdTrain, entAt, maxHp, placeOk, rad, supply, teamAlive, techWhy, trainWhy,
@@ -16,19 +17,27 @@ import * as sim from './sim';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('view');
 const mini = $<HTMLCanvasElement>('mini');
-const R = new Renderer(canvas, mini);
+const R = new Renderer(canvas, $<HTMLCanvasElement>('hud'), mini);
 
 // ---------- graphics quality ----------
 const GFX_KEY = 'novafrontier.gfx';
+const GFX_NAMES: Record<Quality, string> = { low: 'Low', medium: 'Medium', high: 'High' };
 function setGfx(q: Quality, save: boolean) {
-  R.quality = q;
-  if (save) localStorage.setItem(GFX_KEY, q);
-  $('p-gfx').textContent = `✨ Graphics: ${q === 'high' ? 'High' : 'Low'}`;
+  R.stage.setQuality(q);
+  if (save) { localStorage.setItem(GFX_KEY, q); R.stage.auto = false; }
+  $('p-gfx').textContent = `✨ Graphics: ${GFX_NAMES[q]}`;
 }
-setGfx((localStorage.getItem(GFX_KEY) as Quality | null) ?? 'high', false);
-$('p-gfx').addEventListener('click', () => setGfx(R.quality === 'high' ? 'low' : 'high', true));
-/** Frame timing for the first few seconds of a game, to drop to Low on a slow device. */
-const perf = { t: 0, n: 0, done: false };
+{
+  const q = localStorage.getItem(GFX_KEY) as Quality | null;
+  // Until the player picks a setting, a device that can't keep up is turned down by itself.
+  R.stage.auto = !q;
+  setGfx(q && q in GFX_NAMES ? q : window.innerWidth < 760 ? 'medium' : 'high', false);
+}
+R.stage.onQuality = (q) => {
+  setGfx(q, false);
+  if (s) say(`Graphics set to ${GFX_NAMES[q]} to keep things smooth (change it in the pause menu)`, '', 4);
+};
+$('p-gfx').addEventListener('click', () => setGfx(R.quality === 'high' ? 'medium' : R.quality === 'medium' ? 'low' : 'high', true));
 
 // ---------- saved progress ----------
 interface Camp { won: string[]; heroXp: number }
@@ -98,8 +107,8 @@ function centerOn(x: number, y: number) {
   view.cam.y = y - view.h / view.cam.z / 2;
   clampCam();
 }
-const toWorld = (sx: number, sy: number) => ({ x: view.cam.x + sx / view.cam.z, y: view.cam.y + sy / view.cam.z });
-const toScreen = (wx: number, wy: number) => ({ x: (wx - view.cam.x) * view.cam.z, y: (wy - view.cam.y) * view.cam.z });
+const toWorld = (sx: number, sy: number) => unproject(view, sx, sy);
+const toScreen = (wx: number, wy: number) => project(view, wx, wy);
 
 function startGame(st: State, how: NonNullable<typeof started>) {
   s = st;
@@ -121,14 +130,14 @@ function startGame(st: State, how: NonNullable<typeof started>) {
   $('end').hidden = true;
   $('pause').hidden = true;
   $('game').hidden = false;
+  for (const p of st.players) prepIcons(p.color);
   layout();
-  view.cam.z = window.innerWidth < 760 ? 0.8 : 1;
+  view.cam.z = window.innerWidth < 760 ? 0.95 : 1.25;
   const home = st.blds.find((b) => b.team === PLAYER) ?? st.units.find((u) => u.team === PLAYER);
   if (home) centerOn(home.x, home.y);
   // No base yet: start with the whole party picked.
   if (!st.blds.some((b) => b.team === PLAYER)) for (const u of st.units) if (u.team === PLAYER) view.sel.add(u.id);
   infoKey = cmdKey = groupKey = '';
-  perf.t = 0; perf.n = 0; perf.done = !!localStorage.getItem(GFX_KEY) || R.quality === 'low';
   msgsEl.innerHTML = '';
   objEl.classList.toggle('min', window.innerWidth < 600 || window.innerHeight < 520);
   if (how.kind === 'mission') say(`${how.m.icon} ${how.m.title}: ${how.m.goal}`, 'gold', 6);
@@ -608,10 +617,12 @@ function toMenu() {
   $('pause').hidden = true;
   $('brief').hidden = true;
   $('menu').hidden = false;
+  view.sel.clear();
   renderMenu();
 }
 
 // ---------- the loop ----------
+const showcase = new Showcase();
 const keysDown = new Set<string>();
 let mouse = { x: -1, y: -1, inside: false };
 function frame(now: number) {
@@ -626,15 +637,6 @@ function frame(now: number) {
       handleEvents();
     }
     if (s.over && !endShown) showEnd();
-    // A device that can't keep up with the effects gets Low graphics (unless the player picked a setting).
-    if (!perf.done && !paused && document.visibilityState === 'visible') {
-      perf.t += dt;
-      perf.n++;
-      if (perf.t > 6) {
-        perf.done = true;
-        if (perf.n / perf.t < 34) { setGfx('low', false); say('Graphics set to Low to keep things smooth (change it in the pause menu)', '', 4); }
-      }
-    }
     // Looking around: arrow keys and the screen edge.
     const pan = (900 * dt) / view.cam.z;
     let dx = 0, dy = 0;
@@ -664,7 +666,7 @@ function frame(now: number) {
     R.drawMini(s, view);
     uiTimer -= dt;
     if (uiTimer <= 0) { uiTimer = 0.12; renderTop(); renderInfo(); renderCmds(); renderGroups(); }
-  }
+  } else showcase.draw(R, dt);
   requestAnimationFrame(frame);
 }
 let uiTimer = 0;
@@ -741,10 +743,10 @@ canvas.addEventListener('pointermove', (e) => {
       const d = Math.hypot(a.x - b.x, a.y - b.y);
       const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
       const before = toWorld(mx, my);
-      view.cam.z = Math.max(0.5, Math.min(1.7, pinch.z * (d / pinch.d)));
+      view.cam.z = Math.max(0.5, Math.min(2.3, pinch.z * (d / pinch.d)));
       const after = toWorld(mx, my);
       view.cam.x += before.x - after.x + (pinch.mx - mx) / view.cam.z;
-      view.cam.y += before.y - after.y + (pinch.my - my) / view.cam.z;
+      view.cam.y += before.y - after.y + (pinch.my - my) / view.cam.z / lean(view.cam.z);
       pinch.mx = mx; pinch.my = my;
       clampCam();
       return;
@@ -763,7 +765,7 @@ canvas.addEventListener('pointermove', (e) => {
       dragging = true;
       if (longPress) { clearTimeout(longPress); longPress = null; }
       view.cam.x = down.cx - (e.offsetX - down.x) / view.cam.z;
-      view.cam.y = down.cy - (e.offsetY - down.y) / view.cam.z;
+      view.cam.y = down.cy - (e.offsetY - down.y) / view.cam.z / lean(view.cam.z);
       clampCam();
     }
     return;
@@ -815,7 +817,7 @@ canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
   if (!s) return;
   const before = toWorld(e.offsetX, e.offsetY);
-  view.cam.z = Math.max(0.5, Math.min(1.7, view.cam.z * (e.deltaY < 0 ? 1.12 : 1 / 1.12)));
+  view.cam.z = Math.max(0.5, Math.min(2.3, view.cam.z * (e.deltaY < 0 ? 1.12 : 1 / 1.12)));
   const after = toWorld(e.offsetX, e.offsetY);
   view.cam.x += before.x - after.x;
   view.cam.y += before.y - after.y;

@@ -389,6 +389,7 @@ function progressBody(): string {
 // ── Main menu ──────────────────────────────────────────────────
 
 function showMenu(): void {
+  if (!inBattle) abandonBattle(); // clear the last battle away, so the menu floats over open sky
   const run = loadRun();
   // A finished campaign whose results haven't been seen yet: show them (and award its Renown) first.
   if (mode === 'campaign' && run && (run.status === 'won' || run.status === 'lost')) return showRunEnd(run);
