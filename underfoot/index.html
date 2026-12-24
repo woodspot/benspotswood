@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#1d130c" />
+  <meta name="description" content="Raise an ant colony: dig a nest, call your ants with scent, fight off raids and floods, and send your princesses into the sky." />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Underfoot" />
+  <title>Underfoot</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/src/underfoot/style.css" />
+</head>
+<body class="title">
+  <canvas id="view" aria-label="The colony"></canvas>
+  <div id="tags"></div>
+  <header id="top">
+    <button id="menu" class="round" aria-label="Menu"></button>
+    <button id="stats" aria-label="Colony"></button>
+    <div id="sky"><i id="orb"></i><b id="day"></b></div>
+    <div id="speed"></div>
+  </header>
+  <button id="goal" hidden></button>
+  <div id="toasts" role="status"></div>
+  <div id="banner" hidden></div>
+  <button id="flip" class="round" aria-label="Nest or meadow"></button>
+  <div id="card" hidden></div>
+  <div id="tray" hidden></div>
+  <div id="hint" hidden></div>
+  <nav id="tools"></nav>
+  <button id="picks" hidden></button>
+  <div id="sheet" hidden><div id="page"></div></div>
+  <div id="fade"></div>
+  <script type="module" src="/src/underfoot/main.ts"></script>
+</body>
+</html>

@@ -16,6 +16,8 @@
     "vitest": "^5.1.1"
   },
   "dependencies": {
-    "cesium": "^1.148.1"
+    "@types/three": "^0.188.0",
+    "cesium": "^1.148.1",
+    "three": "^0.188.0"
   }
 }
