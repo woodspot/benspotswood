@@ -1,0 +1,301 @@
+// Gridhaven: the page. Tools, touch and mouse, the ledger and other sheets, saving, and the clock.
+import { AVENUE, BUILDING, BUILDINGS, DAYS, EMPTY, H, HOLDS, HOMES, LANE, MONTHS, MUD, RIDGE, SEA, STAGES, TRADE, W, WALL, type ToolId } from './data';
+import { City, isPlot, isRoad, newCity, xy } from './sim';
+import { Chart, VIEWS } from './render';
+import { SCENARIOS, judge } from './towns';
+import { hasMusic, hum, isMuted, play, setMusic, setMuted, unlock } from './sound';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const num = (n: number) => Math.round(n).toLocaleString('en-US');
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+const SAVE = 'gridhaven.save', DONE = 'gridhaven.done', SEEN = 'gridhaven.seen';
+const read = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
+const write = (k: string, v: string) => { try { localStorage.setItem(k, v); return true; } catch { return false; } };
+const done = new Set<string>(JSON.parse(read(DONE) ?? '[]'));
+
+let city = newCity(Date.now() % 100000), playing = false, speed = 0, last = 0, owed = 0, tool: ToolId = 'pan', group = '', pick = -1, heard = 0;
+let saveFailed = false;
+const undo: { day: number; text: string }[] = [];
+const chart = new Chart($<HTMLCanvasElement>('map'));
+
+// ── Tools ──────────────────────────────────────────────────────
+const b = (...n: number[]) => n.map((k): [ToolId, string, string] => [`b${k}`, BUILDINGS[k]!.name, `${num(BUILDINGS[k]!.cost)}`]);
+const GROUPS: [string, [ToolId, string, string][]][] = [
+  ['Move', []], ['Inspect', []],
+  ['Roads', [['lane', 'Lane', '12 a tile'], ['avenue', 'Avenue', '42 a tile'], ['clear', 'Clear', '4 a tile']]],
+  ['Plots', [['homes', 'Homes', '10 a tile'], ['trade', 'Trade', '12 a tile'], ['yards', 'Yards', '12 a tile'], ['clear', 'Clear', '4 a tile']]],
+  ['Supply', b(1, 2, 3, 4, 5)], ['Services', b(6, 7, 8, 9, 10, 11)],
+  ['Shore', [...b(12), ['wall', 'Sea wall', '45 a tile'], ['clear', 'Clear', '4 a tile']]],
+];
+const SWATCH: Partial<Record<ToolId, string>> = { homes: '#c4694c', trade: '#4f7d92', yards: '#a88645' };
+function setTool(t: ToolId, g = group): void {
+  tool = t; group = g; ghost = null; $('tag').hidden = true;
+  const items = GROUPS.find(([n]) => n === g)?.[1] ?? [];
+  $('groups').innerHTML = GROUPS.map(([n]) => `<button data-g="${n}" class="${n === g ? 'on' : ''}">${n}</button>`).join('');
+  $('items').innerHTML = items.map(([id, n, p]) => `<button data-t="${id}" class="${id === t ? 'on' : ''}" title="${esc(id[0] === 'b' ? BUILDINGS[+id.slice(1)]!.about : n)}">${SWATCH[id] ? `<i class="sw" style="background:${SWATCH[id]}"></i>` : ''}${n}<small>${p}</small></button>`).join('');
+}
+$('groups').onclick = (e) => {
+  const g = (e.target as HTMLElement).closest('button')?.dataset.g; if (!g) return;
+  play.tap(); setTool(g === 'Move' ? 'pan' : g === 'Inspect' ? 'ask' : GROUPS.find(([n]) => n === g)![1][0][0], g);
+};
+$('items').onclick = (e) => {
+  const t = (e.target as HTMLElement).closest('button')?.dataset.t as ToolId | undefined; if (!t) return;
+  play.tap(); setTool(t); if (t[0] === 'b') say(BUILDINGS[+t.slice(1)]!.about);
+};
+
+// ── Drawing strokes ────────────────────────────────────────────
+let ghost: { tiles: number[]; ok: boolean; size?: number } | null = null;
+let start = -1, plan: number[] = [], cost = 0;
+const sizeOf = (t: ToolId) => (t[0] === 'b' ? BUILDINGS[+t.slice(1)]!.size : 1);
+/** The tiles a drag covers: a bent line for roads and walls, a box for plots and clearing. */
+function cover(a: number, z: number): number[] {
+  const [x1, y1] = xy(a), [x2, y2] = xy(z), out: number[] = [];
+  if (tool === 'lane' || tool === 'avenue' || tool === 'wall') {
+    const wide = Math.abs(x2 - x1) >= Math.abs(y2 - y1), cx = wide ? x2 : x1, cy = wide ? y1 : y2;
+    const go = (ax: number, ay: number, bx: number, by: number) => { const n = Math.max(Math.abs(bx - ax), Math.abs(by - ay)); for (let k = 0; k <= n; k++) out.push((ay + Math.sign(by - ay) * k) * W + ax + Math.sign(bx - ax) * k); };
+    go(x1, y1, cx, cy); go(cx, cy, x2, y2);
+    return [...new Set(out)];
+  }
+  for (let y = Math.min(y1, y2); y <= Math.max(y1, y2); y++) for (let x = Math.min(x1, x2); x <= Math.max(x1, x2); x++) out.push(y * W + x);
+  return out;
+}
+function aim(from: number, to: number, px: number, py: number): void {
+  const one = tool[0] === 'b';
+  const tiles = one ? [to] : cover(from, to), checks = tiles.map((i) => city.check(tool, i));
+  plan = tiles.filter((_, n) => checks[n].cost >= 0); cost = checks.reduce((s, q) => s + Math.max(0, q.cost), 0);
+  const poor = !city.sandbox && cost > city.money, why = checks.find((q) => q.why)?.why;
+  ghost = { tiles: plan.length ? plan : tiles, ok: plan.length > 0 && !poor, size: sizeOf(tool) };
+  const tag = $('tag'); tag.hidden = false; tag.style.left = `${Math.max(80, Math.min(innerWidth - 80, px))}px`; tag.style.top = `${Math.max(130, py)}px`;
+  tag.textContent = !plan.length ? why ?? 'Nothing to do here' : poor ? `Costs ${num(cost)}: too much` : `${num(cost)} crowns`;
+}
+function commit(): void {
+  $('tag').hidden = true; ghost = null;
+  if (!plan.length) { play.no(); return; }
+  if (!city.sandbox && cost > city.money) { play.no(); say('Not enough crowns for that.'); return; }
+  undo.push({ day: city.day, text: city.save() }); if (undo.length > 12) undo.shift();
+  for (const i of plan) city.apply(tool, i);
+  if (!speed) city.refresh();
+  tool === 'clear' ? play.clear() : play.build();
+  plan = []; hud(); keep();
+}
+function takeBack(): void {
+  const u = undo.pop();
+  if (!u || city.day - u.day > DAYS) { undo.length = 0; say('Nothing recent to undo.'); return; }
+  adopt(City.load(u.text)); play.tap(); say('Undone.');
+}
+
+// ── Pointer, wheel and keys ────────────────────────────────────
+const map = $('map'), hands = new Map<number, { x: number; y: number }>();
+let moved = 0, mode: '' | 'pan' | 'build' | 'pinch' = '', gap = 0;
+map.oncontextmenu = (e) => e.preventDefault();
+map.onpointerdown = (e) => {
+  unlock(); map.setPointerCapture(e.pointerId); hands.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (hands.size === 2) { mode = 'pinch'; ghost = null; plan = []; $('tag').hidden = true; const [p, q] = [...hands.values()]; gap = Math.hypot(p.x - q.x, p.y - q.y); return; }
+  if (hands.size > 1) return;
+  moved = 0; const i = chart.toTile(e.clientX, e.clientY);
+  if (tool === 'pan' || tool === 'ask' || e.button || i < 0) { mode = 'pan'; return; }
+  mode = 'build'; start = i; aim(i, i, e.clientX, e.clientY);
+};
+map.onpointermove = (e) => {
+  const h = hands.get(e.pointerId);
+  if (!h) { if (e.pointerType === 'mouse' && tool !== 'pan' && tool !== 'ask') { const i = chart.toTile(e.clientX, e.clientY); if (i >= 0) aim(i, i, e.clientX, e.clientY); } return; }
+  const dx = e.clientX - h.x, dy = e.clientY - h.y; moved += Math.abs(dx) + Math.abs(dy);
+  if (mode === 'pinch' && hands.size >= 2) {
+    chart.cam.x -= dx / 2 / chart.cam.z; chart.cam.y -= dy / 2 / chart.cam.z; h.x = e.clientX; h.y = e.clientY;
+    const [p, q] = [...hands.values()], g = Math.hypot(p.x - q.x, p.y - q.y); zoom(g / Math.max(1, gap), (p.x + q.x) / 2, (p.y + q.y) / 2); gap = g; return;
+  }
+  h.x = e.clientX; h.y = e.clientY;
+  if (mode === 'pan') { chart.cam.x -= dx / chart.cam.z; chart.cam.y -= dy / chart.cam.z; chart.limit(); }
+  else if (mode === 'build') { const i = chart.toTile(e.clientX, e.clientY); if (i >= 0) aim(tool[0] === 'b' ? i : start, i, e.clientX, e.clientY); }
+};
+map.onpointerup = (e) => {
+  hands.delete(e.pointerId);
+  if (mode === 'build') commit(); else if (mode === 'pan' && moved < 8) { const i = chart.toTile(e.clientX, e.clientY); if (e.button && tool !== 'pan') setTool('pan', 'Move'); else inspect(i); }
+  if (!hands.size) mode = ''; else if (mode !== 'pinch') mode = '';
+};
+map.onpointercancel = (e) => { hands.delete(e.pointerId); mode = ''; ghost = null; plan = []; $('tag').hidden = true; };
+map.onpointerleave = () => { if (!hands.size) { ghost = null; $('tag').hidden = true; } };
+function zoom(f: number, px: number, py: number): void {
+  const c = chart.cam, ox = px - innerWidth / 2, oy = py - innerHeight / 2, z = c.z; c.z = Math.max(5, Math.min(64, z * f));
+  c.x += ox / z - ox / c.z; c.y += oy / z - oy / c.z; chart.limit();
+}
+map.addEventListener('wheel', (e) => { e.preventDefault(); zoom(Math.exp(-e.deltaY * 0.0012), e.clientX, e.clientY); }, { passive: false });
+const keys = new Set<string>();
+onkeydown = (e) => {
+  if ((e.target as HTMLElement).tagName === 'INPUT' || !playing) return;
+  const k = e.key.toLowerCase();
+  if (!$('sheet').hidden) { if (k === 'escape') close(); return; }
+  if (k === ' ') { e.preventDefault(); setSpeed(speed ? 0 : 1); } else if ('123'.includes(k)) setSpeed(+k);
+  else if (k === 'escape') { setTool('pan', 'Move'); inspect(-1); } else if (k === 'z') takeBack(); else keys.add(k);
+};
+onkeyup = (e) => keys.delete(e.key.toLowerCase());
+onblur = () => keys.clear();
+
+// ── What is this? ──────────────────────────────────────────────
+function inspect(i: number): void { pick = pick === i ? -1 : i; showCard(); }
+function showCard(): void {
+  const el = $('card'); el.hidden = pick < 0; if (pick < 0) return;
+  const c = city, i = pick, k = c.kind[i], land = ['Channel', 'Mudflat', 'Meadow', 'Ridge'][c.elev[i]];
+  let name = c.wood[i] ? 'Copse' : land, text = c.elev[i] === MUD ? 'Costs more to build on, and floods first.' : c.elev[i] === RIDGE ? 'High and dry: surges never reach it.' : c.elev[i] === SEA ? 'Roads cross water as bridges, at five times the price.' : 'Good building land.';
+  let good = '';
+  if (isRoad(k)) { name = c.elev[i] === SEA ? 'Bridge' : k === LANE ? 'Lane' : 'Avenue'; text = `Traffic: ${Math.round(c.traffic[i] * 100)}% of what it can carry.${c.traffic[i] > 1 && k === LANE ? ' Widen it to an avenue.' : ''}`; }
+  else if (k === WALL) { name = 'Sea wall'; text = 'Storm surges cannot pass it.'; }
+  else if (k === BUILDING) { const q = BUILDINGS[c.type[i]]!; name = q.name; text = `${q.about} Costs ${q.upkeep} crowns a month.`; good = 'Working well.'; }
+  else if (isPlot(k)) {
+    const n = HOLDS[k][c.lvl[i]]; name = k === HOMES ? 'Homes' : k === TRADE ? 'Trade' : 'Yards';
+    text = `${c.lvl[i] ? `Size ${c.lvl[i]} of 5, ${n} ${k === HOMES ? 'people' : 'jobs'}` : 'Marked out, not built yet'}. ${land}. Land value ${Math.round(c.value[i])}, smoke ${Math.round(c.smoke[i])}, crime ${Math.round(c.crime[i])}.`;
+    good = c.lvl[i] === 5 ? 'Thriving.' : 'Has all it needs, and will grow in time.';
+  }
+  const w = c.wants(i);
+  el.innerHTML = `<button class="x" aria-label="Close">✕</button><h3>${name}</h3><p>${text}</p>${c.fire[i] ? '<p class="bad"><b>On fire!</b></p>' : ''}${w.length ? `<ul>${w.map((t) => `<li>${t}</li>`).join('')}</ul>` : good ? `<p class="good">${good}</p>` : ''}`;
+  el.querySelector('button')!.onclick = () => inspect(-1);
+}
+
+// ── Top strip, notes and goals ─────────────────────────────────
+const SPEEDS = ['❚❚', '▶', '▶▶', '▶▶▶'];
+function setSpeed(n: number): void { speed = n; $('speed').innerHTML = SPEEDS.map((s, k) => `<button data-s="${k}" class="${k === n ? 'on' : ''}" aria-label="${['Pause', 'Slow', 'Quick', 'Fast'][k]}">${s}</button>`).join(''); }
+$('speed').onclick = (e) => { const s = (e.target as HTMLElement).closest('button')?.dataset.s; if (s) { play.tap(); setSpeed(+s); } };
+const stamp = (day: number) => `${MONTHS[Math.floor(day / DAYS) % 12]} ${(day % DAYS) + 1}, year ${Math.floor(day / DAYS / 12) + 1}`;
+function hud(): void {
+  const c = city, net = c.net$();
+  $('town').textContent = c.name; $('when').textContent = `${STAGES[c.stage][1]} · ${stamp(c.day)}`;
+  $('money').textContent = c.sandbox ? '∞ crowns' : `${num(c.money)} crowns`; $('money').className = c.money < 0 ? 'bad' : '';
+  $('flow').textContent = `${net >= 0 ? '+' : '−'}${num(Math.abs(net))} a month`; $('flow').className = net < 0 ? 'bad' : 'good';
+  $('pop').textContent = `${num(c.pop)} people`; $('mood').textContent = `Mood ${Math.round(c.happy)}`;
+  $('tides').innerHTML = ([['Homes', c.demand.homes, '#c4694c'], ['Trade', c.demand.trade, '#4f7d92'], ['Yards', c.demand.yards, '#a88645']] as const)
+    .map(([n, v, col]) => `<div class="tide"><div aria-label="${n} demand ${Math.round(v * 100)}"><u style="background:${col};${v >= 0 ? `left:50%;width:${v * 50}%` : `right:50%;width:${-v * 50}%;opacity:.45`}"></u></div>${n}</div>`).join('');
+  const s = SCENARIOS.find((q) => q.id === c.scenario), g = $('goal'); g.hidden = !s;
+  if (s) g.innerHTML = `<b>${s.name}</b><br>${s.goal}<br>${s.progress(c)}<br>${Math.max(0, s.years * 12 - c.month)} months left`;
+}
+const FACES = { ledger: 'Orsolo Finch, ledger', works: 'Idony Marsh, works', people: 'Pip Harrowgate, townsfolk', harbor: 'Captain Teal, harbor' };
+function say(text: string, bad = false, at?: number): void {
+  const el = document.createElement('button'); el.textContent = text; if (bad) el.className = 'bad';
+  el.onclick = () => { if (at !== undefined && at >= 0) look(at); el.remove(); };
+  const box = $('toast'); box.append(el); while (box.children.length > 2) box.firstChild!.remove();
+  setTimeout(() => el.remove(), 7000);
+}
+function look(i: number): void { [chart.cam.x, chart.cam.y] = xy(i).map((v) => v + 0.5); chart.cam.z = Math.max(chart.cam.z, 22); pick = i; showCard(); }
+function gossip(): void {
+  const fresh = city.news.filter((n) => n.day > heard); if (!fresh.length) return;
+  heard = city.day; const n = fresh[0]; say(`${FACES[n.who]}: ${n.text}`, n.bad, n.at); n.bad ? play.bad() : play.news();
+}
+
+// ── Sheets ─────────────────────────────────────────────────────
+let held = 0;
+function open(html: string): HTMLElement { if ($('sheet').hidden) { held = speed; setSpeed(0); } $('sheet').hidden = false; $('page').innerHTML = html; $('page').scrollTop = 0; return $('page'); }
+function close(): void { if (!playing) return; $('sheet').hidden = true; setSpeed(held); hud(); }
+$('sheet').onclick = (e) => { if (e.target === $('sheet')) close(); };
+const on = (id: string, f: () => void) => { const el = document.getElementById(id); if (el) el.onclick = () => { unlock(); play.tap(); f(); }; };
+
+function ledger(): void {
+  const c = city; c.ledger = c.budget();
+  const line = (n: string, id: string, v: number, max: number, got: number, unit = '%') => `<label class="slide">${n}<input type="range" id="${id}" min="0" max="${max}" step="${max > 20 ? 5 : 1}" value="${v}"><span>${v}${unit}</span><span class="${got < 0 ? 'bad' : 'good'}">${num(got)}</span></label>`;
+  const l = c.ledger;
+  open(`<h2>Ledger</h2><p>Monthly balance: <b class="${c.net$() < 0 ? 'bad' : 'good'}">${num(c.net$())} crowns</b></p>
+    <h3>Taxes</h3>${line('Homes', 'tax-homes', c.tax.homes, 20, l.homes)}${line('Trade', 'tax-trade', c.tax.trade, 20, l.trade)}${line('Yards', 'tax-yards', c.tax.yards, 20, l.yards)}<p>Around 8% suits everyone. Higher taxes drive people away.</p>
+    <h3>Funding</h3>${line('Roads', 'fund-roads', c.fund.roads, 120, l.roads)}${line('Supply', 'fund-utilities', c.fund.utilities, 120, l.utilities)}${line('Services', 'fund-services', c.fund.services, 120, l.services)}
+    <h3>Loan</h3><p>${c.loan ? `You owe ${num(c.loan)} crowns, paying ${num(-l.loan)} a month.` : 'No loan.'}</p>
+    <div class="row"><button id="borrow" ${c.loan > 5000 ? 'disabled' : ''}>Borrow 5,000</button><button id="repay" ${c.loan > 0 && c.money > 0 ? '' : 'disabled'}>Repay what you can</button></div>
+    <h3>People over time</h3><canvas class="graph" id="graph" width="500" height="90"></canvas><div class="row"><button id="ok">Done</button></div>`);
+  for (const [set, names] of [['tax', ['homes', 'trade', 'yards']], ['fund', ['roads', 'utilities', 'services']]] as const) for (const n of names) {
+    const el = $<HTMLInputElement>(`${set}-${n}`);
+    el.oninput = () => { (el.nextElementSibling as HTMLElement).textContent = `${el.value}%`; (c[set] as Record<string, number>)[n] = +el.value; };
+    el.onchange = () => { const y = $('page').scrollTop; ledger(); $('page').scrollTop = y; };
+  }
+  on('borrow', () => { c.borrow(); ledger(); }); on('repay', () => { const p = Math.min(c.loan, Math.max(0, c.money)); c.loan -= p; c.money -= p; ledger(); }); on('ok', () => { keep(); close(); });
+  const g = $<HTMLCanvasElement>('graph').getContext('2d')!, d = c.history, top = Math.max(10, ...d);
+  g.strokeStyle = '#2f4a4d'; g.lineWidth = 2; g.beginPath(); d.forEach((v, n) => g.lineTo(d.length < 2 ? 0 : n / (d.length - 1) * 498 + 1, 86 - v / top * 80)); g.stroke();
+}
+function views(): void {
+  open(`<h2>Map views</h2><div class="grid2">${VIEWS.map(([v, n, t]) => `<button data-v="${v}" class="${chart.view === v ? 'on' : ''}">${n}<br><small>${t}</small></button>`).join('')}</div>`)
+    .onclick = (e) => { const el = (e.target as HTMLElement).closest('button'); if (el && el.dataset.v !== undefined) { chart.view = el.dataset.v as typeof chart.view; $('page').onclick = null; $('views-btn').classList.toggle('on', !!chart.view); close(); } };
+}
+function newsSheet(): void {
+  open(`<h2>News of ${esc(city.name)}</h2>${city.news.map((n, k) => `<div class="news"><small>${stamp(n.day)} · ${FACES[n.who]}</small><br>${n.text}${n.at !== undefined && n.at >= 0 ? ` <button data-n="${k}">Show me</button>` : ''}</div>`).join('') || '<p>All quiet so far.</p>'}<div class="row"><button id="ok">Done</button></div>`);
+  $('page').querySelectorAll<HTMLElement>('[data-n]').forEach((el) => (el.onclick = () => { const at = city.news[+el.dataset.n!].at!; close(); look(at); })); on('ok', close);
+}
+function help(back: () => void): void {
+  open(`<h2>How to play</h2>
+    <p><b>1. Lay a lane</b> on dry land. Roads carry power and water too, so everything on connected roads shares them. Plots must be within two tiles of a road.</p>
+    <p><b>2. Mark out plots.</b> Homes bring people, yards and trade give them work. The three gauges at the top fill to the right when more of that kind is wanted.</p>
+    <p><b>3. Supply it.</b> Add wind sails and a spring pump beside a road, then press ▶.</p>
+    <p><b>4. Tap any plot</b> with Move or Inspect to learn what is holding it back.</p>
+    <p><b>5. Grow up.</b> Schools, infirmaries, watch houses and gardens let plots grow taller. Keep smoky yards and peat burners away from homes, and widen jammed lanes to avenues.</p>
+    <p><b>Mind the water.</b> Mudflats flood first; ridges never do. Sea walls hold a surge back.</p>
+    <p><b>Moving around:</b> two fingers to move and zoom, or the mouse wheel and right-drag. Keys: WASD or arrows to move, space to pause, 1 to 3 for speed, Z to undo, Esc to put a tool down.</p>
+    <div class="row"><button id="ok" class="on">Got it</button></div>`); on('ok', back);
+}
+function title(): void {
+  const saved = playing || !!read(SAVE);
+  open(`<h1>Gridhaven</h1><p>Raise a harbor town on a tidal delta, one lane at a time.</p>
+    <div class="list">${saved ? `<button id="go" class="on">${playing ? 'Back to town' : 'Continue your town'}</button>` : ''}
+    <button id="new" class="${saved ? '' : 'on'}">New town<small>An open-ended game on a fresh delta</small></button>
+    <button id="tales">Scenarios<small>${done.size} of ${SCENARIOS.length} finished</small></button><button id="how">How to play</button></div>
+    <label class="tick"><input type="checkbox" id="snd" ${isMuted() ? '' : 'checked'}> Sound</label><label class="tick"><input type="checkbox" id="mus" ${hasMusic() ? 'checked' : ''}> Music</label>
+    ${playing ? `<label class="tick"><input type="checkbox" id="dis" ${city.disasters ? 'checked' : ''}> Storms, fires, fog and sinking ground</label>` : ''}
+    <div class="row"><a href="/">⬅ All games</a></div>`);
+  on('go', () => { if (!playing) { try { begin(City.load(read(SAVE)!)); } catch { say('That save could not be opened.', true); freshSheet(); } } else close(); });
+  on('new', freshSheet); on('tales', tales); on('how', () => help(title));
+  $<HTMLInputElement>('snd').onchange = (e) => setMuted(!(e.target as HTMLInputElement).checked);
+  $<HTMLInputElement>('mus').onchange = (e) => setMusic((e.target as HTMLInputElement).checked);
+  const d = document.getElementById('dis') as HTMLInputElement | null; if (d) d.onchange = () => { city.disasters = d.checked; };
+}
+const warn = () => (playing || read(SAVE) ? '<p class="bad">This replaces your current town.</p>' : '');
+function freshSheet(): void {
+  let c = newCity(1 + Math.floor(Math.random() * 99999));
+  open(`<h2>New town</h2><label>Name <input id="nm" maxlength="24" value="Gridhaven" style="font:inherit;padding:8px;width:60%"></label>
+    <p><canvas id="mini" width="288" height="288" style="width:min(288px,100%);border:1px solid var(--ink);image-rendering:pixelated"></canvas></p>
+    <label class="tick"><input type="checkbox" id="dis" checked> Storms, fires, fog and sinking ground</label><label class="tick"><input type="checkbox" id="box"> Sandbox: unlimited crowns</label>${warn()}
+    <div class="row"><button id="ok" class="on">Found the town</button><button id="again">Another map</button><button id="back">Back</button></div>`);
+  const mini = () => { const g = $<HTMLCanvasElement>('mini').getContext('2d')!; for (let i = 0; i < W * H; i++) { const [x, y] = xy(i); g.fillStyle = c.wood[i] ? '#8fae78' : ['#a8c6c2', '#c9b78c', '#e6e2bd', '#c2ae78'][c.elev[i]]; g.fillRect(x * 4, y * 4, 4, 4); } };
+  mini(); on('again', () => { c = newCity(1 + Math.floor(Math.random() * 99999)); mini(); }); on('back', title);
+  on('ok', () => { c.name = $<HTMLInputElement>('nm').value.trim() || 'Gridhaven'; c.disasters = $<HTMLInputElement>('dis').checked; c.sandbox = $<HTMLInputElement>('box').checked; begin(c); });
+}
+function tales(): void {
+  open(`<h2>Scenarios</h2>${warn()}<div class="list">${SCENARIOS.map((s) => `<button data-id="${s.id}">${done.has(s.id) ? '✔ ' : ''}<b>${s.name}</b><small>${s.tale}</small><small><b>Goal:</b> ${s.goal} ${s.years} years.</small></button>`).join('')}</div><div class="row"><button id="back">Back</button></div>`);
+  on('back', title);
+  $('page').querySelectorAll<HTMLElement>('[data-id]').forEach((el) => (el.onclick = () => { const s = SCENARIOS.find((q) => q.id === el.dataset.id)!; open('<h2>Drawing the chart…</h2>'); setTimeout(() => { const c = s.setup(); c.scenario = s.id; begin(c); }, 40); }));
+}
+function finish(): void {
+  const won = city.result === 'won', s = SCENARIOS.find((q) => q.id === city.scenario);
+  if (won) { play.cheer(); done.add(city.scenario); write(DONE, JSON.stringify([...done])); } else play.bad();
+  open(`<h2>${won ? 'Well done!' : s && city.debtMonths < 12 ? 'Time is up' : 'The bank has taken the town'}</h2><p>${won ? `${s!.name} is complete, in ${city.month} months.` : s ? `The goal was: ${s.goal}` : 'A year of debt was too much. Try a lighter touch with services early on.'}</p>
+    <div class="row">${won ? '<button id="on" class="on">Keep playing</button>' : ''}<button id="menu">Menu</button></div>`);
+  on('on', () => { city.scenario = ''; city.result = ''; keep(); close(); }); on('menu', () => { try { localStorage.removeItem(SAVE); } catch { /* private mode */ } playing = false; title(); });
+}
+on('menu-btn', title); on('money-btn', ledger); on('ledger-btn', ledger); on('views-btn', views); on('news-btn', newsSheet); on('undo-btn', takeBack);
+
+// ── Saving and the clock ───────────────────────────────────────
+function keep(): void {
+  if (!playing || city.result === 'lost') return;
+  const ok = write(SAVE, city.save());
+  if (!ok && !saveFailed) say('This browser is not letting the game save.', true); saveFailed = !ok;
+}
+function adopt(c: City): void { city = c; heard = c.day; chart.repaint(c); pick = -1; showCard(); hud(); }
+function begin(c: City): void {
+  playing = true; undo.length = 0; chart.view = ''; $('views-btn').classList.remove('on'); adopt(c); setTool('pan', 'Move');
+  let sx = 0, sy = 0, n = 0; for (let i = 0; i < W * H; i++) if (c.kind[i] !== EMPTY && c.kind[i] <= AVENUE + 4) { const [x, y] = xy(i); sx += x; sy += y; n++; }
+  chart.cam = { x: n ? sx / n : W / 2, y: n ? sy / n : H / 2, z: n ? 18 : Math.max(9, Math.min(innerWidth, innerHeight) / 46) };
+  held = 0; close(); keep();
+  if (!read(SEEN)) { write(SEEN, '1'); help(close); }
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) keep(); });
+addEventListener('pagehide', keep);
+const PACE = [0, 2.5, 8, 26];
+function frame(now: number): void {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  const push = 14 * dt * 20 / chart.cam.z;
+  if (keys.has('a') || keys.has('arrowleft')) chart.cam.x -= push; if (keys.has('d') || keys.has('arrowright')) chart.cam.x += push;
+  if (keys.has('w') || keys.has('arrowup')) chart.cam.y -= push; if (keys.has('s') || keys.has('arrowdown')) chart.cam.y += push;
+  if (keys.size) chart.limit();
+  if (playing && speed && $('sheet').hidden) {
+    owed += dt * PACE[speed]; const until = performance.now() + 12; let ran = false;
+    while (owed >= 1 && performance.now() < until) { owed--; city.tick(); ran = true; if (city.day % DAYS === 0) { judge(city); keep(); if (city.result) { hud(); finish(); break; } } }
+    owed = Math.min(owed, 3);
+    if (ran) { hud(); gossip(); if (pick >= 0) showCard(); }
+  }
+  chart.draw(city, now, dt, ghost, pick, !playing || (!speed && !!$('sheet').hidden)); hum();
+  requestAnimationFrame(frame);
+}
+chart.repaint(city); setTool('pan', 'Move'); setSpeed(0); hud(); title(); requestAnimationFrame(frame);
+if (import.meta.env.DEV) Object.assign(window, { gridhaven: { get city() { return city; }, chart, begin, City } });

@@ -52,6 +52,7 @@ export default defineConfig({
         nova: resolve(import.meta.dirname, 'nova/index.html'),
         ascent: resolve(import.meta.dirname, 'ascent/index.html'),
         flyover: resolve(import.meta.dirname, 'flyover/index.html'),
+        gridhaven: resolve(import.meta.dirname, 'gridhaven/index.html'),
       },
     },
   },

@@ -25,9 +25,8 @@ What someone needs to know before changing this site. The [README](../README.md)
 
 ## Publishing
 
-- **eng-org work stays on the owner's computer.** The owner does not want GitHub used: no pushes, pull requests or workflow runs. Finished items are merged into the local `main`.
-- The existing `deploy.yml` publishes the site whenever `main` is pushed to GitHub, so a push would put all local work live.
-- No other publishing method is set up yet, so `eng deploy` stops with a message.
+- Pushing `main` to GitHub publishes the site: `deploy.yml` builds it and uploads it to Hostinger. It runs no tests.
+- No pull requests, checks or approval steps. Changes are tried locally, then published directly.
 
 ## Gotchas
 

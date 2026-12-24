@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#2f4a4d" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Gridhaven" />
+  <title>Gridhaven</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/src/gridhaven/style.css" />
+</head>
+<body>
+  <canvas id="map" aria-label="Town map"></canvas>
+  <div id="top">
+    <button id="menu-btn" aria-label="Menu">☰</button>
+    <div class="who"><b id="town"></b><span id="when"></span></div>
+    <button class="stat" id="money-btn" title="Ledger"><i>Crowns</i><b id="money"></b><span id="flow"></span></button>
+    <div class="stat"><i>People</i><b id="pop"></b><span id="mood"></span></div>
+    <div id="tides" title="How much each kind of plot is wanted"></div>
+    <div id="speed"></div>
+  </div>
+  <div id="side">
+    <button id="views-btn" title="Map views">🗺️<span>Views</span></button>
+    <button id="ledger-btn" title="Ledger">📒<span>Ledger</span></button>
+    <button id="news-btn" title="News">📯<span>News</span></button>
+    <button id="undo-btn" title="Undo (Z)">↩️<span>Undo</span></button>
+  </div>
+  <div id="goal" hidden></div>
+  <div id="toast" role="status"></div>
+  <div id="tag" hidden></div>
+  <div id="card" hidden></div>
+  <div id="drawer"><div id="items"></div><div id="groups"></div></div>
+  <div id="sheet" hidden><div id="page"></div></div>
+  <script type="module" src="/src/gridhaven/main.ts"></script>
+</body>
+</html>

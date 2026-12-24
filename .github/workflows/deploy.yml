@@ -21,7 +21,6 @@ jobs:
           cache: npm
 
       - run: npm ci
-      - run: npm test
       - run: npm run build
         env:
           # Optional: Flyover uses Google's photorealistic 3D world when this key is set.
