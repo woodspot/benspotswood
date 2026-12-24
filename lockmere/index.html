@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#26323c" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Lockmere" />
+  <title>Lockmere</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/src/lockmere/style.css" />
+</head>
+<body>
+  <canvas id="map" aria-label="Prison map"></canvas>
+  <div id="top">
+    <button id="menu-btn" aria-label="Menu">☰</button>
+    <div class="cell"><b id="clock"></b><span id="now"></span></div>
+    <button class="cell" id="money-btn" title="Books"><b id="money"></b><span id="flow"></span></button>
+    <div class="cell"><b id="count"></b><span id="beds"></span></div>
+    <div id="gauges"></div>
+    <div id="speed"></div>
+  </div>
+  <div id="side">
+    <button data-p="contracts">🚌<span>Intake</span><i id="badge" hidden></i></button><button data-p="staff">🧢<span>Staff</span></button><button data-p="rules">⚖️<span>Rules</span></button>
+    <button data-p="plan">🕗<span>Day plan</span></button><button data-p="books">🧾<span>Books</span></button><button data-p="news">🗞️<span>Report</span></button>
+  </div>
+  <div id="alarm" hidden></div><div id="goal" hidden></div><div id="toast" role="status"></div><div id="tag" hidden></div><div id="card" hidden></div>
+  <div id="drawer"><div id="items"></div><div id="groups"></div></div>
+  <div id="sheet" hidden><div id="page"></div></div>
+  <script type="module" src="/src/lockmere/main.ts"></script>
+</body>
+</html>

@@ -10,6 +10,7 @@ A small games site. Each game lives in its own folder and is served at `games.be
 | `ascent/index.html`, `src/ascent/` | **Ascent**: a side-view space sim. Rebuild a fallen Earth, design rockets with real rocket science (Δv, staging, TWR), and fly from sounding rockets to a Moon colony, then build space stations, fuel them from the Moon, and go to Mars and back, then on to Ceres and Jupiter on nuclear rockets. Has a free sandbox mode. Design doc: `ascent/DESIGN.md` |
 | `flyover/index.html`, `src/flyover/` | **Flyover**: a flight sim over the real Earth (CesiumJS). A six-degrees-of-freedom light-plane flight model, real terrain and runways, live weather. Free satellite map by default; Google's photorealistic 3D world with a Google Maps API key |
 | `gridhaven/index.html`, `src/gridhaven/` | **Gridhaven**: a city builder on a tidal delta, drawn as a survey chart. `data.ts` has every number, `sim.ts` the town with no drawing, `towns.ts` the scenarios, `render.ts` the chart, `main.ts` the page |
+| `lockmere/index.html`, `src/lockmere/` | **Lockmere**: a private prison sim, drawn as a tabletop model. `data.ts` has every number, `sim.ts` the prison with no drawing, `sites.ts` the ready-made prisons and scenarios, `render.ts` the model, `main.ts` the page |
 | `trail/index.html`, `src/trail/` | **Hoot's Trail**: a learning trail for ages 2–5. Four worlds of ten stops (letters, first sounds, counting, colours, shapes, big/small, patterns, dot-to-dot); each stop earns a sticker. Every player (twins!) has their own trail |
 
 ## Working on it
