@@ -15,6 +15,8 @@
   <link rel="stylesheet" href="/src/jellysiege/style.css" />
 </head>
 <body>
+  <canvas id="view"></canvas>
+  <canvas id="over"></canvas>
   <section id="menu" class="menu">
     <a class="back" href="/">⬅ Games</a>
     <h1>Jelly Siege</h1>
@@ -34,6 +36,7 @@
       <button id="guide" class="btn ghost">📖 Guide</button>
       <button id="import" class="btn ghost">📥 Import a map code</button>
     </div>
+    <div id="gfx"></div>
     <details class="how">
       <summary>How to play</summary>
       <ul>
@@ -55,7 +58,7 @@
 
   <section id="game" class="game" hidden>
     <div id="board" class="board">
-      <canvas id="view"></canvas>
+      <div id="pad" class="pad"></div>
       <div class="hud">
         <span id="lives" class="pill" title="Lives"></span>
         <span id="cash" class="pill" title="Coins"></span>
@@ -80,8 +83,8 @@
   </section>
 
   <section id="editor" class="game" hidden>
-    <div class="board">
-      <canvas id="ed-view"></canvas>
+    <div id="ed-board" class="board">
+      <div id="ed-pad" class="pad"></div>
       <div class="ed-tip" id="ed-tip">Tap to add a point. Drag a point to move it. Right-click (or long-press) a point to remove it.</div>
     </div>
     <aside id="ed-panel" class="panel ed-panel"></aside>

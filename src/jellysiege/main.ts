@@ -8,10 +8,10 @@ import {
   COMBOS, CURSES, dailyFor, JAM_MAX, PERKS, RELICS, SPELL_IDS, SPELLS, SPOON_R, streak, TOFFEE_R, todayKey, WEATHER, WEATHER_PICKS, CARD_EVERY,
   type Card, type SpellId, type WeatherPick,
 } from './extras';
-import { drawMapPreview, JAM_ICON, View, type Aim, type Ghost } from './render';
+import { JAM_ICON, View, type Aim, type Ghost, type Quality } from './render';
 import { firstRound } from './rounds';
 import {
-  allowed, canCast, cast, chooseCard, choosePerk, collect, DT, load, newGame, perkOffer, place, placeProblem, save, sell, sellValue, spellWait,
+  allowed, canCast, cast, chooseCard, choosePerk, collect, DT, load, newGame, perkOffer, place, placeProblem, pointAt, save, sell, sellValue, spellWait,
   startRound, step, towerCost, upgrade, upgradeCost, type GameOpts, type Saved, type State, type Tower,
 } from './sim';
 import { isMuted, setMuted, sfx, unlock } from './sound';
@@ -20,6 +20,46 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const SAVE_KEY = 'jellysiege.save';
 const BEST_KEY = 'jellysiege.best';
+
+// ── The picture ────────────────────────────────────────────────
+
+const GFX_KEY = 'jellysiege.gfx';
+const GFX: Record<Quality, string> = { low: 'Low', medium: 'Medium', high: 'High' };
+const chosen = localStorage.getItem(GFX_KEY) as Quality | null;
+let gfx: Quality = chosen && chosen in GFX ? chosen : matchMedia('(pointer: coarse)').matches ? 'medium' : 'high';
+const view = new View($<HTMLCanvasElement>('view'), $<HTMLCanvasElement>('over'), gfx);
+view.setQuality(gfx);
+view.stage.auto = !chosen;
+view.stage.onQuality = (q) => {
+  gfx = q;
+  view.relens();
+  showGfx();
+};
+function setGfx(q: Quality): void {
+  gfx = q;
+  localStorage.setItem(GFX_KEY, q);
+  view.stage.auto = false;
+  view.setQuality(q);
+  showGfx();
+}
+const gfxHtml = () => `<div class="gfx"><span>Graphics</span>${(Object.keys(GFX) as Quality[]).map((q) => `<button data-gfx="${q}" class="${q === gfx ? 'on' : ''}">${GFX[q]}</button>`).join('')}</div>`;
+const showGfx = () => document.querySelectorAll<HTMLElement>('[data-gfx]').forEach((b) => b.classList.toggle('on', b.dataset.gfx === gfx));
+document.addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest?.<HTMLElement>('[data-gfx]');
+  if (b) setGfx(b.dataset.gfx as Quality);
+});
+const pic = (id: TowerId, cls = 'pic') => `<img class="${cls}" src="${view.towerPicture(id)}" alt="" draggable="false">`;
+
+/** Where the picture goes. Beside the map the side panel is glass, so the land carries on underneath it. */
+function layout(): void {
+  const all = { x: 0, y: 0, w: innerWidth, h: innerHeight };
+  const board = !$('game').hidden ? $('board') : !$('editor').hidden ? $('ed-board') : null;
+  if (!board) return view.resize(all, all);
+  const b = board.getBoundingClientRect();
+  const tall = innerHeight > innerWidth;
+  const top = tall ? 26 : Math.min(48, b.height * 0.09);
+  view.resize(tall ? { x: b.left, y: b.top, w: b.width, h: b.height } : all, { x: b.left, y: b.top + top, w: b.width, h: b.height - top - (tall ? 2 : 10) });
+}
 
 // ── Dialogs ────────────────────────────────────────────────────
 
@@ -57,7 +97,7 @@ function towerInfoHtml(id: TowerId, t?: Tower, game?: State): string {
     })
     .join('');
   return `<div class="info">
-    <div class="info-head"><span class="info-icon">${def.icon}</span><div><b>${def.name}</b><small>${ROLE_NAME[def.role]} · 💰${price(def.cost)}</small></div></div>
+    <div class="info-head"><span class="info-icon">${pic(id)}</span><div><b>${def.name}</b><small>${ROLE_NAME[def.role]} · 💰${price(def.cost)}</small></div></div>
     <p>${def.desc}</p>
     <p class="stats">${statLine(id, stats).map((x) => `<span>${x}</span>`).join('')}</p>
     <div class="paths">
@@ -83,7 +123,7 @@ function showGuide(tab: GuideTab = 'towers'): void {
   if (tab === 'towers') {
     body = (['attack', 'support', 'money'] as Role[])
       .map((r) => `<h3>${ROLE_NAME[r]}</h3><div class="guide-list">${TOWERS.filter((t) => t.role === r)
-        .map((t) => `<button class="guide-item" data-tower="${t.id}"><span class="gi-icon">${t.icon}</span><span><b>${t.name}</b> <em>💰${t.cost}</em><br><small>${t.desc}</small></span></button>`)
+        .map((t) => `<button class="guide-item" data-tower="${t.id}"><span class="gi-icon">${pic(t.id)}</span><span><b>${t.name}</b> <em>💰${t.cost}</em><br><small>${t.desc}</small></span></button>`)
         .join('')}</div>`)
       .join('');
   } else if (tab === 'jellies') {
@@ -93,8 +133,8 @@ function showGuide(tab: GuideTab = 'towers'): void {
     const book = comboBook();
     body = `<p class="note">Put two of the right towers side by side and they help each other: a gold line joins them. You've found ${book.length} of ${COMBOS.length}.</p>
       <div class="guide-list">${COMBOS.map((c) => book.includes(c.id)
-        ? `<div class="guide-item"><span class="gi-icon">${TOWER[c.a].icon}${TOWER[c.b].icon}</span><span><b>${c.icon} ${c.name}</b><br><small>${TOWER[c.a].name} + ${TOWER[c.b].name}. ${c.desc}</small></span></div>`
-        : `<div class="guide-item locked"><span class="gi-icon">${TOWER[c.a].icon}❔</span><span><b>???</b><br><small>Try putting a ${TOWER[c.a].name} right next to another tower.</small></span></div>`).join('')}</div>`;
+        ? `<div class="guide-item"><span class="gi-icon">${pic(c.a)}${pic(c.b)}</span><span><b>${c.icon} ${c.name}</b><br><small>${TOWER[c.a].name} + ${TOWER[c.b].name}. ${c.desc}</small></span></div>`
+        : `<div class="guide-item locked"><span class="gi-icon">${pic(c.a)}❔</span><span><b>???</b><br><small>Try putting a ${TOWER[c.a].name} right next to another tower.</small></span></div>`).join('')}</div>`;
   } else if (tab === 'extras') {
     body = `<h3>${JAM_ICON} Jam and spells</h3><p class="note">Popped jellies sometimes drop a jar of jam (tap it), bosses drop three, and you get 1 at the end of every round. Spend jam on spells with the buttons at the bottom left of the map (keys Q, W, E).</p>
       <div class="guide-list">${SPELL_IDS.map((id) => `<div class="guide-item"><span class="gi-icon">${SPELLS[id].icon}</span><span><b>${SPELLS[id].name}</b> <em>${SPELLS[id].cost} ${JAM_ICON}</em><br><small>${SPELLS[id].desc} Ready again after ${SPELLS[id].cd} seconds.</small></span></div>`).join('')}</div>
@@ -131,7 +171,7 @@ function jellyCard(k: JellyId): string {
     j.armored ? '<span class="warn">needs iron-breaking</span>' : '',
     first ? `<span>from round ${first}</span>` : '',
   ].join('');
-  return `<div class="jelly-card"><img src="${view.jellyPicture(k)}" alt="" width="56" height="56" />
+  return `<div class="jelly-card"><img src="${view.jellyPicture(k)}" alt="" width="64" height="64" />
     <div><b>${j.name}</b><p class="stats">${tags}</p><small>${j.about}</small><br><small class="pops">Pops into: ${kids}.</small></div></div>`;
 }
 
@@ -176,6 +216,7 @@ function savedGame(): Saved | null {
   }
 }
 
+const thumbs: [HTMLCanvasElement, MapDef][] = []; // map pictures still to draw
 function showMenu(): void {
   $('menu').hidden = false;
   $('game').hidden = true;
@@ -183,9 +224,11 @@ function showMenu(): void {
   closeDialog();
   running = false;
   testing = null;
+  layout();
   const b = best();
   const maps = allMaps();
   if (!maps.some((m) => m.id === pickedMap)) pickedMap = MAPS[0].id;
+  thumbs.length = 0;
   $('maps').innerHTML = maps.map((m) => {
     const scores = (['easy', 'normal', 'hard'] as Difficulty[])
       .map((d) => {
@@ -194,7 +237,7 @@ function showMenu(): void {
       })
       .join(' · ');
     return `<div class="map-card${m.id === pickedMap ? ' on' : ''}" data-map="${m.id}" role="button" tabindex="0">
-      <canvas width="200" height="120"></canvas>
+      <canvas width="400" height="240"></canvas>
       <span class="map-name">${esc(m.name)} <small class="lvl lvl-${m.level}">${m.level}${m.paths.length > 1 ? ' · 2 paths' : ''}</small></span>
       <span class="map-best">${scores}</span>
       ${m.custom ? `<button class="edit" data-edit="${m.id}" title="Edit this map">✏️</button>` : ''}
@@ -202,7 +245,7 @@ function showMenu(): void {
   }).join('') + `<button class="map-card new-map" id="new-map"><span class="plus">＋</span><span class="map-name">New map</span><span class="map-best">Draw your own path</span></button>`;
   $('maps').querySelectorAll<HTMLElement>('.map-card[data-map]').forEach((el) => {
     const m = maps.find((x) => x.id === el.dataset.map)!;
-    drawMapPreview(el.querySelector('canvas')!, m);
+    thumbs.push([el.querySelector('canvas')!, m]);
     el.onclick = (e) => {
       const edit = (e.target as HTMLElement).closest<HTMLElement>('[data-edit]');
       if (edit) {
@@ -240,6 +283,7 @@ function showMenu(): void {
     };
   });
   $('weather-about').textContent = pickedWeather === 'changing' ? 'A new kind of weather every 5 rounds.' : WEATHER[pickedWeather].about;
+  $('gfx').innerHTML = gfxHtml();
   const today = dailyFor(todayKey());
   const played = dailyPlayed();
   const dm = MAPS.find((m) => m.id === today.map)!;
@@ -297,7 +341,6 @@ function importCode(): void {
 // ── Game ───────────────────────────────────────────────────────
 
 let s: State = newGame(MAPS[0], 'normal');
-const view = new View($<HTMLCanvasElement>('view'));
 let running = false;
 let paused = false;
 let speed = 1;
@@ -330,22 +373,78 @@ function startGame(state: State): void {
   aiming = null;
   aim = null;
   spellKey = '';
-  view.resize();
+  demo = null;
+  layout();
   view.clearFx();
   renderPanel();
   updateHud();
   if (s.run?.offer) showCards();
-  if (!running) {
-    running = true;
-    lastFrame = performance.now();
-    requestAnimationFrame(frame);
+  running = true;
+  acc = 0;
+}
+
+// ── Behind the menu ────────────────────────────────────────────
+
+/** A battle that plays itself on the map you picked. */
+let demo: State | null = null;
+let demoAcc = 0;
+let demoT = 0;
+function startDemo(map: MapDef): State {
+  const g = newGame(map, 'easy', 'standard', { weather: pickedWeather === 'changing' ? 'clear' : pickedWeather });
+  g.lives = 1e9;
+  g.cash = 1e9;
+  const kinds: TowerId[] = ['frog', 'dragon', 'orb', 'crab', 'tree', 'frost', 'roo', 'owl', 'cactus', 'bee', 'hamster', 'snail', 'turtle', 'piggy'];
+  let n = 0;
+  for (let ring = 40; ring <= 80 && n < kinds.length; ring += 20)
+    for (let d = 180; d < g.paths[0].len - 60 && n < kinds.length; d += 130) {
+      const p = pointAt(g.paths[0], d);
+      const q = pointAt(g.paths[0], d + 6);
+      const l = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+      const side = (n % 2 ? 1 : -1) * (ring + 3);
+      const x = p.x - ((q.y - p.y) / l) * side;
+      const y = p.y + ((q.x - p.x) / l) * side;
+      if (placeProblem(g, kinds[n], x, y)) continue;
+      const t = place(g, kinds[n], x, y);
+      if (t) for (let i = 0; i < n % 3; i++) upgrade(g, t, (n % 2) as 0 | 1);
+      n++;
+    }
+  g.round = 9;
+  g.events.length = 0;
+  return g;
+}
+function drawDemo(real: number): void {
+  const map = allMaps().find((m) => m.id === pickedMap) ?? MAPS[0];
+  const next = thumbs.shift();
+  if (next) next[0].getContext('2d')!.drawImage(view.thumb(next[1]), 0, 0);
+  if (!demo || demo.map.id !== map.id || demo.lost) {
+    demo = startDemo(map);
+    view.clearFx();
   }
+  const g = demo;
+  if (pickedWeather !== 'changing') g.weather = g.weatherPick = pickedWeather;
+  demoT += real;
+  for (demoAcc += Math.min(real, 0.05); demoAcc >= DT; demoAcc -= DT) {
+    if (!g.inRound) {
+      if (g.round > 18) g.round = 9;
+      startRound(g);
+    }
+    step(g);
+    for (const c of [...g.coins]) if (c.age > 3) collect(g, c.x, c.y);
+    for (const ev of g.events) if (ev.e !== 'coin') view.take(ev);
+    g.events.length = 0;
+  }
+  view.draw(g, Math.min(real, 0.05), real, null, null, null, 40 + demoT);
 }
 
 function frame(now: number): void {
-  if (!running) return;
-  const dt = Math.min(0.1, (now - lastFrame) / 1000);
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.1, Math.max(0, (now - lastFrame) / 1000));
   lastFrame = now;
+  if (!running) {
+    if (!$('editor').hidden) view.drawEditor(toMap(draft), draft.paths, edPath, edHover, dt);
+    else if (!$('menu').hidden) drawDemo(dt);
+    return;
+  }
   const live = !paused && $('dialog').hidden;
   if (live) {
     acc += dt * speed;
@@ -358,10 +457,9 @@ function frame(now: number): void {
     if (acc > DT) acc = 0;
     if (autoTimer > 0 && (autoTimer -= dt) <= 0 && !s.inRound && !s.lost) begin();
   }
-  view.draw(s, live ? dt * speed : 0, sel, ghost, aim);
+  view.draw(s, live ? dt * speed : 0, dt, sel, ghost, aim);
   updateHud();
   updateSpells();
-  requestAnimationFrame(frame);
 }
 
 function handleEvents(): void {
@@ -503,7 +601,7 @@ function announceNew(): void {
   localStorage.setItem('jellysiege.seen', JSON.stringify([...seen]));
   if (s.round === 1) return; // Lime and Orange: nothing to warn about yet
   const k = fresh[fresh.length - 1];
-  showNews(`<img src="${view.jellyPicture(k, 40)}" alt="" />`, `New jelly: ${JELLY[k].name}`, JELLY[k].about, 'jellies');
+  showNews(`<img src="${view.jellyPicture(k)}" alt="" />`, `New jelly: ${JELLY[k].name}`, JELLY[k].about, 'jellies');
 }
 let newsTimer = 0;
 /** A banner across the top of the map. Tap it to open that part of the guide. */
@@ -524,7 +622,7 @@ function showNews(pic: string, title: string, text: string, tab: GuideTab | null
 function cardHtml(c: Card): string {
   if (c.kind === 'tower') {
     const t = TOWER[c.id];
-    return `<span class="card-kind">New tower</span><span class="card-icon">${t.icon}</span><b>${t.name}</b><small>${t.desc}</small>`;
+    return `<span class="card-kind">New tower</span><span class="card-icon">${pic(t.id)}</span><b>${t.name}</b><small>${t.desc}</small>`;
   }
   if (c.kind === 'relic') return `<span class="card-kind">Relic</span><span class="card-icon">${RELICS[c.id].icon}</span><b>${RELICS[c.id].name}</b><small>${RELICS[c.id].desc}</small>`;
   return `<span class="card-kind curse">Curse · +💰${c.pay}</span><span class="card-icon">${CURSES[c.id].icon}</span><b>${CURSES[c.id].name}</b><small>${CURSES[c.id].desc} Pays 💰${c.pay} now.</small>`;
@@ -550,7 +648,7 @@ function runSummary(): string {
   const r = s.run;
   if (!r) return '';
   const chips = [
-    ...r.pool.map((t) => `<span title="${esc(TOWER[t].name)}">${TOWER[t].icon}</span>`),
+    ...r.pool.map((t) => `<span title="${esc(TOWER[t].name)}">${pic(t)}</span>`),
     ...r.relics.map((x) => `<span title="${esc(RELICS[x].name)}: ${esc(RELICS[x].desc)}">${RELICS[x].icon}</span>`),
     ...r.curses.map((x) => `<span class="curse" title="${esc(CURSES[x].name)}: ${esc(CURSES[x].desc)}">${CURSES[x].icon}</span>`),
   ];
@@ -605,7 +703,7 @@ $('quit').onclick = () => {
     ['Restart', () => startGame(again(s))],
     [testing ? 'Back to editor' : 'Menu', exitGame],
   ];
-  showDialog('Paused', `<p>${esc(s.map.name)} · ${DIFF[s.diff].name} · ${MODES[s.mode].name} · ${WEATHER[s.weather].icon} ${WEATHER[s.weather].name}${s.daily ? ' · 📅 Daily' : ''}</p>${runSummary()}<p>${testing ? 'Test games are not saved.' : 'Your game is saved at the end of each round.'}</p>`, btns);
+  showDialog('Paused', `<p>${esc(s.map.name)} · ${DIFF[s.diff].name} · ${MODES[s.mode].name} · ${WEATHER[s.weather].icon} ${WEATHER[s.weather].name}${s.daily ? ' · 📅 Daily' : ''}</p>${runSummary()}<p>${testing ? 'Test games are not saved.' : 'Your game is saved at the end of each round.'}</p>${gfxHtml()}`, btns);
 };
 
 // ── Spells ─────────────────────────────────────────────────────
@@ -693,7 +791,7 @@ function renderPanel(): void {
     ];
     const starLine = t.stars ? '⭐'.repeat(t.stars) + ' ' : '';
     p.innerHTML = `<div class="tinfo">
-      <div class="thead"><span class="ticon">${def.icon}</span><div><b>${def.name}</b><small>${starLine}${sub}</small></div>
+      <div class="thead"><span class="ticon">${pic(t.kind)}</span><div><b>${def.name}</b><small>${starLine}${sub}</small></div>
         <button class="x" id="tinfo" title="Everything this tower does">ⓘ</button><button class="x" id="desel" title="Close (Esc)">✕</button></div>
       <p class="stats">${statLine(t.kind, t.eff).map((x) => `<span>${x}</span>`).join('')}</p>
       ${perkHtml}${extras.length ? `<p class="stats perks">${extras.join('')}</p>` : ''}
@@ -737,7 +835,7 @@ function renderPanel(): void {
       return `<h4>${ROLE_NAME[role]}</h4><div class="shop">${items.map((t) => {
         const key = list.indexOf(t) + 1;
         return `<div class="buy${placing === t.id ? ' on' : ''}" data-id="${t.id}" data-cost="${towerCost(s, t.id)}" role="button" tabindex="0" title="${esc(t.desc)}">
-          <span class="b-icon">${t.icon}</span><span class="b-name">${t.name}</span><span class="b-cost">💰${towerCost(s, t.id)}</span>${key <= 9 ? `<kbd>${key}</kbd>` : ''}
+          <span class="b-icon">${pic(t.id)}</span><span class="b-name">${t.name}</span><span class="b-cost">💰${towerCost(s, t.id)}</span>${key <= 9 ? `<kbd>${key}</kbd>` : ''}
           <button class="i" data-info="${t.id}" title="What does it do?">ⓘ</button></div>`;
       }).join('')}</div>`;
     };
@@ -803,7 +901,7 @@ function select(t: Tower | null): void {
 
 // ── Pointer on the map ─────────────────────────────────────────
 
-const canvas = $<HTMLCanvasElement>('view');
+const canvas = $('pad');
 let downOnMap = false;
 
 function updateGhost(e: PointerEvent): void {
@@ -822,7 +920,8 @@ canvas.addEventListener('pointerdown', (e) => {
   downOnMap = true;
   canvas.setPointerCapture(e.pointerId);
   const { x, y } = view.toWorld(e.clientX, e.clientY);
-  if (!placing && !aiming && collect(s, x, y)) {
+  const bag = view.pickCoin(e.clientX, e.clientY, s.coins);
+  if (!placing && !aiming && (bag ? collect(s, bag.x, bag.y) : collect(s, x, y))) {
     handleEvents();
     downOnMap = false;
     return;
@@ -833,8 +932,8 @@ canvas.addEventListener('pointermove', (e) => {
   if (e.pointerType === 'mouse' || downOnMap) updateGhost(e);
   // Sweep over coin bags to pick them up.
   if (s.coins.length && (e.pointerType === 'mouse' || downOnMap)) {
-    const { x, y } = view.toWorld(e.clientX, e.clientY);
-    if (collect(s, x, y, 22)) handleEvents();
+    const bag = view.pickCoin(e.clientX, e.clientY, s.coins, 22);
+    if (bag && collect(s, bag.x, bag.y)) handleEvents();
   }
 });
 canvas.addEventListener('pointerleave', (e) => {
@@ -868,8 +967,7 @@ canvas.addEventListener('pointerup', (e) => {
     ghost = e.pointerType === 'mouse' && placing ? ghost : null;
     return;
   }
-  const hit = s.towers.find((t) => Math.hypot(t.x - x, t.y - y) <= TOWER[t.kind].r + 8);
-  select(hit ?? null);
+  select(view.pick(e.clientX, e.clientY, s.towers));
 });
 
 addEventListener('keydown', (e) => {
@@ -893,11 +991,7 @@ addEventListener('keydown', (e) => {
 });
 
 addEventListener('resize', () => {
-  if (!$('game').hidden) view.resize();
-  if (!$('editor').hidden) {
-    edView.resize();
-    drawEd();
-  }
+  layout();
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && running && s.inRound) paused = true;
@@ -905,7 +999,6 @@ document.addEventListener('visibilitychange', () => {
 
 // ── Map editor ─────────────────────────────────────────────────
 
-const edView = new View($<HTMLCanvasElement>('ed-view'));
 let draft: Draft = { id: newId(), name: 'My map', theme: 'meadow', paths: [[]] };
 let edPath = 0;
 let edHover: Pt | null = null;
@@ -926,16 +1019,12 @@ function openEditor(d: Draft, keepSaved = false): void {
   $('menu').hidden = true;
   $('game').hidden = true;
   $('editor').hidden = false;
-  edView.resize();
+  layout();
+  view.clearFx();
   renderEd();
 }
 
-function drawEd(): void {
-  edView.drawEditor(toMap(draft), draft.paths, edPath, edHover);
-}
-
 function renderEd(): void {
-  drawEd();
   const issues = problems(draft);
   const ok = draft.paths.some((p) => p.length >= 2);
   const exists = loadDrafts().some((x) => x.id === draft.id);
@@ -1059,13 +1148,13 @@ function cleanDraft(): Draft {
   return d;
 }
 
-const edCanvas = $<HTMLCanvasElement>('ed-view');
+const edCanvas = $('ed-pad');
 const edPoint = (e: PointerEvent): Pt => {
-  const { x, y } = edView.toWorld(e.clientX, e.clientY);
+  const { x, y } = view.toWorld(e.clientX, e.clientY);
   return [Math.max(0, Math.min(1000, snap(x))), Math.max(0, Math.min(600, snap(y)))];
 };
 function pointAtCursor(e: PointerEvent): { p: number; i: number } | null {
-  const { x, y } = edView.toWorld(e.clientX, e.clientY);
+  const { x, y } = view.toWorld(e.clientX, e.clientY);
   for (let p = 0; p < draft.paths.length; p++)
     for (let i = 0; i < draft.paths[p].length; i++) {
       const [px, py] = draft.paths[p][i];
@@ -1112,15 +1201,12 @@ edCanvas.addEventListener('pointermove', (e) => {
       draft.paths[dragging.p][dragging.i] = pt;
       saved = false;
     }
-    drawEd();
     return;
   }
   edHover = e.pointerType === 'mouse' ? pt : null;
-  drawEd();
 });
 edCanvas.addEventListener('pointerleave', () => {
   edHover = null;
-  drawEd();
 });
 edCanvas.addEventListener('pointerup', (e) => {
   clearTimeout(pressTimer);
@@ -1159,7 +1245,8 @@ document.addEventListener('touchend', (e) => {
 }, { passive: false });
 
 showMenu();
+requestAnimationFrame(frame);
 
 // For testing: ?debug gives the console a handle on the game.
 if (location.search.includes('debug'))
-  Object.assign(window, { jelly: { get s() { return s; }, step, view, handleEvents, sel: (t: Tower | null) => select(t), draw: () => view.draw(s, 0.016, sel, ghost, aim), cast, start: startGame, newGame, load } });
+  Object.assign(window, { jelly: { get s() { return s; }, step, view, handleEvents, sel: (t: Tower | null) => select(t), draw: () => view.draw(s, 0.016, 0.016, sel, ghost, aim), cast, start: startGame, newGame, load } });
