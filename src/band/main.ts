@@ -397,3 +397,5 @@ function init(): void {
 init();
 // Family sync: pick up the family's newer settings (language, voice…).
 syncOnOpen(undefined, () => !document.getElementById('menu')!.hidden && location.reload());
+// The 3D stage; the flat one shows until it's ready, and stays if it can't load.
+import('./scene').catch(() => {});

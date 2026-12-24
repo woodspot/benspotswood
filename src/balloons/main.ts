@@ -101,6 +101,8 @@ function spawn(now: number): void {
   el.innerHTML = balloonSvg(spec);
   const b: Balloon = { id: nextId++, spec, el, x, y: h + 10, speed: h / (8 + rng() * 3), phase: rng() * Math.PI * 2 };
   el.dataset.id = String(b.id);
+  el.dataset.color = spec.color; // the 3D picture (scene.ts) draws from these
+  el.dataset.shape = spec.shape ?? '';
   stage().appendChild(el);
   balloons.push(b);
   lastSpawn = now;
@@ -154,6 +156,7 @@ function onPop(b: Balloon): void {
   const cx = r.left + r.width / 2;
   const cy = r.top + r.width * 0.55;
   const color = COLOR_HEX[b.spec.color];
+  b.el.dataset.popped = '1';
   remove(b);
   sfx.pop();
   lastTouch = performance.now();
@@ -326,3 +329,5 @@ function init(): void {
 init();
 // Family sync: if the family has newer settings (language, voice…), start again with them.
 syncOnOpen(undefined, () => !document.getElementById('menu')!.hidden && location.reload());
+// The 3D picture; the flat balloons show until it's ready, and stay if it can't load.
+import('./scene').catch(() => {});

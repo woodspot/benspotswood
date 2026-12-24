@@ -211,3 +211,5 @@ function init(): void {
 init();
 // Family sync: if the family has newer settings (language, voice…), start again with them.
 syncOnOpen(undefined, () => !document.getElementById('menu')!.hidden && location.reload());
+// The 3D playroom; the flat look shows until it's ready, and stays if it can't load.
+import('./scene').catch(() => {});

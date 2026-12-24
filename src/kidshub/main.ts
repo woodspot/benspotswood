@@ -13,3 +13,5 @@ bindSettings();
 lockGestures();
 // Family sync: pick up the family's newer settings (language, voice…) for the games.
 syncOnOpen(undefined, () => $('grown').hidden && location.reload());
+// The 3D meadow behind the buttons; the flat sky stays if it can't load.
+import('./scene').catch(() => {});

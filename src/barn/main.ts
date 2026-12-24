@@ -97,6 +97,7 @@ function peek(spotEl: HTMLElement): void {
   boing();
   spotEl.querySelector('.animal')!.innerHTML = drawing(ANIMAL_MAP[id].emoji);
   spotEl.querySelector('.name')!.textContent = word(id);
+  spotEl.dataset.animal = id; // the 3D picture (scene.ts) shows whoever this says
   spotEl.classList.add('open');
   const [x, y] = centerOf(spotEl);
   setTimeout(() => burst(stage(), x, y - 20, CONFETTI, 12, 80), 200);
@@ -225,3 +226,5 @@ function init(): void {
 init();
 // Family sync: if the family has newer settings (language, voice…), start again with them.
 syncOnOpen(undefined, () => !document.getElementById('menu')!.hidden && location.reload());
+// The 3D farm; the flat one shows until it's ready, and stays if it can't load.
+import('./scene').catch(() => {});

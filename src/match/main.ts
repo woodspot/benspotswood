@@ -49,7 +49,7 @@ function showWord(i: number, x: number, y: number): void {
 // ── Cards ──────────────────────────────────────────────────────
 
 function cardHtml(i: number, pic: number, up: boolean, extra = ''): string {
-  return `<button class="card ${up ? 'up' : ''} ${extra}" data-i="${i}" aria-label="${up ? picOf(pic).name : 'card'}">
+  return `<button class="card ${up ? 'up' : ''} ${extra}" data-i="${i}" data-e="${picOf(pic).e}" aria-label="${up ? picOf(pic).name : 'card'}">
     <span class="inner"><span class="face front">${drawing(picOf(pic).e)}</span><span class="face cover"></span></span>
   </button>`;
 }
@@ -285,3 +285,5 @@ function init(): void {
 init();
 // Family sync: if the family has newer settings (language, voice…), start again with them.
 syncOnOpen(undefined, () => !document.getElementById('menu')!.hidden && location.reload());
+// The 3D cards; the flat look shows until it's ready, and stays if it can't load.
+import('./scene').catch(() => {});

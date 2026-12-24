@@ -67,7 +67,7 @@ function showMenu(): void {
   $('players').innerHTML = players
     .map(
       (p) => `<button class="player" data-id="${p.id}">
-        <span class="avatar">${drawing(p.avatar)}</span>
+        <span class="avatar" data-e="${p.avatar}">${drawing(p.avatar)}</span>
         ${p.name ? `<span class="pname">${esc(p.name)}</span>` : ''}
         <span class="pstars">⭐ ${p.stars}</span>
       </button>`,
@@ -108,7 +108,7 @@ function renderTrail(): void {
     const deco = stops
       .map((s, k) => {
         const x = xAt(s.index) > 50 ? 14 + (k % 2) * 6 : 80 - (k % 2) * 6;
-        return `<span class="deco" style="left:${x}%;top:${TOP + k * ROW - 10}px">${drawing(w.deco[k % w.deco.length])}</span>`;
+        return `<span class="deco" data-e="${w.deco[k % w.deco.length]}" style="left:${x}%;top:${TOP + k * ROW - 10}px">${drawing(w.deco[k % w.deco.length])}</span>`;
       })
       .join('');
     return `<div class="world w-${w.id}">
@@ -122,7 +122,7 @@ function renderTrail(): void {
             return `<button class="stop ${state}" data-stop="${s.index}" style="left:${xAt(s.index)}%;top:${TOP + k * ROW}px" aria-label="Stop ${s.index + 1}">
               <span class="icon">${kindIcon(s.kind)}</span>
               ${state === 'done' ? '<span class="badge">⭐</span>' : state === 'locked' ? '<span class="badge lock">🔒</span>' : ''}
-              ${s.index === Math.min(me.done, STOP_COUNT - 1) ? `<span class="here">${drawing(me.avatar)}</span>` : ''}
+              ${s.index === Math.min(me.done, STOP_COUNT - 1) ? `<span class="here" data-e="${me.avatar}">${drawing(me.avatar)}</span>` : ''}
             </button>`;
           })
           .join('')}
@@ -415,3 +415,5 @@ function init(): void {
 init();
 // Family sync: if the family has newer settings or progress, start again with them (only on the players screen).
 syncOnOpen(undefined, () => screen === 'menu' && $('grown').hidden && location.reload());
+// The 3D worlds; the flat look shows until it's ready, and stays if it can't load.
+import('./scene').catch(() => {});

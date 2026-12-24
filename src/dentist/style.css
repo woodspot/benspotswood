@@ -89,3 +89,13 @@ body { background: linear-gradient(#7fd9cf, #b6ebe4 55%, #e4f7f3); }
   background: #6cc2f0; animation: splash .5s ease-out forwards;
 }
 @keyframes splash { to { transform: translate(var(--dx), var(--dy)); opacity: 0; } }
+
+/* The 3D patient, mouth and tools are drawn behind, exactly where these are; these stay as the things to touch. */
+.is3d .lamp { display: none; }
+.is3d .patient { background: none; box-shadow: none; margin-bottom: min(3.5dvh, 28px); }
+.is3d .patient .face, .is3d .patient::after, .is3d .mouth > svg, .is3d .tool-btn svg { opacity: 0 !important; }
+.is3d .tool { filter: none; opacity: 0; }
+.is3d .bub, .is3d .water { background: none; box-shadow: none; }
+.is3d .tray { background: rgba(255,255,255,.16); box-shadow: inset 0 0 0 2px rgba(255,255,255,.55), 0 10px 26px rgba(0,60,60,.2); }
+.is3d .tool-btn { background: rgba(255,255,255,.1); box-shadow: inset 0 2px 3px rgba(255,255,255,.8), inset 0 -4px 8px rgba(0,60,60,.12); }
+.is3d .tool-btn.on { background: rgba(255,226,110,.14); box-shadow: 0 0 0 4px #f7b52d, 0 6px 14px rgba(0,0,0,.18); }

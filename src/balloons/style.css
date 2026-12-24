@@ -52,3 +52,6 @@
 .target.counting { display: grid; grid-template-columns: repeat(5, 34px); gap: 6px; height: auto; padding: 10px 14px; }
 .target.counting .dot { width: 34px; height: 34px; border-width: 3px; font-size: 1rem; }
 .t-num { font-size: 3rem; font-weight: 900; color: #f5a623; font-variant-numeric: tabular-nums; line-height: 1; }
+
+/* The 3D balloon is drawn behind; this stays as the thing to tap. */
+.is3d .balloon svg { opacity: 0; }

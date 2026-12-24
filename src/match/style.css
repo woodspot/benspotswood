@@ -78,3 +78,6 @@
   75% { transform: translate(-50%, -80%) scale(1); opacity: 1; }
   100% { transform: translate(-50%, -100%) scale(1); opacity: 0; }
 }
+
+/* The 3D cards are drawn behind; these stay as the things to tap. */
+.is3d .card .inner { opacity: 0; }

@@ -120,7 +120,7 @@ function teethFor(p: Patient): Record<'top' | 'bottom', Tooth[]> {
   return { top: make('top'), bottom: make('bottom') };
 }
 
-const room = () => ({ w: Math.min(innerWidth * 0.98, 760), h: Math.max(200, innerHeight - 250) });
+const room = () => ({ w: Math.min(innerWidth * 0.98, 760), h: Math.max(200, innerHeight - (document.body.classList.contains('is3d') ? 285 : 250)) });
 function fitMouth(): void {
   const { w, h } = room();
   stretch = Math.min(1.55, Math.max(1, (h * VB_W) / (w * VB_H)));
@@ -269,7 +269,7 @@ function startPatient(): void {
   fixed = 0;
   stage().className = 'stage';
   stage().innerHTML = `
-    <div class="patient"><span class="face">${drawing(patient.e)}</span></div>
+    <div class="patient" data-who="${patient.e}"><span class="face">${drawing(patient.e)}</span></div>
     <div class="mouth">${closedSvg(patient)}${mouthSvg(patient, teeth)}</div>
     <div class="tray">${TOOLS.map((t) => `<button class="tool-btn${t.id === tool ? ' on' : ''}" data-tool="${t.id}" aria-label="${t.name}">${TOOL_SVG[t.id]}</button>`).join('')}</div>
     <div id="tool" class="tool" hidden></div>`;
@@ -290,6 +290,7 @@ function startPatient(): void {
     const el = document.createElementNS(SVGNS, 'g') as SVGGElement;
     el.setAttribute('class', `prob p-${p.kind}`);
     const l: Live = { p, el, cx, cy, r, step: 0, left: 1 };
+    Object.assign(el.dataset, { x: String(cx), y: String(cy), r: String(r), kind: p.kind, snack: p.snack ?? '' }); // for the 3D picture
     el.innerHTML = problemSvg(l);
     probs.append(el);
     return l;
@@ -632,3 +633,5 @@ function init(): void {
 
 init();
 syncOnOpen(undefined, () => !document.getElementById('menu')!.hidden && location.reload());
+// The 3D patient; the flat one shows until it's ready, and stays if it can't load.
+import('./scene').catch(() => {});

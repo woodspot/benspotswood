@@ -113,3 +113,11 @@ body { background: radial-gradient(120% 80% at 50% 0%, #7d5ee0, #4b2f9e 55%, #2a
 .song-title { font-size: min(16vw, 11dvh, 90px); line-height: 1; }
 .song-track { width: min(80vw, 420px); height: 14px; border-radius: 99px; background: rgba(255,255,255,.22); overflow: hidden; }
 .song-track i { display: block; height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, #ec4038, #f7cf2d, #3fbf5a, #3a7ff0, #9b5de5); transition: width .2s; }
+
+/* The 3D stage is drawn behind; the players and bars stay as the things to tap. */
+.is3d .lights { display: none; }
+.is3d .player { background: none; box-shadow: none; }
+.is3d .player > *, .is3d .teacher > * { opacity: 0; }
+.is3d .bars { background: none; box-shadow: none; }
+.is3d .bar { opacity: 0; }
+.is3d .song-pick { box-shadow: inset 0 3px 2px rgba(255,255,255,.6), inset 0 -12px 18px rgba(0,0,0,.18), inset 0 26px 34px rgba(255,255,255,.2), 0 9px 0 rgba(0,0,0,.25), 0 20px 30px rgba(0,0,0,.35); }

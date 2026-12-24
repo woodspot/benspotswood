@@ -33,3 +33,9 @@ What someone needs to know before changing this site. The [README](../README.md)
 - The repository is public. Keep keys and personal details out of code, docs and pull requests.
 - `.env` and `public/api/data/` are ignored by git and must stay that way.
 - To use `/api` in development, run `php -S 127.0.0.1:8099 -t public`; Vite passes requests to it.
+
+## Toddler games in 3D
+- The page is still the game: its elements are what gets touched, and they hold all the rules and timing. `scene.ts` only reads them (`World.follow(selector, key, make, update, gone)`) and draws a 3D thing at the same place behind the page.
+- `body.is3d` hides the flat art. It is only set once the 3D picture is ready, so a device that can't draw it, or a file that fails to load, keeps the flat look.
+- To give a 3D thing extra information, put it in a `data-` attribute from the game's `main.ts`.
+- Quality is saved in `localStorage` as `kids3d.look` and steps down by itself on slow devices.

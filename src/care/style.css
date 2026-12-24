@@ -131,3 +131,13 @@ body { background: linear-gradient(#5cc3e0, #8fd8ea 60%, #c6eef5); }
 .food.placed { pointer-events: none; background: transparent; box-shadow: none; }
 .food.eaten { opacity: 0; transition: opacity .3s .2s; }
 @keyframes wig { 25% { transform: rotate(-10deg); } 75% { transform: rotate(10deg); } }
+
+/* The 3D bathroom and picnic are drawn behind; these stay as the things to touch. */
+.is3d .tiles { display: none; }
+.is3d .bather > .pet, .is3d .bather::after, .is3d .marks, .is3d .tub, .is3d .tool > *, .is3d .tool-home, .is3d .diner > .pet, .is3d .diner > .bowl { opacity: 0 !important; }
+.is3d .tool { filter: none; font-size: 0; width: 88px; height: 88px; }
+.is3d .bub, .is3d .water { background: none; box-shadow: none; }
+.is3d .tool-dock { background: radial-gradient(circle, rgba(255,255,255,.5), rgba(255,255,255,0) 70%); box-shadow: none; animation: none; }
+.is3d .basket { background: none; box-shadow: none; }
+.is3d .food, .is3d .food.held { background: none; box-shadow: none; filter: none; }
+.is3d .food > * { opacity: 0; }

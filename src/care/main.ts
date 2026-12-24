@@ -78,7 +78,7 @@ function startBath(): void {
   stage().className = 'stage bath';
   stage().innerHTML = `
     <div class="tub-wrap">
-      <div class="bather"><span class="pet">${drawing(bather.e)}</span><div class="marks"></div></div>
+      <div class="bather" data-pet="${bather.e}"><span class="pet">${drawing(bather.e)}</span><div class="marks"></div></div>
       <div class="tub"><i class="foam"></i><i class="leg l"></i><i class="leg r"></i></div>
     </div>
     <div class="tool-dock"><span class="tool-home">${TOOLS.scrub()}</span></div>
@@ -386,3 +386,5 @@ function init(): void {
 init();
 // Family sync: pick up the family's newer settings (language, voice…).
 syncOnOpen(undefined, () => !document.getElementById('menu')!.hidden && location.reload());
+// The 3D picture; the flat one shows until it's ready, and stays if it can't load.
+import('./scene').catch(() => {});

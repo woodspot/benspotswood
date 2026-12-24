@@ -105,3 +105,8 @@ body { background: linear-gradient(#5fb8ec, #a8dcf7 45%, #d8f0ff); }
 }
 .ask[hidden] { display: none; }
 .ask .spk { font-size: .8em; }
+
+/* The 3D farm is drawn behind; the places and animals here stay as the things to tap. */
+.is3d .spot > :not(.name), .is3d .critter > span:first-child { opacity: 0 !important; }
+.is3d .critter, .is3d .critter.found { background: none; box-shadow: none; }
+.is3d .name { box-shadow: inset 0 -3px 0 rgba(0,0,0,.08), 0 5px 14px rgba(0,40,20,.35); }

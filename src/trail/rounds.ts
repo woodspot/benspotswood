@@ -476,7 +476,7 @@ function dropSpec(r: Round, c: Ctx): DropSpec {
     case 'feed':
       return {
         html: `<div class="feed">
-            <div class="friend drop" data-goes="friend">${drawing(r.friend.e)}<div class="want">${r.n}<span>${drawing(r.food.e)}</span></div></div>
+            <div class="friend drop" data-e="${r.friend.e}" data-goes="friend">${drawing(r.friend.e)}<div class="want">${r.n}<span>${drawing(r.food.e)}</span></div></div>
             <div class="fed">${'<i></i>'.repeat(r.n)}</div>
           </div>${pieceRow(Array.from({ length: r.n + 2 }, () => `<div class="piece food" data-goes="friend">${drawing(r.food.e)}</div>`))}`,
         total: r.n,
