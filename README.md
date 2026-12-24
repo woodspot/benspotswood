@@ -51,7 +51,7 @@ npm run build    # production files in dist/
 
 ## Deploying
 
-Every push to `main` builds the site and uploads `dist/` to Hostinger via `.github/workflows/deploy.yml`.
+Every push to `main` builds the site and uploads `dist/` to Hostinger via `.github/workflows/deploy.yml`. Pull requests are tested and built by `.github/workflows/ci.yml`. Project conventions are in [docs/KNOWLEDGE.md](docs/KNOWLEDGE.md).
 
 One-time setup:
 

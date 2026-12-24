@@ -1,0 +1,34 @@
+{
+  "project": "games.benspotswood.com",
+  "stack": "TypeScript, Vite, Vitest, CesiumJS; small PHP API; Hostinger over FTP",
+  "baseBranch": "main",
+  "mode": "pr",
+  "mergeMethod": "merge",
+  "env": {},
+  "commands": {
+    "install": "npm ci",
+    "test": "npm test -- --testTimeout=30000",
+    "build": "npm run build",
+    "production": "set -e; sha=$(git rev-parse HEAD); id=$(gh run list --workflow deploy.yml --commit \"$sha\" --limit 1 --json databaseId --jq '.[0].databaseId // empty'); if [ -z \"$id\" ]; then echo \"No publish run found for $sha\"; exit 1; fi; gh run watch \"$id\" --exit-status"
+  },
+  "verify": ["test", "build"],
+  "staging": ["test", "build"],
+  "ownership": {
+    "backend": ["public/api/**"],
+    "frontend": ["src/**", "index.html", "*/index.html", "public/**", "vite.config.ts", "tsconfig.json", "package.json", "package-lock.json"],
+    "database": [],
+    "qa": ["src/**/*.test.ts"],
+    "devops": [".github/**", "scripts/**", "vite.config.ts", "package.json", "package-lock.json"],
+    "docs": ["README.md", "docs/**", "*/DESIGN.md"]
+  },
+  "gated": {
+    "commands": ["gh\\s+workflow\\s+run", "git\\s+push\\b.*\\bmain\\b", "\\b(lftp|ftp)\\b"],
+    "securityPaths": ["public/api/**", ".github/**"],
+    "paths": []
+  },
+  "breaking": { "vite.config.ts": "index\\.html" },
+  "forbidden": [".env", "public/api/data/**"],
+  "worktree": { "copy": [], "link": [], "setup": ["install"] },
+  "limits": { "parallelItems": 2, "remediationCycles": 3, "itemsPerRun": 3, "maxItemsPerRun": 10 },
+  "timeoutMinutes": 30
+}
