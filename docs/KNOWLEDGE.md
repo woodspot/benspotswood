@@ -51,7 +51,10 @@ What someone needs to know before changing this site. The [README](../README.md)
 
 ## Evermark: rules that hold the game together
 
-- `Game.act()` is the only way to change a match. It returns '' or the reason it was refused, and the same decks, seed and list of acts always give the same match. A match in progress is saved as that list, so changing a card or rule can make an old saved match play out differently.
+- `Game.act()` is the only way to change a match. It returns '' or the reason it was refused, and the same decks, seed and list of acts always give the same match. A match in progress is saved as that list, so changing a card or rule can make an old saved match play out differently. After a rule change, raise `RULES` in `meta.ts`: saved matches from older rules are then dropped.
 - `CARDS` ids are in saves (`evermark.save`: owned cards and decks). Rename a card's `name` freely, but never its id.
-- `luck()` in `engine.ts` softens long waits for power for both players. It draws from the match's own random numbers; never use `Math.random` in the engine.
+- Two lanes, no blocking, no power cards. Power grows by 1 a turn. Attackers choose their targets inside their lane, Guard units first. The Road (left, lane 0) adds 1 damage against the player; the Mist (right, lane 1) hides new units until their owner's next turn. Each 5 health lost breaks a seal and draws a card, and a Fate card drawn that way may be played for free on either turn.
+- A target number is a unit's id when positive, a player from -1 to -9 (`face`), and a lane from -10 down (`laneAt`).
+- Never use `Math.random` in the engine: it has its own random numbers.
+- A draft's offers and rivals come only from its seed, so changing the card pool changes the rest of a draft in progress, but never the cards already picked.
 - After changing a card, have the computer play itself a few thousand times: the five marks should stay between 45% and 55%.

@@ -1,86 +1,63 @@
 // The computer player. It tries each thing it could do on a copy of the game, scores what it is left with, and does the best one. It never looks at your hand or at either deck.
-import { Act, Card, Game, P, Unit, face, isFace, other } from './engine';
-import { CARDS, Skill } from './cards';
+import { Act, Card, Game, Lane, P, SEAL, Unit, face, isFace, other } from './engine';
+import { CARDS } from './cards';
 
-const SK: Record<string, number> = { fly: 1.3, over: 0.5, quick: 0.8, life: 1.2, endure: 0.6, charge: 0.1, hunter: 0.6, deadly: 1.6, ward: 1.2, sneak: 1.4, reckless: -0.4, focus: 1 };
+const SK: Record<string, number> = { guard: 0.8, fly: 0.9, over: 0.5, quick: 1, life: 1.2, regen: 1, charge: 0.1, hunter: 0.1, deadly: 1.8, ward: 1.3, sneak: 1.2, reckless: -0.5, focus: 1 };
 /** What a unit on the table is worth. */
 export function worth(g: Game, u: Unit): number {
-  const a = g.atk(u), h = Math.max(0, g.max(u)), sk = g.skills(u); if (h <= 0) return 0; let v = 0.6 + a * 1.05 + h * 0.8; for (const k of sk) v += k.startsWith('rally') ? +k.slice(5) * 0.7 : (SK[k] ?? 0) * (k === 'fly' || k === 'sneak' || k === 'life' ? 0.4 + a * 0.25 : 1);
-  const d = CARDS[u.id]; if (!u.mute) { if (d.aura || d.on?.turn || d.on?.cast || d.on?.surge || d.on?.fallen || d.on?.anydeath || d.on?.breach || d.on?.attack) v += 1.6; if (d.on?.death) v -= 0.3; if (d.awaken && !u.woke) v += 0.8; } if (u.ward) v += sk.includes('ward') ? 0 : 1; if (sk.includes('frozen')) v = v * 0.12 + 0.2; else if (u.stun) v -= Math.min(2.2, a * 0.5); return v;
+  const a = g.atk(u), h = Math.max(0, g.hp(u)), sk = g.skills(u); if (h <= 0) return 0; let v = 0.6 + a * 1.1 + h * 0.75; for (const k of sk) v += k.startsWith('rally') ? +k.slice(5) * 0.7 : k === 'ward' ? 0 : (SK[k] ?? 0) * (k === 'life' ? 0.4 + a * 0.25 : 1);
+  const d = CARDS[u.id]; if (!u.mute) { if (d.aura || d.thrift || d.on?.turn || d.on?.surge || d.on?.cast || d.on?.fallen || d.on?.anydeath || d.on?.breach || d.on?.attack || d.on?.slay) v += 1.7; if (d.on?.death) v -= 0.3; if (d.awaken && !u.woke) v += 0.8; } if (u.ward) v += SK.ward + a * 0.1; if (u.hid) v += 0.3; if (u.lane === 0 && !sk.includes('guard')) v += CARDS[u.id].atk! >= CARDS[u.id].hp! ? 0.4 : 0.12; if (sk.includes('frozen')) v = v * 0.15 + 0.2; else if (u.stun) v -= Math.min(2.4, a * 0.5); return v;
 }
-const life = (hp: number) => hp <= 0 ? -200 : hp >= 25 ? 14 + (hp - 25) * 0.12 : 14 * Math.pow(hp / 25, 0.62);
+const life = (hp: number) => hp <= 0 ? -200 : hp >= 30 ? 23 + (hp - 30) * 0.12 : 23 * Math.pow(hp / 30, 0.66);
 export function score(g: Game, me: P): number {
-  if (g.winner !== null) return g.winner === me ? 1000 : -1000; const side = (p: P) => { const s = g.sides[p]; let v = life(s.hp) + Math.min(10, s.hand.length) * 2 + Math.min(9, s.max) * 1.1; for (const u of s.units) v += worth(g, u); for (const r of s.relics) v += CARDS[r.id].cost * 1.2; if (s.arms) v += g.armsAtk(p) * 0.7 + s.armor * 0.5; return v; };
+  if (g.winner !== null) return g.winner === me ? 1000 : -1000; const side = (p: P) => { const s = g.sides[p]; let v = life(s.hp) + Math.min(10, s.hand.length) * 2.1 + Math.min(12, s.max) * 0.9 + s.sparks * 0.5 - s.dry; for (const u of s.units) v += worth(g, u); for (const r of s.relics) v += CARDS[r.id].cost * 1.2; if (s.arms) v += g.armsAtk(p) * 0.7 + s.armor * 0.5; return v; };
   return side(me) - side(other(me));
 }
 
-// ---------- combat, worked out with numbers only
-interface F { u: Unit; a: number; h: number; v: number; sk: Skill[] }
-const fighter = (g: Game, u: Unit): F => ({ u, a: g.atk(u), h: g.hp(u), v: worth(g, u), sk: g.skills(u) });
-/** How a set of blocks turns out for the attacker: damage that gets through, and value lost on each side. */
-function clash(at: F[], bl: F[], map: number[]): { dmg: number; lostA: number; lostB: number; gainA: number; gainB: number } {
-  const r = { dmg: 0, lostA: 0, lostB: 0, gainA: 0, gainB: 0 };
-  at.forEach((x, i) => { const bs = bl.filter((_b, j) => map[j] === i), over = x.sk.includes('over'), dead = x.sk.includes('deadly'); if (!bs.length) { r.dmg += x.a; if (x.sk.includes('life')) r.gainA += x.a; return; }
-    bs.sort((p, q) => p.h - q.h); let n = x.a, back = 0, killer = false; if (x.sk.includes('life')) r.gainA += x.a; for (const b of bs) { const need = dead ? 1 : b.h, dies = n >= need && x.a > 0; if (dies) { n -= need; r.lostB += b.v; } else n = 0; if (!(dies && x.sk.includes('quick'))) { back += b.a; if (b.a > 0 && b.sk.includes('deadly')) killer = true; if (b.sk.includes('life')) r.gainB += b.a; } }
-    if (over) r.dmg += n; if (back >= x.h || killer) r.lostA += x.v; });
-  return r;
+// ---------- fighting, worked out with numbers only
+interface F { u: Unit; a: number; h: number; v: number; lane: Lane; fly: boolean; sneak: boolean; guard: boolean; deadly: boolean; quick: boolean; ward: boolean; life: boolean; over: boolean; hid: boolean }
+const fighter = (g: Game, u: Unit): F => { const k = g.skills(u); return { u, a: g.atk(u), h: g.hp(u), v: worth(g, u), lane: u.lane, fly: k.includes('fly'), sneak: k.includes('sneak'), guard: k.includes('guard') && !k.includes('frozen') && !u.hid, deadly: k.includes('deadly'), quick: k.includes('quick'), ward: u.ward, life: k.includes('life'), over: k.includes('over'), hid: u.hid }; };
+/** What the attacks still to come this turn look worth to whoever is to move. The best is taken each time, and the units it leaves are what the next one finds. */
+export function toCome(g: Game, me: P): number {
+  const at = g.sides[me].units.filter((u) => g.canAttack(u)).map((u) => fighter(g, u)); if (!at.length) return 0; const foe = other(me), fs = g.sides[foe], bl = fs.units.map((u) => fighter(g, u)).map((f) => f.u.stun ? { ...f, guard: false } : f); let hp = fs.hp + fs.armor, seals = fs.seals, sum = 0; const faceOk = (f: F) => !f.u.sick || g.has(f.u, 'charge');
+  const held = (f: F) => f.sneak ? [] : bl.filter((b) => b.h > 0 && b.guard && b.lane === f.lane && (!f.fly || b.fly)), free = at.filter((f) => faceOk(f) && !held(f).length).reduce((n, f) => n + punch(f), 0); if (free >= hp) return 400;
+  while (at.length) { let best = 0, bi = -1, bt: F | null = null; at.forEach((f, i) => { const gs = held(f); if (!gs.length && faceOk(f)) { const s = hitFace(f, hp, seals) + (CARDS[f.u.id].on?.breach && !f.u.mute ? 2 : 0); if (s > best || bi < 0) { best = s; bi = i; bt = null; } } for (const b of gs.length ? gs : bl) if (b.h > 0 && !b.hid && (f.fly || b.lane === f.lane)) { const s = trade(f, b); if (s > best) { best = s; bi = i; bt = b; } } });
+    if (bi < 0 || best <= 0) break; const f = at.splice(bi, 1)[0]; sum += best; const b = bt as F | null; if (!b) { hp -= punch(f); while (seals > 0 && hp <= seals * SEAL) seals--; } else if (b.ward) b.ward = false; else b.h = f.deadly ? 0 : b.h - f.a; }
+  return sum;
 }
-const can = (a: F, b: F) => !a.sk.includes('sneak') && (!a.sk.includes('fly') || b.sk.includes('fly'));
-/** What a clash is worth to the defender. */
-function forDefender(c: ReturnType<typeof clash>, hp: number, foeHp: number): number { return life(hp - c.dmg + (hp > c.dmg ? c.gainB : 0)) - life(hp) + c.lostA - c.lostB * 1.02 - (life(foeHp + c.gainA) - life(foeHp)); }
-function bestBlocks(at: F[], bl: F[], hp: number, foeHp: number): { map: number[]; v: number } {
-  const map = bl.map(() => -1); let v = forDefender(clash(at, bl, map), hp, foeHp);
-  for (let n = 0; n < 12; n++) { let bi = -1, bt = -1, bv = v + 0.01, bj = -1; for (let j = 0; j < bl.length; j++) for (let i = -1; i < at.length; i++) { if (i === map[j] || (i >= 0 && !can(at[i], bl[j]))) continue; const was = map[j]; map[j] = i; const s = forDefender(clash(at, bl, map), hp, foeHp); if (s > bv) { bv = s; bi = j; bt = i; bj = -1; }
-      // Two blocking together can be worth it when neither is alone.
-      if (i >= 0) for (let k = j + 1; k < bl.length; k++) if (map[k] !== i && can(at[i], bl[k])) { const w = map[k]; map[k] = i; const t = forDefender(clash(at, bl, map), hp, foeHp); if (t > bv + 0.3) { bv = t; bi = j; bt = i; bj = k; } map[k] = w; } map[j] = was; }
-    if (bi < 0) break; map[bi] = bt; if (bj >= 0) map[bj] = bt; v = bv; }
-  return { map, v };
+/** What it deals to a player: 1 more from the Road. */
+const punch = (f: F) => f.a + (f.lane === 0 ? 1 : 0);
+function hitFace(f: F, hp: number, seals: number): number { let k = 0; const a = punch(f); for (let s = seals; s > 0 && hp - a <= s * SEAL; s--) k++; return life(hp) - life(hp - a) + (f.life ? a * 0.35 : 0) - k * 1.5; }
+function trade(f: F, b: F): number { const kill = !b.ward && (f.deadly || f.a >= b.h), back = f.ward ? 0 : kill && f.quick ? 0 : b.a, die = !f.ward && back > 0 && (b.deadly || back >= f.h); return (b.ward ? 1.2 : kill ? b.v + 0.3 : Math.min(0.9, f.a / Math.max(1, b.h)) * b.v * 0.5) - (die ? f.v : (back / Math.max(1, f.h)) * f.v * 0.42) - (f.ward && b.a > 0 ? 1.2 : 0) + (f.life ? f.a * 0.35 : 0); }
+/** How dangerous the table is to me once the enemy gets to move. */
+function danger(g: Game, me: P): number {
+  const s = g.sides[me], hp = s.hp + s.armor; let left = 0; for (const l of [0, 1] as Lane[]) { const walls = g.at(me, l).filter((u) => g.has(u, 'guard') && !g.frozen(u) && !u.stun), foes = g.at(other(me), l).filter((u) => !g.frozen(u) && u.stun < 1).map((u) => ({ a: g.atk(u) + (l ? 0 : 1), past: g.has(u, 'sneak') || (g.has(u, 'fly') && !walls.some((w) => g.has(w, 'fly'))) })); let wall = walls.reduce((n, w) => n + g.hp(w), 0); for (const f of foes.sort((a, b) => a.a - b.a)) if (f.past || wall <= 0) left += f.a; else wall -= f.a; }
+  return left >= hp ? 40 + (left - hp) : (life(hp) - life(hp - left)) * 0.45;
 }
-/** The best attack for whoever's turn it is, and how much better off it leaves them. */
-export function bestAttack(g: Game, me: P): { ids: number[]; gain: number } {
-  if (g.attacked) return { ids: [], gain: 0 }; const mine = g.sides[me].units.filter((u) => g.canAttack(u)).map((u) => fighter(g, u)).filter((f) => f.a > 0 || CARDS[f.u.id].on?.attack); if (!mine.length) return { ids: [], gain: 0 };
-  const foe = other(me), hp = g.sides[foe].hp + g.sides[foe].armor, my = g.sides[me].hp + g.sides[me].armor, bl = g.sides[foe].units.filter((u) => !u.tired && !u.stun && !g.frozen(u)).map((u) => fighter(g, u)), foes = g.sides[foe].units.filter((u) => !g.frozen(u) && !u.stun).map((u) => fighter(g, u)), stay = g.sides[me].units.filter((u) => !g.frozen(u) && !u.tired).map((u) => fighter(g, u));
-  const must = mine.filter((f) => f.sk.includes('reckless'));
-  const danger = (set: F[]) => { const home = stay.filter((f) => !set.includes(f) || f.sk.includes('endure')); let left = foes.reduce((n, f) => n + f.a, 0); const free = [...home]; for (const a of [...foes].sort((x, y) => y.a - x.a)) { const k = free.findIndex((b) => can(a, b)); if (k >= 0) { free.splice(k, 1); left -= a.a; } } return life(my) - life(my - left); };
-  const base = danger([]), value = (set: F[]) => { if (!set.length) return 0; const b = bestBlocks(set, bl, hp, my), c = clash(set, bl, b.map), win = c.dmg >= hp ? 500 : 0; return win - b.v - (danger(set) - base) * 0.75 + set.reduce((n, f) => n + (CARDS[f.u.id].on?.attack && !f.u.mute ? 1.2 : 0) + f.sk.reduce((m, k) => m + (k.startsWith('rally') ? +k.slice(5) * 0.5 : 0), 0), 0); };
-  let set = must, v = value(set); const all = value(mine); if (all > v) { set = [...mine]; v = all; }
-  for (let n = 0; n < 10; n++) { let best: F[] | null = null; for (const f of mine) { if (must.includes(f)) continue; const t = set.includes(f) ? set.filter((x) => x !== f) : [...set, f], s = value(t); if (s > v + 0.05) { v = s; best = t; } } if (!best) break; set = best; }
-  return { ids: set.map((f) => f.u.uid), gain: v };
-}
+const full = (g: Game, me: P): number => { if (g.winner !== null) return score(g, me); const mine = g.turn === me; return score(g, me) + (mine ? Math.min(300, toCome(g, me)) * 0.9 : 0) - danger(g, me); };
 
 // ---------- choosing
 const reseed = (g: Game) => { const c = g.clone(); c.seed = (c.seed * 31 + 77) >>> 0; return c; };
-/** Lets a copy run on, with nobody answering, until it is someone's open turn. */
-function runOn(g: Game, me: P): void { for (let n = 0; n < 12 && g.winner === null; n++) { const w = g.wait; if (w.kind === 'main') return; if (w.kind === 'reply') { if (w.why === 'end') return; g.act({ do: 'pass' }); } else if (w.kind === 'block') g.act({ do: 'block', map: blocks(g, w.who) }); else if (w.kind === 'look') { g.act({ do: 'look', keep: true }); } else return; } void me; }
-function blocks(g: Game, me: P): Record<number, number> { const at = g.attackers.map((x) => g.find(x)!).filter(Boolean).map((u) => fighter(g, u)), bl = g.sides[me].units.filter((u) => !u.tired && !u.stun && !g.frozen(u)).map((u) => fighter(g, u)), b = bestBlocks(at, bl, g.sides[me].hp + g.sides[me].armor, g.sides[other(me)].hp), out: Record<number, number> = {}; bl.forEach((f, j) => { if (b.map[j] >= 0) out[f.u.uid] = at[b.map[j]].u.uid; }); return out; }
-const full = (g: Game, me: P) => score(g, me) + (g.winner === null && g.turn === me && g.wait.kind === 'main' ? Math.min(300, bestAttack(g, me).gain) * 0.9 : 0);
+/** Answers any question that comes up in a copy of the game, without looking. */
+function settle(g: Game): void { for (let n = 0; n < 12 && g.winner === null && g.wait.kind !== 'main'; n++) g.act(g.wait.kind === 'look' ? { do: 'look', keep: true } : { do: 'keep' }); }
 /** Every way this card could be played now. */
-function ways(g: Game, me: P, c: Card): Act[] {
-  const d = CARDS[c.id]; if (!d.t) return [{ do: 'play', uid: c.uid }]; const t = g.targets(me, d); if (!t.length) return [{ do: 'play', uid: c.uid }]; const good = d.t === 'any' ? t.filter((x) => isFace(x) ? x !== face(me) : g.find(x)?.own !== me) : t;
-  if (d.t2) return good.concat(d.t === 'ally' ? [] : []).flatMap((a) => g.targets(me, d, true).filter((x) => x !== a && x !== face(me) && (isFace(x) || g.find(x)?.own !== me)).map((b) => ({ do: 'play' as const, uid: c.uid, t: a, t2: b }))); return good.map((a) => ({ do: 'play', uid: c.uid, t: a }));
-}
-function choosePower(g: Game, me: P): Card | undefined {
-  const s = g.sides[me], list = s.hand.filter((c) => CARDS[c.id].kind === 'power'); if (!list.length) return undefined; const wants = s.hand.filter((c) => CARDS[c.id].kind !== 'power');
-  const v = (c: Card) => { const inf = { ...s.inf }, d = CARDS[c.id]; for (const m of d.gives ?? '') inf[m as 'E']++; let n = d.pair ? (s.units.length ? 0.6 : -0.2) : 0.1; for (const w of wants) { const need = CARDS[w.id].need; for (const m of new Set(need)) { const k = [...need].filter((x) => x === m).length; n -= Math.max(0, k - inf[m as 'E']) * (1 + 1 / (1 + CARDS[w.id].cost)); } } return n; };
-  return [...list].sort((a, b) => v(b) - v(a))[0];
+function ways(g: Game, me: P, c: Card): { t?: number; t2?: number; lane?: Lane }[] {
+  const d = CARDS[c.id], t = d.t ? g.targets(me, d) : [], aims = !t.length ? [{}] : (d.t === 'any' ? t.filter((x) => isFace(x) ? x !== face(me) : g.find(x)?.own !== me) : t).flatMap((a) => d.t2 ? g.targets(me, d, true).filter((x) => x !== a && x !== face(me) && (isFace(x) || g.find(x)?.own !== me)).map((b) => ({ t: a, t2: b })) : [{ t: a }]);
+  return d.kind === 'unit' ? ([0, 1] as Lane[]).filter((l) => g.room(me, l)).flatMap((lane) => aims.map((a) => ({ ...a, lane }))) : aims;
 }
 /** Decides one thing for whoever the game is waiting on. `skill` 0 is easy, 1 is fair, 2 is as good as it gets. */
 export function think(g: Game, skill = 2, rnd: () => number = Math.random): Act {
   const w = g.wait, me = w.who, s = g.sides[me], fuzz = () => skill >= 2 ? 0 : (rnd() - 0.5) * (skill === 1 ? 1.4 : 4);
-  if (w.kind === 'redraw') { const n = s.hand.filter((c) => CARDS[c.id].kind === 'power').length; return s.redraws < 1 && (n < 2 || n > 5) ? { do: 'redraw' } : { do: 'keep' }; }
-  if (w.kind === 'look') { const d = CARDS[w.card.id], land = s.hand.filter((c) => CARDS[c.id].kind === 'power').length; return { do: 'look', keep: d.kind === 'power' ? s.max + land < 6 : s.max + land >= 3 || d.cost <= 2 }; }
-  if (w.kind === 'block') { if (skill === 0 && rnd() < 0.3) return { do: 'block', map: {} }; return { do: 'block', map: blocks(g, me) }; }
-  if (w.kind === 'reply') {
-    if (w.why === 'cast') { const c = g.stack[g.stack.length - 1]?.card, no = g.playable(me)[0]; return no && c && CARDS[c.id].cost >= 3 - (skill ? 0 : 3) ? { do: 'play', uid: no.uid, t: c.uid } : { do: 'pass' }; }
-    const base = reseed(g); base.act({ do: 'pass' }); runOn(base, me); const now = score(w.why === 'end' ? g : base, me); let best: Act = { do: 'pass' }, bv = now + 0.6; if (skill === 0 && rnd() < 0.5) return best;
-    for (const c of g.playable(me)) { const temp = w.why === 'end'; for (const a of ways(g, me, c)) { const t = reseed(g); if (t.act(a)) continue; while (t.winner === null && t.wait.kind === 'reply' && t.wait.why === 'cast') t.act({ do: 'pass' }); if (!temp) { if (t.wait.kind === 'reply') t.act({ do: 'pass' }); runOn(t, me); } const v = score(t, me) + fuzz(); if (v > bv) { bv = v; best = a; } } } return best;
-  }
+  if (w.kind === 'swap') return { do: 'swap', ids: s.hand.filter((c) => CARDS[c.id].cost > (skill ? 3 : 5)).map((c) => c.uid) };
+  if (w.kind === 'look') { const c = CARDS[w.card.id].cost; return { do: 'look', keep: c <= s.max + 2 && !(s.max >= 7 && c <= 1) }; }
+  if (w.kind === 'fate') { let best: Act = { do: 'keep' }, bv = -1e9; const k = reseed(g); k.act(best); settle(k); bv = full(k, me); for (const a of ways(g, me, w.card)) { const t = reseed(g); if (t.act({ do: 'free', ...a })) continue; settle(t); const v = full(t, me); if (v > bv) { bv = v; best = { do: 'free', ...a }; } } return best; }
   // Our own turn.
-  if (!s.powered) { const c = choosePower(g, me); if (c) return { do: 'play', uid: c.uid }; }
-  const now = full(g, me), acts: Act[] = []; for (const c of g.playable(me)) { if (skill === 0 && CARDS[c.id].kind !== 'power' && rnd() < 0.25) continue; if (skill >= 1 && CARDS[c.id].sk?.includes('ambush') && !g.attacked) continue; acts.push(...ways(g, me, c)); }
-  for (const u of s.units) { if (g.has(u, 'hunter') && !u.hunted && g.canAttack(u)) for (const v of g.sides[other(me)].units) acts.push({ do: 'hunt', uid: u.uid, t: v.uid }); const k = CARDS[u.id].awaken; if (k && !u.woke && !u.mute && s.power >= k.cost) acts.push({ do: 'awaken', uid: u.uid }); }
-  if (s.arms && !s.swung) { acts.push({ do: 'swing', t: face(other(me)) }); for (const v of g.sides[other(me)].units) acts.push({ do: 'swing', t: v.uid }); }
-  let best: Act | null = null, bv = now + 0.25; for (const a of acts) { const t = reseed(g); if (t.act(a)) continue; for (let n = 0; n < 6 && t.winner === null && t.wait.kind !== 'main'; n++) t.act(t.wait.kind === 'look' ? { do: 'look', keep: true } : { do: 'pass' });
-    let v = full(t, me) + fuzz(); if (a.do === 'play') { const c = s.hand.find((x) => x.uid === a.uid)!; v += CARDS[c.id].cost * 0.12; if (CARDS[c.id].on?.surge && s.powered) v -= 0.2; } if (v > bv) { bv = v; best = a; } }
-  if (best) return best; if (!g.attacked) { const a = bestAttack(g, me); if (a.ids.length && a.gain + fuzz() * 0.5 > 0.05) return { do: 'attack', ids: a.ids }; } return { do: 'end' };
+  const now = full(g, me); let best: Act | null = null, bv = now + 0.2; const bonus = (c: Card) => CARDS[c.id].cost * 0.12, tryAll = (from: Game, first: Act | null) => {
+    for (const c of from.playable(me)) { if (skill === 0 && rnd() < 0.25) continue; for (const a of ways(from, me, c)) { const t = reseed(from); if (t.act({ do: 'play', uid: c.uid, ...a })) continue; settle(t); const v = full(t, me) + bonus(c) + fuzz(); if (v > bv) { bv = v; best = first ?? { do: 'play', uid: c.uid, ...a }; } } } };
+  tryAll(g, null); const other1: Act[] = []; for (const u of s.units) { for (const t of g.reach(u)) other1.push({ do: 'attack', uid: u.uid, t }); const k = CARDS[u.id].awaken; if (k && !u.woke && !u.mute && s.power >= k.cost) other1.push({ do: 'awaken', uid: u.uid }); }
+  if (s.arms && !s.swung) { other1.push({ do: 'swing', t: face(other(me)) }); for (const v of g.sides[other(me)].units) if (!v.hid) other1.push({ do: 'swing', t: v.uid }); }
+  for (const a of other1) { const t = reseed(g); if (t.act(a)) continue; settle(t); const v = full(t, me) + fuzz() * 0.6 + (a.do === 'attack' ? 0.25 : 0); if (v > bv) { bv = v; best = a; } }
+  // A spark is worth using when it lets a card out this turn that could not come out otherwise.
+  if (s.sparks && !s.sparked && s.max < 7 && s.hand.some((c) => g.cost(c, me) === s.power + 1)) { const t = g.clone(); t.act({ do: 'spark' }); bv += 0.9; tryAll(t, { do: 'spark' }); }
+  return best ?? { do: 'end' };
 }
