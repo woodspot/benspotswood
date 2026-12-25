@@ -13,6 +13,7 @@ function tone(f: number, dur: number, vol: number, type: OscillatorType = 'sine'
 export const play = {
   tap: () => tone(420, 0.05, 0.12, 'triangle', 0, 360), build: () => { tone(110, 0.14, 0.35, 'triangle', 0, 70); tone(900, 0.04, 0.06, 'square', 0.05, 500); }, no: () => tone(140, 0.18, 0.2, 'triangle', 0, 100),
   news: () => { tone(523, 0.3, 0.1); tone(659, 0.4, 0.08, 'sine', 0.1); }, bad: () => { tone(220, 0.35, 0.2, 'triangle'); tone(185, 0.6, 0.2, 'triangle', 0.18); },
+  power: () => { tone(180, 0.9, 0.22, 'sawtooth', 0, 32); tone(95, 1.1, 0.2, 'triangle', 0.05, 30); }, siren: () => [0, 0.55, 1.1].forEach((a) => { tone(440, 0.28, 0.12, 'triangle', a, 880); tone(880, 0.28, 0.12, 'triangle', a + 0.27, 440); }),
   alarm: () => [0, 0.4, 0.8].forEach((a) => { tone(520, 0.18, 0.14, 'square', a, 700); tone(700, 0.18, 0.14, 'square', a + 0.18, 520); }), cheer: () => [330, 415, 494, 659, 831].forEach((f, n) => tone(f, 0.6, 0.14, 'triangle', n * 0.13)),
 };
 const BASS = [82.4, 82.4, 98, 73.4], HIGH = [329.6, 392, 440, 493.9, 587.3];

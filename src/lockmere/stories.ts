@@ -2,6 +2,7 @@
 // Each has a way to find who it is about, and choices. If nobody answers in time, the last choice happens.
 import { CREWS, DAY, TICKS } from './data';
 import type { Inmate, Prison } from './sim';
+import { called, found, hunt, ignite, plants, supply } from './works';
 
 export interface Ask { id: number; kind: string; who: number; other: number; until: number; name: string }
 export interface Choice { label: string; note: string; cost?: (p: Prison) => number; act: (p: Prison, i: Inmate, o: Inmate, a: Ask) => string }
@@ -102,10 +103,10 @@ export const TALES: Record<string, Tale> = {
   },
   // ── From outside ─────────────────────────────────────────────
   blackout: {
-    world: true, title: 'The lights are out', text: () => 'A line is down in the hills and the whole valley is dark. The engineers say it will be tomorrow morning.', find: (p) => (p.has('solar') ? null : {}),
+    world: true, title: 'The lights are out', text: () => 'A line is down in the hills and the whole valley is dark. The engineers say it will be tomorrow morning.', find: (p) => (p.has('solar') || (p.fuel > 60 && plants(p) > p.load.need) ? null : {}),
     choices: [
       { label: 'Hire generators', note: 'Light within the hour', cost: () => 1500, act: () => 'The generators are loud, and the lights are on.' },
-      { label: 'Manage with torches', note: 'Officers see little, and a dark night suits some people', act: (p) => { hours(p, 'blackout', 20); return 'Torches have been handed out. The wings are very quiet, which is not the same as calm.'; } },
+      { label: 'Manage with torches', note: 'Only your own generators will run. A dark night suits some people', act: (p) => { hours(p, 'blackout', 20); return 'Torches have been handed out. The wings are very quiet, which is not the same as calm.'; } },
     ],
   },
   heat: {
@@ -160,6 +161,59 @@ export const TALES: Record<string, Tale> = {
       { label: 'Tie it up with wire', note: 'Your own people will have it mended in five days', act: (p) => { hours(p, 'breach', 120); return 'The gap has been tied up with wire. Everybody inside has noticed.'; } },
     ],
   },
+  burst: {
+    world: true, title: 'A burst water main', text: () => 'The road outside the gate is a stream, and the taps inside are coughing. The water company can come the day after tomorrow.', find: (p) => (p.inmates.length >= 6 && supply(p).water > 0 ? {} : null),
+    choices: [
+      { label: 'Bring in water by tanker', note: 'Everything runs as normal', cost: (p) => 20 * p.inmates.length + 400, act: () => 'A tanker is parked by the kitchen, and a hose runs in through the window.' },
+      { label: 'Use what we have', note: 'Only your own pumps will run, for two days. No sprinklers without water', act: (p) => { hours(p, 'burst', 48); return p.rooms.some((r) => r.type === 'pump') ? 'The pump house is doing all the work now.' : 'Buckets have been handed out. Nobody has washed today, and it is noticeable.'; } },
+    ],
+  },
+  road: {
+    world: true, title: 'The road is closed', text: (p) => `${p.season === 3 ? 'Snow has' : 'A landslip has'} blocked the valley road. No trucks for four days. There is food for ${Math.max(0, Math.floor(p.food / Math.max(1, p.inmates.length * 3)))} days.`, find: (p) => (p.inmates.length >= 8 && !p.spell('closed') ? {} : null),
+    choices: [
+      { label: 'Hire a boat and a tractor', note: 'Deliveries carry on', cost: (p) => 500 + 25 * p.inmates.length, act: () => 'The first delivery came by tractor, with a goat on it. Nobody has explained the goat.' },
+      { label: 'Live off the shelves', note: 'Fine, if the shelves are full', act: (p) => { hours(p, 'closed', 96); return 'The cooks are counting tins.'; } },
+    ],
+  },
+  driver: {
+    world: true, title: 'The truck driver', text: () => 'The usual driver has a new watch, new boots and a very old truck. Your deputy thinks somebody inside is paying.', find: (p) => (p.supplier < 2 && p.day > 5 ? {} : null),
+    choices: [
+      { label: 'Ask for another driver', note: 'It costs a little to be fussy', cost: () => 450, act: (p) => { p.safety = c100(p.safety + 2); return 'The new driver whistles, and has terrible boots.'; } },
+      { label: 'Say nothing, and watch', note: 'You may catch the buyer. More will get in until you do', act: (p) => { hours(p, 'driver', 120); const l = p.inmates.filter((i) => i.item), i = one(p, l); if (i && p.rand() < 0.6) { const n = l.filter((q) => q === i || (q.crew && q.crew === i.crew)); for (const q of n) { q.item = ''; q.plot = 0; } i.held = DAY * 2; return `${i.name} was waiting by the truck with an empty laundry bag. Officers took ${n.length} thing${n.length === 1 ? '' : 's'}.`; } return 'Two days of watching, and nobody came near the truck. Somebody has warned them.'; } },
+    ],
+  },
+  grease: {
+    world: true, title: 'The kitchen flue', text: () => 'The cook says the flue is thick with grease, and that the last place they worked had a flue like that. It does not have one now.', find: (p) => (p.total('kitchen') && !p.has('sprinklers') ? {} : null),
+    choices: [
+      { label: 'Have it cleaned', note: 'One cold lunch', cost: () => 350, act: () => 'They took four buckets out of the flue. Lunch was sandwiches.' },
+      { label: 'Next month', note: 'Kitchen fires are much more likely for ten days', act: (p) => { hours(p, 'grease', 240); return 'The cook has moved their coat away from the stove.'; } },
+    ],
+  },
+  whisper: {
+    title: 'Something under the floor', text: (p, i) => `${i.name} cannot sleep. There is a scraping noise in ${called(p, p.room(i.cell))}, every night, from about one until four.`,
+    find: (p) => { const d = p.digs.find((q) => !q.known); const who = d && one(p, ok(p).filter((i) => i.cell === d.room && !d.crew.includes(i.id))); return who ? { who } : null; },
+    choices: [
+      { label: 'Take up the floor now', note: 'Ends the tunnel', act: (p, i) => { const d = p.digs.find((q) => q.room === i.cell); if (!d) return 'There was a hole, but nobody has used it for a while.'; found(p, d, 'Officers have found'); return `There was a tunnel behind the basin. ${i.name} slept until nine.`; } },
+      { label: 'Wait, and watch who comes and goes', note: 'You will know where it is. So will they, if you wait too long', act: (p, i) => { const d = p.digs.find((q) => q.room === i.cell); if (d) { d.known = true; p.changed = true; } return 'The deputy has drawn it on the map in pencil.'; } },
+      { label: 'Tell them it is the pipes', note: 'It may be the pipes', act: (_, i) => { mood(i, 3); return `${i.name} was told it was the pipes.`; } },
+    ],
+  },
+  smoke: {
+    title: 'A smell of smoke', text: (p, i) => `${i.name} has been setting fire to small things in ${called(p, p.room(i.cell))}. A sock, a letter, half a pillow.`, find: (p) => about(p, (i) => i.anger > 42 && i.trait !== 'peace'),
+    choices: [
+      { label: 'Find out what the letter said', note: 'Takes a counselor an afternoon', cost: () => 200, act: (_, i) => { mood(i, -22, 8); return `It was from a landlord. ${i.name} talked for three hours and handed over the matches.`; } },
+      { label: 'Two days in isolation', note: 'No matches there', act: (_, i) => { i.held = DAY * 2; mood(i, 10, -3); return `${i.name} is in isolation, with a blanket that does not burn.`; } },
+      { label: 'Take the matches away', note: 'There are always more matches', act: (p, i) => { const r = p.room(i.cell); if (r && p.rand() < 0.4) { ignite(p, r); return `There were more matches.`; } return `${i.name} gave up one box.`; } },
+    ],
+  },
+  hunt: {
+    title: 'Somebody is out', text: (p, _, __, a) => `${a.name}${p.loose.length > 1 ? ` and ${p.loose.length - 1} more are` : ' is'} somewhere in the valley. The first few hours matter most.`, find: () => null,
+    choices: [
+      { label: 'Send two officers after them', note: 'Away until tomorrow. Dogs help a lot', act: (p) => { hunt(p, 1); let n = 0; for (const w of p.workers) if (n < 2 && w.type === 'officer' && !w.away && p.staff('officer') > 2) { p.sendAway(w, 18 * TICKS); n++; } return p.total('kennel') ? 'The dogs had the scent before they were out of the gate.' : 'Two officers have gone, with a flask and a map.'; } },
+      { label: 'Ask the state police', note: 'The best chance of all', cost: () => 2000, act: (p) => { hunt(p, 2); return 'There is a helicopter over the lake.'; } },
+      { label: 'Leave it to the county', note: 'They will look, when they have a moment', act: (p) => { hunt(p, 0); return 'The county has put up a poster.'; } },
+    ],
+  },
   gift: {
     world: true, title: 'A gift', text: () => 'A retired teacher has left you a barn full of books and sports gear, and a letter asking that people be allowed to use them.', find: () => ({}),
     choices: [
@@ -183,6 +237,8 @@ export function answer(p: Prison, id: number, k: number): string | null {
   p.asks.splice(n, 1); const said = c.act(p, i ?? NOBODY, o ?? NOBODY, a);
   for (const q of [i, o]) if (q) p.note(q, said); p.tell(TALES[a.kind].world ? 'books' : 'deputy', said); return said;
 }
+/** Something that cannot wait for the usual round. */
+export function urgent(p: Prison, kind: string, name = ''): void { if (!p.asks.some((a) => a.kind === kind)) p.asks.unshift({ id: p.next++, kind, who: -1, other: -1, until: p.t + 6 * TICKS, name }); }
 /** Perhaps something happens. Called twice a day. */
 export function stir(p: Prison, world: boolean): void {
   if (!p.stories || p.day < 2 || p.asks.length > 1 || p.inmates.length < 4 || p.rand() > (world ? 0.2 : 0.42)) return;

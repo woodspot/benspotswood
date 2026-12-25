@@ -2,7 +2,7 @@
 export const S = 48, N = S * S, MID = 24;
 export const TICKS = 12, DAY = 24 * TICKS; // one tick is five minutes
 
-export type RoomId = 'reception' | 'cells' | 'quiet' | 'kitchen' | 'canteen' | 'showers' | 'yard' | 'workshop' | 'classroom' | 'counsel' | 'library' | 'clinic' | 'visiting' | 'staff' | 'tower' | 'chapel' | 'gym' | 'laundry' | 'farm' | 'kennel' | 'armory';
+export type RoomId = 'reception' | 'cells' | 'quiet' | 'kitchen' | 'canteen' | 'showers' | 'yard' | 'workshop' | 'classroom' | 'counsel' | 'library' | 'clinic' | 'visiting' | 'staff' | 'tower' | 'chapel' | 'gym' | 'laundry' | 'farm' | 'kennel' | 'armory' | 'plant' | 'pump' | 'store';
 export interface RoomType { name: string; about: string; min: [number, number]; cost: number; per: number; unit: string; floor: string; upkeep: number; needs?: StaffId }
 /** `per` is how many floor tiles each place takes; cost and upkeep are per tile. */
 export const ROOMS: Record<RoomId, RoomType> = {
@@ -26,18 +26,22 @@ export const ROOMS: Record<RoomId, RoomType> = {
   laundry: { name: 'Laundry', about: 'Work that earns nothing but keeps everybody cleaner for longer.', min: [2, 2], cost: 70, per: 2, unit: 'jobs', floor: '#a9bcc4', upkeep: 1 },
   farm: { name: 'Farm garden', about: 'Outdoor work that cuts the food bill. Almost nothing grows in winter.', min: [4, 3], cost: 22, per: 3, unit: 'jobs', floor: '#7d6243', upkeep: 0.2 },
   kennel: { name: 'Dog kennels', about: 'One dog for each place, paired with an officer. Dogs find more and chase further.', min: [2, 2], cost: 85, per: 2, unit: 'dogs', floor: '#a79a80', upkeep: 3 },
+  plant: { name: 'Power house', about: 'Generators that start by themselves when the valley line cannot keep up. They burn fuel, and wear out without a mechanic.', min: [3, 3], cost: 160, per: 1, unit: 'generator bays', floor: '#8d8f8a', upkeep: 1.5, needs: 'mechanic' },
+  pump: { name: 'Pump house', about: 'Your own well and water tank. The pumps need power, and a mechanic now and then.', min: [2, 2], cost: 150, per: 1, unit: 'pump bays', floor: '#93a7ae', upkeep: 1.5, needs: 'mechanic' },
+  store: { name: 'Storeroom', about: 'Food, supplies and fuel for the days when no truck comes.', min: [3, 3], cost: 45, per: 1, unit: 'shelves', floor: '#b5a58c', upkeep: 0.4 },
   armory: { name: 'Armory', about: 'Shields and helmets end trouble sooner. Nobody likes to see it.', min: [2, 2], cost: 140, per: 4, unit: 'racks', floor: '#6c727b', upkeep: 2 },
 };
 export const PATH_COST = 8, LAND_COST = [9000, 16000, 26000], HALVES = [12, 16, 20, 23];
 export const FENCES: [string, number][] = [['Mesh fence', 0], ['Double fence', 7000], ['Stone wall', 18000]];
 
-export type StaffId = 'officer' | 'cook' | 'teacher' | 'nurse' | 'counselor';
+export type StaffId = 'officer' | 'cook' | 'teacher' | 'nurse' | 'counselor' | 'mechanic';
 export const STAFF: Record<StaffId, { name: string; wage: number; hire: number; about: string; coat: string; per?: number }> = {
   officer: { name: 'Officer', wage: 115, hire: 300, about: 'Patrols, searches and steps in. About one for every five inmates.', coat: '#2f4468' },
   cook: { name: 'Cook', wage: 85, hire: 200, about: 'Each can feed twenty.', coat: '#f2ede0', per: 20 },
   teacher: { name: 'Teacher', wage: 125, hire: 350, about: 'Each can teach ten at a time.', coat: '#7a4f3a', per: 10 },
   nurse: { name: 'Nurse', wage: 135, hire: 400, about: 'Each can treat five at a time.', coat: '#e9f3f0', per: 5 },
   counselor: { name: 'Counselor', wage: 135, hire: 400, about: 'Each can see six at a time.', coat: '#76557c', per: 6 },
+  mechanic: { name: 'Mechanic', wage: 120, hire: 350, about: 'Mends blown fuses, looks after generators and pumps, and repairs fire damage.', coat: '#c07a35' },
 };
 
 export type Hour = 'sleep' | 'meal' | 'wash' | 'yard' | 'work' | 'free' | 'lock';
@@ -77,19 +81,24 @@ export const HOPES = 'open a small cafe;see the sea again;finish school;mend thi
 export const CREW_FIRST = 'Ada Bea Bruno Carla Celia Dinah Dov Edda Elsa Farah Greta Hana Ines Iris Jonas Jude Karim Lena Lotte Magnus Mara Mina Nadia Nils Olga Priya Rosa Ruben Selma Sven Tess Uma Vera Willa Yara Zoe'.split(' ');
 
 // ── Upgrades ───────────────────────────────────────────────────
-export type UpgradeId = 'cameras' | 'detectors' | 'scanner' | 'ovens' | 'training' | 'solar' | 'beds' | 'phones' | 'climate' | 'medicine' | 'learning';
+export type UpgradeId = 'cameras' | 'detectors' | 'scanner' | 'ovens' | 'training' | 'solar' | 'beds' | 'phones' | 'climate' | 'medicine' | 'learning' | 'extinguishers' | 'backup' | 'sprinklers' | 'floors' | 'xray';
 export const UPGRADES: { id: UpgradeId; name: string; about: string; cost: number; name_: number }[] = [
   { id: 'phones', name: 'Phone booths', about: 'People miss their families a third less.', cost: 3500, name_: 0 },
+  { id: 'extinguishers', name: 'Fire extinguishers', about: 'Staff put fires out more than twice as fast.', cost: 3000, name_: 0 },
+  { id: 'backup', name: 'Backup batteries', about: 'When the power fails, cell doors stay shut and a dim light stays on.', cost: 5500, name_: 30 },
   { id: 'detectors', name: 'Metal detectors', about: 'Two thirds fewer tools and blades leave the workshop.', cost: 6000, name_: 35 },
   { id: 'ovens', name: 'Better kitchens', about: 'Kitchens make half as many meals again, for a fifth less money.', cost: 7500, name_: 40 },
   { id: 'beds', name: 'Proper mattresses', about: 'People wake rested, and a little less angry.', cost: 8000, name_: 45 },
   { id: 'cameras', name: 'Cameras', about: 'Every room counts as watched. Fewer fights start, and escapes are harder to plan.', cost: 12000, name_: 50 },
   { id: 'scanner', name: 'Visitor scanner', about: 'Four fifths less gets in through the visiting room.', cost: 9000, name_: 50 },
+  { id: 'xray', name: 'Truck scanner', about: 'Finds nearly everything hidden in a delivery, without holding up the driver.', cost: 8000, name_: 45 },
+  { id: 'floors', name: 'Deep foundations', about: 'Tunnels take three times as long to dig.', cost: 10000, name_: 50 },
+  { id: 'sprinklers', name: 'Sprinklers', about: 'Every room fights its own fires, while there is water.', cost: 12000, name_: 50 },
   { id: 'medicine', name: 'Medical store', about: 'The clinic works half as fast again, and flu does far less harm.', cost: 9500, name_: 50 },
   { id: 'training', name: 'Job training', about: 'Workshop hours prepare people for release almost as well as class.', cost: 11000, name_: 55 },
   { id: 'learning', name: 'Open learning', about: 'Classes teach half as much again.', cost: 13000, name_: 60 },
   { id: 'climate', name: 'Heating and cooling', about: 'Heatwaves and winters stop making people angry.', cost: 14000, name_: 60 },
-  { id: 'solar', name: 'Solar roof and batteries', about: 'Rooms cost a quarter less to run, and the lights never go out.', cost: 22000, name_: 65 },
+  { id: 'solar', name: 'Solar roof and batteries', about: 'Rooms cost a quarter less to run, and cell wings never go dark.', cost: 22000, name_: 65 },
 ];
 
 // ── Workshop products ──────────────────────────────────────────
@@ -105,3 +114,29 @@ export const RETOOL = 300;
 export const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'], SEASON = 10; // days in each
 export const SITES = [{ name: 'Lakeside', about: 'Pines, a beach and cold water' }, { name: 'Moorland', about: 'Heather, rocks and a lot of sky' }, { name: 'Red canyon', about: 'Dry ground and warm stone' }];
 export const SITE_COST = 45000, SITE_NAME = 60, SITE_BUILT = 22000;
+
+// ── Power and water ────────────────────────────────────────────
+/** What each tile draws when the room is busy: power, then water. Rooms not listed use a little light. */
+export const DRAW: Partial<Record<RoomId, [number, number]>> = {
+  cells: [0.12, 0.1], quiet: [0.15, 0.1], reception: [0.15, 0], kitchen: [0.8, 0.5], canteen: [0.1, 0.05], showers: [0.3, 0.8], yard: [0, 0], workshop: [0.5, 0], classroom: [0.12, 0], clinic: [0.4, 0.2], tower: [0.75, 0],
+  gym: [0.15, 0.05], laundry: [0.6, 0.8], farm: [0, 0.25], kennel: [0.05, 0.1], pump: [0.8, 0], plant: [0, 0], store: [0.15, 0],
+};
+/** The lines from the valley: what each size carries, and what the next size costs. */
+export const MAINS = { power: [60, 110, 180, 270], water: [35, 65, 110, 170] }, MAINS_COST = [0, 3000, 6000, 10000];
+export const PLANT = 7, PUMP = 9; // what one tile of generators or pumps gives
+export const REPAIR = 700, CREW_COST = 1200;
+
+// ── Deliveries ─────────────────────────────────────────────────
+export type StockId = 'food' | 'goods' | 'fuel';
+export const STOCKS: Record<StockId, { name: string; unit: string; about: string; price: number }> = {
+  food: { name: 'Food', unit: 'meals', about: 'Paid for as it is eaten.', price: 0 }, goods: { name: 'Supplies', unit: 'boxes', about: 'Wood, cloth, soap and bandages. Workshops slow to a crawl without them.', price: 5 }, fuel: { name: 'Fuel', unit: 'cans', about: 'Only burned when the generators run.', price: 6 },
+};
+export const SUPPLIERS: { name: string; about: string; price: number; risk: number; late: number }[] = [
+  { name: 'Barrow Brothers', about: 'An eighth cheaper. Often late, and not careful about who loads the truck', price: 0.88, risk: 0.42, late: 0.16 },
+  { name: 'Valley Freight', about: 'Ordinary prices, ordinary drivers', price: 1, risk: 0.18, late: 0.05 },
+  { name: 'Marrable and Daughter', about: 'A sixth dearer. Never late, and they seal every box', price: 1.16, risk: 0.04, late: 0 },
+];
+export const CHECKS: [string, string][] = [['Wave it through', 'Quick. Anything could be in there, coming or going'], ['Look inside', 'One officer for an hour. Finds about half'], ['Unload every box', 'One officer until the afternoon. Finds nearly everything']];
+
+// ── Wings ──────────────────────────────────────────────────────
+export const WINGS: [string, string][] = [['Alder', '#5f9a72'], ['Birch', '#c79a3e'], ['Cedar', '#a9526b'], ['Dogwood', '#5a82b8'], ['Elm', '#8a6bb0'], ['Fir', '#4d9a9a'], ['Gorse', '#b8763a'], ['Hazel', '#7c8a4a']];

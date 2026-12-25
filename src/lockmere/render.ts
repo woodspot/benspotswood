@@ -6,10 +6,13 @@ import { weather, type Inmate, type Person, type Prison, type Room, type Worker 
 import { Flock } from '../gfx/flock';
 import { Puffs } from '../gfx/puffs';
 import { Stage, patch, type Quality } from '../gfx/stage';
+import { burning, draw, shut, wingOf } from './works';
 import { MODELS, PEOPLE, PLANTS, model } from './models';
 import { EARTH, FLOOR, FOLK, KIT, LAKE, LAND, LEAF, MESH, PAD, SKY, SPAN, SPOTS, WALL, WATER } from './surfaces';
 
-export type View = '' | 'anger' | 'goods' | 'cover';
+export type View = '' | 'anger' | 'goods' | 'cover' | 'power' | 'wings';
+/** Drawn afresh every frame, so building leaves them alone. */
+const LIVE = new Set(['beacon', 'bus', 'boat', 'gull', 'ring', 'truck', 'engine']);
 export interface Ghost { x: number; y: number; w: number; h: number; ok: boolean }
 /** Pixels in one tile when the zoom is 1. */
 const UNIT = 34, TALL = 0.95, SHORT = 0.26, FL = 0.03, DEEP = 4.4, RES = 2, G1 = SPAN * RES + 1, MAP = S * 4, YAW = Math.PI / 4;
@@ -20,9 +23,9 @@ const mix = (a: number, b: number, t: number) => hex(a).lerp(hex(b), t);
 const SKIN = ['#f0cfae', '#d9a97e', '#b47f56', '#8a5a3b', '#5f3e2b'].map(hex), BLANKETS = ['#5f7f93', '#8a6f8c', '#7f8a5c', '#a0705a'].map(hex), SEATS = ['#8c6690', '#5f8a86', '#a5703f'].map(hex), MATS = ['#a5543c', '#4f7a72'].map(hex), PLASTER = hex('#ded3ba');
 const OPEN: Partial<Record<RoomId, 1>> = { yard: 1, farm: 1, tower: 1 };
 /** 0 concrete, 1 boards, 2 tiles, 3 yard, 4 earth, 5 pad. */
-const UNDER: Partial<Record<RoomId, number>> = { canteen: 1, classroom: 1, library: 1, workshop: 1, visiting: 1, counsel: 1, chapel: 1, gym: 1, showers: 2, kitchen: 2, clinic: 2, laundry: 2, yard: 3, farm: 4, tower: 5 };
-const DRESS: Record<string, string> = { officer: 'officer', cook: 'cook', nurse: 'nurse', teacher: 'plain', counselor: 'plain' };
-const NOSHADE = new Set(['wire', 'pad', 'tray', 'mat', 'sprout', 'beacon', 'camera', 'ring', 'gull', 'plates']);
+const UNDER: Partial<Record<RoomId, number>> = { canteen: 1, classroom: 1, library: 1, workshop: 1, visiting: 1, counsel: 1, chapel: 1, gym: 1, showers: 2, kitchen: 2, clinic: 2, laundry: 2, plant: 0, pump: 2, store: 0, yard: 3, farm: 4, tower: 5 };
+const DRESS: Record<string, string> = { officer: 'officer', cook: 'cook', nurse: 'nurse', teacher: 'plain', counselor: 'plain', mechanic: 'plain' };
+const NOSHADE = new Set(['wire', 'pad', 'tray', 'mat', 'sprout', 'beacon', 'camera', 'ring', 'gull', 'plates', 'extinguisher', 'hole']);
 interface Body { x: number; z: number; y: number; a: number; step: number; go: number; ox: number; oz: number; sit: number; seen: number }
 
 export class Model {
@@ -126,7 +129,11 @@ export class Model {
   private furnish(r: Room, x: number, y: number, p: Prison): void {
     const a = x - r.x, b = y - r.y, t = r.type, v = rnd(x, y), cx = x + 0.5, cz = y + 0.5, out = OPEN[t] ? 1 : 0, id = (x * 7 + y * 13) % 97;
     const F = (n: string, dx = 0, dz = 0, ry = 0, up = FL, c?: THREE.Color, s = 1) => this.kit[n].put(this.at(cx + dx, up, cz + dz, ry, s), c, undefined, id, out, 1);
+    if ((r.burnt ?? 0) > 0.05 && rnd(x * 5 + 1, y * 3 + 2) < (r.burnt ?? 0) * 1.3) { if (v < 0.75) F('ash', 0, 0, v * 6); return; }
     switch (t) {
+      case 'plant': if (b % 2 === 0) F(a === r.w - 1 && r.w > 2 ? 'tank' : 'generator', 0, 0, a === r.w - 1 ? Math.PI / 2 : 0); else if (a === 0 && b === r.h - 1) F('drums'); break;
+      case 'pump': F(a % 2 ? 'motor' : 'well', 0, 0, b % 2 ? Math.PI : 0); break;
+      case 'store': if (b % 2 === 0) F('sacks', 0, -0.15); else if (v < 0.22) F('crates', 0, 0.1, v * 4); else if (v > 0.86) F('drums', 0, 0.1); break;
       case 'cells': if (b % 2 === 0) F('bed', 0, 0, 0, FL, BLANKETS[Math.floor(v * 4)]); else if (a % 3 === 0) F('basin', 0, -0.36); break;
       case 'quiet': if (a % 2 === 0 && b % 2 === 0) F('pad'); break;
       case 'reception': if (b === 1) F(a === r.w - 1 ? 'scan' : 'desk'); else if (b === 0) { if (a % 2) F('shelf', 0, -0.2); } else if (b === r.h - 1 && a === 0) F('plant'); break;
@@ -151,10 +158,10 @@ export class Model {
     }
   }
   private build(p: Prison): void {
-    const K = this.kit; for (const n in K) if (n !== 'beacon' && n !== 'bus' && n !== 'boat' && n !== 'gull' && n !== 'ring') K[n].begin(); this.floors.begin(); this.walls.begin(); this.wires.begin(); this.lamps = [];
+    const K = this.kit; for (const n in K) if (!LIVE.has(n)) K[n].begin(); this.floors.begin(); this.walls.begin(); this.wires.begin(); this.lamps = [];
     const put = (n: string, x: number, y: number, z: number, ry = 0, out = 1, s = 1) => K[n].put(this.at(x, y, z, ry, s), undefined, undefined, (x * 7 + z * 3) | 0, out, 1), low = this.stage.quality === 'low';
     for (const r of p.rooms) {
-      const open = !!OPEN[r.type], q = ROOMS[r.type], cx = r.x + r.w / 2, cz = r.y + r.h / 2, tint = hex(q.floor), upper = PLASTER.clone().lerp(tint, 0.14), lower = tint.clone().multiplyScalar(0.62), T = 0.14, door = (x: number, y: number, k: number) => r.doors.includes((y * S + x) * 4 + k);
+      const open = !!OPEN[r.type], q = ROOMS[r.type], cx = r.x + r.w / 2, cz = r.y + r.h / 2, char = Math.min(0.88, (r.burnt ?? 0) * 1.25), soot = hex(0x26211e), tint = hex(q.floor).lerp(soot, char), wing = wingOf(p, r), upper = PLASTER.clone().lerp(hex(q.floor), 0.14).lerp(soot, char * 0.75), lower = (wing ? hex(wing.color) : hex(q.floor)).multiplyScalar(wing ? 0.8 : 0.62).lerp(soot, char * 0.8), T = 0.14, door = (x: number, y: number, k: number) => r.doors.includes((y * S + x) * 4 + k);
       this.floors.put(this.at(cx, FL, cz, 0, r.w, 0.3, r.h), tint, undefined, UNDER[r.type] ?? 0, r.w, r.h, open ? 1 : 0);
       for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) this.furnish(r, x, y, p);
       if (r.type === 'tower') continue; const bars = r.type === 'cells' || r.type === 'quiet' || r.type === 'reception' || r.type === 'armory';
@@ -168,10 +175,14 @@ export class Model {
         }
         if (!open) run(n);
       }
+      if (!open && p.has('extinguishers')) put('extinguisher', r.x + 0.2, 0, r.y + 0.2, 0, 0);
       if (!open && p.has('cameras')) put('camera', r.x + 0.16, 0.78, r.y + 0.16, 0, 0);
       if (!this.known.has(r.id) && !this.still) for (let i = 0; i < 26; i++) { const e = Math.random(); this.puffs.add({ x: r.x + (i % 2 ? e * r.w : i % 4 ? 0 : r.w), y: 0.1, z: r.y + (i % 2 ? (i % 4 > 1 ? 0 : r.h) : e * r.h), vx: (Math.random() - 0.5) * 0.8, vy: 0.3 + Math.random() * 0.3, vz: (Math.random() - 0.5) * 0.8, life: 1.1 + Math.random() * 0.6, size: 0.4, grow: 1.8, c: hex(0xc9b79a), alpha: 0.55, drag: 1.5 }); }
     }
     this.known = new Set(p.rooms.map((r) => r.id));
+    // Tunnels somebody has told you about, and the holes left by the ones nobody did.
+    for (const d of p.digs) if (d.known) d.tiles.slice(0, Math.ceil(d.done) + 1).forEach((i, k) => put(k ? 'mound' : 'hole', i % S + 0.5, k ? 0.01 : FL, ((i / S) | 0) + 0.5, k ? i * 1.7 : 0.4, 1, k ? 0.72 : 1));
+    for (const i of p.holes) put('hole', i % S + 0.5, 0.02, ((i / S) | 0) + 0.5, i);
     // Lamp posts on open ground beside the paths.
     for (let i = 0; i < N; i++) if (p.path[i]) { const x = i % S, y = (i / S) | 0; if ((x + y * 2) % 7) continue; for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) { const a = x + dx, b = y + dy; if (!p.inside(a, b) || p.path[b * S + a] || p.roomAt(a, b)) continue; const X = a + 0.5 - dx * 0.34, Z = b + 0.5 - dy * 0.34; put('lamp', X, 0, Z); this.lamps.push([X, Z]); break; } }
     // The fence, the gate and what stands outside.
@@ -180,7 +191,7 @@ export class Model {
     put('gate', MID + 0.5, 0, z + 0.05); put('hut', MID + 2.4, 0, z + 1.4); this.lamps.push([MID - 0.3, z + 0.2], [MID + 1.3, z + 0.2], [MID + 2.4, z + 1.4]);
     if (p.has('solar')) for (let i = 0; i < 6; i++) put('solar', z + 1.6 + (i % 2) * 1.15, 0, MID - 4 + (i >> 1) * 1.3);
     if (!p.place) { const x = 10; put('jetty', x, -LAKE - 0.02, this.shore(x, h) + 0.5); }
-    for (const n in K) if (n !== 'beacon' && n !== 'bus' && n !== 'boat' && n !== 'gull' && n !== 'ring') K[n].end(); this.floors.end(); this.walls.end(); this.wires.end(); this.chart(p);
+    for (const n in K) if (!LIVE.has(n)) K[n].end(); this.floors.end(); this.walls.end(); this.wires.end(); this.chart(p);
   }
   /** The ground's map: paving, mown grass, and what stands on it. */
   private chart(p: Prison): void {
@@ -190,15 +201,18 @@ export class Model {
     const a = soft(on, 1), b = soft(stood, 2); for (let i = 0; i < MAP * MAP; i++) { const x = (i % MAP) >> 2, y = Math.floor(i / MAP) >> 2; d.set([a[i] * 255, p.inside(x, y) ? 255 : 0, b[i] * 255, 255], i * 4); } this.mapTex.needsUpdate = true;
   }
   /** Where lamplight falls. Walls keep it in, or out. */
-  private lamplight(p: Prison, asleep: boolean): void {
+  private lamplight(p: Prison): void {
     const d = this.litTex.image.data as Uint8Array, v = new Float32Array(MAP * MAP);
-    for (const r of p.rooms) if (!OPEN[r.type]) { const on = r.type === 'cells' && asleep ? 0.12 : 0.62, cx = (r.x + r.w / 2) * 4, cy = (r.y + r.h / 2) * 4, far = Math.max(r.w, r.h) * 2.6; for (let y = r.y * 4; y < (r.y + r.h) * 4; y++) for (let x = r.x * 4; x < (r.x + r.w) * 4; x++) v[y * MAP + x] = on * (1 - 0.5 * Math.min(1, Math.hypot(x + 0.5 - cx, y + 0.5 - cy) / far)); if (on > 0.2) for (const c of r.doors) { const k = c % 4, i = c >> 2, x = (i % S + 0.5 + [0, 0, -0.9, 0.9][k]) * 4, y = (((i / S) | 0) + 0.5 + [-0.9, 0.9, 0, 0][k]) * 4; for (let b = -5; b <= 5; b++) for (let a = -5; a <= 5; a++) { const X = Math.floor(x + a), Y = Math.floor(y + b); if (X >= 0 && Y >= 0 && X < MAP && Y < MAP && p.grid[(Y >> 2) * S + (X >> 2)] < 0) v[Y * MAP + X] += 0.4 * Math.max(0, 1 - Math.hypot(a, b) / 5); } } }
-    for (const [lx, lz] of this.lamps) { const R = 14, x = Math.floor(lx * 4), y = Math.floor(lz * 4); for (let b = -R; b <= R; b++) for (let a = -R; a <= R; a++) { const X = x + a, Y = y + b, e = 1 - Math.hypot(a, b) / R; if (e <= 0 || X < 0 || Y < 0 || X >= MAP || Y >= MAP) continue; const r = p.grid[(Y >> 2) * S + (X >> 2)], q = r >= 0 ? p.room(r) : undefined; if (q && !OPEN[q.type]) continue; v[Y * MAP + X] += e * e * 0.95; } }
-    for (let i = 0; i < MAP * MAP; i++) { const q = Math.min(255, v[i] * 235); d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = q; d[i * 4 + 3] = 255; } this.litTex.needsUpdate = true;
+    for (const r of p.rooms) if (!OPEN[r.type]) { const on = r.dark ? (p.has('backup') ? 0.1 : 0) : shut(r) ? 0 : r.type === 'cells' && p.planFor({ cell: r.id, level: 0 } as Inmate)[p.hour] === 'sleep' ? 0.12 : 0.62, cx = (r.x + r.w / 2) * 4, cy = (r.y + r.h / 2) * 4, far = Math.max(r.w, r.h) * 2.6; for (let y = r.y * 4; y < (r.y + r.h) * 4; y++) for (let x = r.x * 4; x < (r.x + r.w) * 4; x++) v[y * MAP + x] = on * (1 - 0.5 * Math.min(1, Math.hypot(x + 0.5 - cx, y + 0.5 - cy) / far)); if (on > 0.2) for (const c of r.doors) { const k = c % 4, i = c >> 2, x = (i % S + 0.5 + [0, 0, -0.9, 0.9][k]) * 4, y = (((i / S) | 0) + 0.5 + [-0.9, 0.9, 0, 0][k]) * 4; for (let b = -5; b <= 5; b++) for (let a = -5; a <= 5; a++) { const X = Math.floor(x + a), Y = Math.floor(y + b); if (X >= 0 && Y >= 0 && X < MAP && Y < MAP && p.grid[(Y >> 2) * S + (X >> 2)] < 0) v[Y * MAP + X] += 0.4 * Math.max(0, 1 - Math.hypot(a, b) / 5); } } }
+    if (!p.black) for (const [lx, lz] of this.lamps) { const R = 14, x = Math.floor(lx * 4), y = Math.floor(lz * 4); for (let b = -R; b <= R; b++) for (let a = -R; a <= R; a++) { const X = x + a, Y = y + b, e = 1 - Math.hypot(a, b) / R; if (e <= 0 || X < 0 || Y < 0 || X >= MAP || Y >= MAP) continue; const r = p.grid[(Y >> 2) * S + (X >> 2)], q = r >= 0 ? p.room(r) : undefined; if (q && !OPEN[q.type]) continue; v[Y * MAP + X] += e * e * 0.95; } }
+    for (let i = 0; i < MAP * MAP; i++) { const q = Math.min(255, v[i] * 235); d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = q; d[i * 4 + 3] = 255; }
+    for (const f of p.fires) { const R = 20, x = f.x * 4 + 2, y = f.y * 4 + 2, k = 0.35 + f.size / 110 + Math.random() * 0.12; for (let b = -R; b <= R; b++) for (let a = -R; a <= R; a++) { const X = x + a, Y = y + b, e = 1 - Math.hypot(a, b) / R; if (e <= 0 || X < 0 || Y < 0 || X >= MAP || Y >= MAP) continue; const i = (Y * MAP + X) * 4, w = e * e * k * 255; d[i] = Math.min(255, d[i] + w); d[i + 1] = Math.min(255, d[i + 1] + w * 0.62); d[i + 2] = Math.min(255, d[i + 2] + w * 0.25); } } this.litTex.needsUpdate = true;
   }
   /** Tint rooms or ground by what the chosen view is about. */
   private overlay(p: Prison, map: View): void {
     this.stage.shared.uView.value = map ? 1 : 0; if (!map) return; const d = this.tintTex.image.data as Uint8Array, c = new THREE.Color(), set = (x: number, y: number, v: number, a = 235) => { c.setHSL((130 - 130 * clamp(v, 0, 1)) / 360, 0.75, 0.42, THREE.LinearSRGBColorSpace); d.set([c.r * 255, c.g * 255, c.b * 255, a], (y * S + x) * 4); }; d.fill(0);
+    if (map === 'wings') { for (const r of p.rooms) { const w = wingOf(p, r); if (w) c.copy(hex(w.color)); for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) d.set(w ? [c.r * 255, c.g * 255, c.b * 255, 235] : r.type === 'cells' ? [120, 118, 112, 200] : [70, 80, 90, 130], (y * S + x) * 4); } this.tintTex.needsUpdate = true; return; }
+    if (map === 'power') { const all = draw(p, p.hour)[2]; for (const r of p.rooms) for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) if (r.dark) d.set([12, 14, 22, 250], (y * S + x) * 4); else set(x, y, (all.get(r.id) ?? 0) / (r.w * r.h) * 1.3); this.tintTex.needsUpdate = true; return; }
     if (map === 'cover') { const T = p.rooms.filter((r) => r.type === 'tower'); for (let i = 0; i < N; i++) { const x = i % S, y = (i / S) | 0; if (p.inside(x, y)) set(x, y, 1 - Math.max(p.seen[i] * 1.4, T.some((r) => Math.hypot(r.x + 1 - x, r.y + 1 - y) < 11) ? 0.75 : 0), 200); } }
     else for (const r of p.rooms) { const l = map === 'anger' ? p.inmates.filter((i) => i.room === r.id) : [], v = map === 'goods' ? (p.heat[r.id]?.goods ?? 0) / 4 : l.length ? (l.reduce((q, i) => q + i.anger, 0) / l.length - 20) / 45 + (p.heat[r.id]?.fights ?? 0) * 0.05 : -1; for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) if (v >= 0) set(x, y, v); else d.set([70, 80, 90, 160], (y * S + x) * 4); }
     this.tintTex.needsUpdate = true;
@@ -242,16 +256,16 @@ export class Model {
       if (pick === who) this.kit.ring.put(this.at(b.x, b.y + 0.02, b.z, 0, 1 + Math.sin(now / 250) * 0.06), undefined, undefined, 0, 0, 1);
       if (wild && close && Math.random() < dt * 5) this.puffs.add({ x: b.x, y: 0.1, z: b.z, vx: (Math.random() - 0.5) * 0.4, vy: 0.2, vz: (Math.random() - 0.5) * 0.4, life: 0.8, size: 0.25, grow: 1.5, c: hex(0xbfae92), alpha: 0.5 });
     };
-    for (const i of p.inmates) one(i, LEVELS[i.level].coat, 'inmate'); for (const w of p.workers) if (!w.away) one(w, STAFF[w.type].coat, DRESS[w.type]); for (const q of p.guests) one(q, q.coat, 'guest');
+    for (const i of p.inmates) one(i, LEVELS[i.level].coat, 'inmate'); for (const w of p.workers) if (!w.away) one(w, STAFF[w.type].coat, DRESS[w.type]); for (const q of p.guests) one(q, q.kind === 'fire' ? '#e0a42a' : q.coat, q.kind === 'fire' ? 'officer' : 'guest');
     for (const n in F) F[n].end(); this.kit.ring.end(); for (const [id, b] of this.bodies) if (b.seen !== mark) this.bodies.delete(id);
   }
 
   // ── Hour, season and weather ───────────────────────────────────
   private light(p: Prison, dt: number, map: View): void {
     const St = this.stage, sh = St.shared, h = (p.t / TICKS) % 24, k = 1 - Math.exp(-dt * 2.2), jump = this.stale ? 1 : k, w = weather(p.t), sky = map ? 0 : w.wet; for (let n = 0; n < 4; n++) { const a = 'xyzw'[n] as 'x', v = p.season === n ? 1 : 0; this.season[a] += (v - this.season[a]) * jump; }
-    const day = smooth(4.8, 7.2, h) * smooth(21, 18.4, h), gold = map ? 0 : Math.max(0, 1 - Math.abs(h - 6.9) / 1.6, 1 - Math.abs(h - 18.4) / 1.9) * day; this.night += ((map ? 0 : 1 - day) - this.night) * jump; this.white += ((p.season === 3 ? 0.62 : 0) - this.white) * jump; this.wet += ((w.snow ? 0 : sky) - this.wet) * jump; this.power += ((p.spell('blackout') ? 0 : 1) - this.power) * jump;
+    const day = smooth(4.8, 7.2, h) * smooth(21, 18.4, h), gold = map ? 0 : Math.max(0, 1 - Math.abs(h - 6.9) / 1.6, 1 - Math.abs(h - 18.4) / 1.9) * day; this.night += ((map ? 0 : 1 - day) - this.night) * jump; this.white += ((p.season === 3 ? 0.62 : 0) - this.white) * jump; this.wet += ((w.snow ? 0 : sky) - this.wet) * jump; this.power += ((p.black ? 0 : 1) - this.power) * jump;
     const night = this.night, lit = 1 - night, dull = sky * 0.55, az = 1.35 - (h - 6) / 13 * 2.9, el = 0.44 + 0.55 * Math.sin(clamp((h - 5.5) / 14, 0, 1) * Math.PI), dir = new V(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)); if (map) dir.set(-0.25, 0.85, 0.45).normalize(); if (night > 0.5) dir.set(-0.5, 0.74, 0.35).normalize();
-    sh.uNight.value = smooth(0.3, 0.9, night) + dull * 0.3 * lit; sh.uSnow.value = this.white; sh.uWet.value = this.wet; sh.uPower.value = this.power; sh.uPlace.value = p.place; sh.uGate.value = MID + p.half; (sh.uLampCol.value as THREE.Color).setRGB(1, 0.66, 0.32).multiplyScalar(this.power * 1.15);
+    sh.uNight.value = smooth(0.3, 0.9, night) + dull * 0.3 * lit; sh.uSnow.value = this.white; sh.uWet.value = this.wet; sh.uPower.value = this.power; sh.uPlace.value = p.place; sh.uGate.value = MID + p.half; (sh.uLampCol.value as THREE.Color).setRGB(1, 0.66, 0.32).multiplyScalar(1.15);
     const S1 = St.sun; S1.color.copy(mix(0xfff1da, 0xff9850, gold)); if (night > 0.5) S1.color.set(0xa9c0f2); S1.intensity = (night > 0.5 ? 1.15 * smooth(0.5, 0.95, night) : 2.65 * smooth(0.5, 0.95, lit)) * (1 - dull); St.hemi.color.copy(mix(0x4a6092, 0xd2e6ff, lit)); St.hemi.groundColor.copy(mix(0x242c3c, 0x8f8062, lit)); St.hemi.intensity = 0.95 - 0.1 * lit;
     const warm = p.place === 2, top = mix(0x0c1530, warm ? 0x86b4d4 : 0x8fb6cc, lit).lerp(hex(0x9a86a8), gold * 0.5), hz = mix(0x24304f, warm ? 0xf0dcc0 : 0xdfe4dc, lit).lerp(hex(0xffb27a), gold * 0.75).lerp(hex(lit > 0.5 ? 0x8b969b : 0x222a38), dull), u = (this.sky.material as THREE.ShaderMaterial).uniforms; u.uTop.value.copy(top.lerp(hz, dull * 0.8)); u.uLow.value.copy(hz); u.uAspect.value = St.w / St.h;
     const d = St.cam.position.distanceTo(new V(this.cam.x, 0.2, this.cam.y)), fog = St.scene.fog as THREE.Fog; fog.color.copy(hz); fog.near = d * (1.15 - sky * 0.3); fog.far = d * (4 - sky * 1.6) + 30; St.renderer.toneMappingExposure = 0.98 + night * 0.25; const env = lit * 3 + gold + dull * 2; if (Math.abs(this.envAt - env) > 0.14 || this.envAt < 0) { this.envAt = env; St.light(top.clone().multiplyScalar(0.95), hz.clone().multiplyScalar(0.9), mix(0x0a0d14, 0x4c4632, lit), S1.color.clone().multiplyScalar(night > 0.5 ? 1.5 : 4 * (1 - dull)), dir); }
@@ -260,16 +274,22 @@ export class Model {
     for (const [o, a] of [[this.rain, w.snow ? 0 : sky], [this.snow, w.snow ? sky : 0]] as const) { o.visible = a > 0.03; if (o.visible) { const U = (o.material as THREE.ShaderMaterial).uniforms; U.uA.value = a * (0.45 + 0.55 * lit); if (U.uSize) U.uSize.value = 5 * St.renderer.getPixelRatio(); const r = d * 0.42; o.scale.set(r, r * 1.2, r); o.position.set(this.cam.x, 0, this.cam.y); } }
     this.puffs.mat.uniforms.uSun.value.copy(mix(0x2a3350, 0xffffff, lit)).lerp(hex(0xffb27a), gold * 0.4); this.puffs.mat.uniforms.uShade.value.copy(mix(0x0f1424, 0x7d8796, lit));
     // Searchlights sweep the ground around each lookout.
-    const spots = sh.uSpot.value as THREE.Vector4[], K = this.kit.beacon.begin(), T = p.rooms.filter((r) => r.type === 'tower'), on = smooth(0.35, 0.8, night) * this.power; let n = 0; for (const s of spots) s.w = 0;
-    for (const r of T) { const a = St.time * 0.42 + r.id * 1.7, X = r.x + 1, Z = r.y + 1, Y = 2.86, reach = 5.4 + Math.sin(St.time * 0.23 + r.id) * 1.6, ex = X + Math.cos(a) * reach, ez = Z + Math.sin(a) * reach; K.put(this.at(X, Y, Z, -a), undefined, undefined, 0, 1, on > 0.02 ? 1 : 0); if (on > 0.02 && n < SPOTS) { spots[n].set(ex, ez, 1.7, on); const v = new V(ex - X, -Y, ez - Z), len = v.length(); this.beams.setMatrixAt(n++, this.m.compose(this.pos.set(X, Y + 0.05, Z), this.q.setFromUnitVectors(new V(0, 0, 1), v.normalize()), this.scl.set(1.3, 1.3, len))); } } K.end(); this.beams.count = n; this.beams.visible = n > 0; if (n) this.beams.instanceMatrix.needsUpdate = true; (this.beams.material as THREE.ShaderMaterial).uniforms.uA.value = on;
+    const spots = sh.uSpot.value as THREE.Vector4[], K = this.kit.beacon.begin(), T = p.rooms.filter((r) => r.type === 'tower'), glare = smooth(0.35, 0.8, night); let n = 0; for (const s of spots) s.w = 0;
+    for (const r of T) { const on = r.dark ? 0 : glare, a = St.time * 0.42 + r.id * 1.7, X = r.x + 1, Z = r.y + 1, Y = 2.86, reach = 5.4 + Math.sin(St.time * 0.23 + r.id) * 1.6, ex = X + Math.cos(a) * reach, ez = Z + Math.sin(a) * reach; K.put(this.at(X, Y, Z, -a), undefined, undefined, 0, 1, on > 0.02 ? 1 : 0); if (on > 0.02 && n < SPOTS) { spots[n].set(ex, ez, 1.7, on); const v = new V(ex - X, -Y, ez - Z), len = v.length(); this.beams.setMatrixAt(n++, this.m.compose(this.pos.set(X, Y + 0.05, Z), this.q.setFromUnitVectors(new V(0, 0, 1), v.normalize()), this.scl.set(1.3, 1.3, len))); } } K.end(); this.beams.count = n; this.beams.visible = n > 0; if (n) this.beams.instanceMatrix.needsUpdate = true; (this.beams.material as THREE.ShaderMaterial).uniforms.uA.value = glare;
   }
   /** The bus comes up the road before eight, waits, turns and leaves by nine. Boats, gulls, steam and riot smoke are here too. */
   private life(p: Prison, dt: number, still: boolean): void {
     const t = this.stage.time, h = (p.t / TICKS) % 24, since = (p.t - p.bus) / TICKS, near = MID + p.half + 2.3, B = this.kit.bus.begin(); let k = 0, away = 0; if (p.coming.length && h >= 7 && h < 8) k = Math.min(1, (h - 7) / 0.8); else if (since >= 0 && since < 0.6) k = 1; else if (since >= 0.6 && since < 1.4) { away = smooth(0.6, 0.72, since); k = 1 - Math.max(0, since - 0.68) / 0.72; }
     if (k > 0) B.put(this.at(MID + 0.5, 0.01, near + (1 - k * k * (3 - 2 * k)) * (S + PAD - 1.6 - near), away * Math.PI), undefined, undefined, 0, 1, 1); B.end();
+    // The delivery truck comes at ten and the fire engine when it is called: up the road, a wait, and away again.
+    const visit = (n: string, since: number, early: number, wait: number, side: number) => { const F = this.kit[n].begin(); if (since > -early && since < wait + 0.75) { const j = since < 0 ? 1 + since / early : since < wait ? 1 : 1 - (since - wait) / 0.75, back = since < wait ? 0 : smooth(wait, wait + 0.12, since); F.put(this.at(MID + 0.5 + side, 0.01, near + (1 - j * j * (3 - 2 * j)) * (S + PAD - 1.6 - near), back * Math.PI), undefined, undefined, 0, 1, 1); } F.end(); };
+    const next = p.hour === 9 && p.t - p.truck > 12 * TICKS && p.order > 0 && !p.spell('closed') && p.truck > 0 ? h - 10 : 99; visit('truck', p.truck > 0 && p.t - p.truck < 5 * TICKS ? (p.t - p.truck) / TICKS : next, 0.6, [0.5, 1, 3][p.check], -1.25); visit('engine', p.fires.length && p.engine > 0 ? Math.min(0.4, (p.t - p.engine) / TICKS) : (p.t - p.engine) / TICKS, 0.42, 0.5, 1.3);
     const lake = !p.place, O = this.kit.boat.begin(), Q = this.kit.gull.begin(); if (lake) { const z = this.shore(10, p.half) - 1.4; for (const [x, zz, a] of [[10.75, z, 1.5], [26 + Math.sin(t * 0.05) * 9, z - 4.5, Math.cos(t * 0.05) > 0 ? Math.PI : 0]]) { this.at(x, -LAKE - 0.05 + Math.sin(t * 1.2 + x) * 0.012, zz, a, 1.3); O.put(this.m, undefined, undefined, 0, 1, 0); } for (let g = 0; g < 9; g++) { const a = t * (0.2 + (g % 4) * 0.03) + g * 2.3, r = 2.4 + (g % 3), x = 6 + g * 4.6 + Math.sin(t * 0.06 + g) * 3; this.at(x + Math.cos(a) * r, 3 + (g % 3) * 0.6 + Math.sin(a * 2) * 0.3, 1.5 + Math.sin(a) * r, -a - Math.PI / 2, 1.1); this.m.multiply(new THREE.Matrix4().makeRotationX(0.3)).multiply(new THREE.Matrix4().makeScale(1, 1, 0.75 + 0.3 * Math.abs(Math.sin(t * 5 + g)))); Q.put(this.m, undefined, undefined, 0, 1, 0); } } O.end(); Q.end();
     this.emit += dt; if (this.emit < 0.12 || still) return; const el = this.emit; this.emit = 0; const see = (x: number, z: number) => { const v = this.stage.h / (this.cam.z * UNIT); return Math.hypot(x - this.cam.x, z - this.cam.y) < v * Math.max(1, this.stage.w / this.stage.h); }; const busy = new Map<number, number>(), mad = new Map<number, number>(); for (const i of p.inmates) { if (i.room >= 0) busy.set(i.room, (busy.get(i.room) ?? 0) + 1); if (i.state === 'riot' && i.room >= 0) mad.set(i.room, (mad.get(i.room) ?? 0) + 1); }
+    for (const f of p.fires) { if (!see(f.x, f.y)) continue; const s = 0.35 + f.size / 80; for (let n = 0; n < 2 + f.size / 30; n++) this.puffs.add({ x: f.x + 0.5 + (Math.random() - 0.5) * 0.8, y: 0.08 + Math.random() * 0.15, z: f.y + 0.5 + (Math.random() - 0.5) * 0.8, vx: 0.06, vy: 0.45 + s * 0.35, life: 0.65 + s * 0.2, size: 0.26 * s + 0.1, grow: 0.5, c: hex(0x2b2624), alpha: 0.92, heat: 1.35 }); if (Math.random() < 0.8) this.puffs.add({ x: f.x + 0.5, y: 0.7 + s * 0.3, z: f.y + 0.5, vx: 0.22, vy: 0.75, vz: -0.08, life: 4, size: 0.4 * s + 0.15, grow: 2.8, c: hex(0x35302d), alpha: 0.6 }); }
+    for (const g of p.guests) if (g.kind === 'fire' && p.fires.length) { const f = p.fires.reduce((a, b) => (Math.hypot(a.x - g.x, a.y - g.y) <= Math.hypot(b.x - g.x, b.y - g.y) ? a : b)), dx = f.x - g.x, dz = f.y - g.y; if (Math.hypot(dx, dz) < 3.4) for (let n = 0; n < 4; n++) this.puffs.add({ x: g.x + 0.5, y: 0.42, z: g.y + 0.5, vx: dx * 1.7 + (Math.random() - 0.5) * 0.3, vy: 0.5 + Math.random() * 0.3, vz: dz * 1.7 + (Math.random() - 0.5) * 0.3, life: 0.6, size: 0.12, grow: 0.7, c: hex(0xd5ecf6), alpha: 0.65 }); }
     for (const r of p.rooms) {
+      if (r.type === 'plant' && p.load.own > 0 && !r.fuse && !shut(r) && see(r.x, r.y) && Math.random() < 0.5) this.puffs.add({ x: r.x + 0.36 + Math.floor(Math.random() * Math.max(1, r.w - 1)), y: 0.9, z: r.y + 0.74, vx: 0.18, vy: 0.5, life: 2.4, size: 0.16, grow: 1.9, c: hex(0x6d6a68), alpha: 0.4 });
       if (!see(r.x + r.w / 2, r.y + r.h / 2)) continue; const cook = r.type === 'kitchen' && p.workers.some((w) => w.room === r.id), wash = r.type === 'showers' && (busy.get(r.id) ?? 0) > 0;
       if (cook || wash) for (let a = 0; a < r.w; a++) if ((wash || a % 2) && Math.random() < el * 2.4) this.puffs.add({ x: r.x + a + 0.3 + Math.random() * 0.4, y: wash ? 0.4 : 0.55, z: r.y + 0.35 + Math.random() * 0.3, vx: 0.03, vy: 0.22, life: 1.9, size: 0.26, grow: 1.7, c: hex(0xe8edf0), alpha: 0.26, spin: 0.3 });
       if (mad.has(r.id)) { const x = r.x + 0.5 + (r.id * 7 % Math.max(1, r.w - 1)), z = r.y + 0.5 + (r.id * 3 % Math.max(1, r.h - 1)); for (let n = 0; n < 3; n++) this.puffs.add({ x: x + Math.random() * 0.4 - 0.2, y: 0.12 + Math.random() * 0.2, z: z + Math.random() * 0.4 - 0.2, vx: 0.05, vy: 0.5, life: 0.8, size: 0.34, grow: 0.5, c: hex(0x2b2624), alpha: 0.9, heat: 1.3 }); this.puffs.add({ x, y: 0.7, z, vx: 0.2, vy: 0.6, vz: -0.05, life: 3.4, size: 0.42, grow: 2.6, c: hex(0x3a3532), alpha: 0.6 }); }
@@ -287,17 +307,18 @@ export class Model {
       if (i.state !== 'ok') { const y = Y - 5 * s + Math.sin(now / 110 + i.id) * 2 * s; g.fillStyle = i.state === 'run' ? '#f2b83e' : '#dd3f2c'; g.beginPath(); g.arc(X, y, 6 * s, 0, 7); g.fill(); g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 1.2; g.stroke(); g.fillStyle = '#fff'; g.fillRect(X - 1.1 * s, y - 3.8 * s, 2.2 * s, 4.6 * s); g.fillRect(X - 1.1 * s, y + 1.7 * s, 2.2 * s, 2 * s); }
       else if (i.star) { g.fillStyle = '#ffcf4a'; g.strokeStyle = 'rgba(60,40,0,.55)'; g.lineWidth = 1; g.beginPath(); for (let k = 0; k < 10; k++) { const a = k * Math.PI / 5 - Math.PI / 2, q = (k % 2 ? 2.4 : 5.6) * s; g.lineTo(X + Math.cos(a) * q, Y - 3 * s + Math.sin(a) * q); } g.closePath(); g.fill(); g.stroke(); }
       if (i.sick > 0 && z > 0.8) { g.fillStyle = '#8fce4e'; g.strokeStyle = '#fff'; g.lineWidth = 1; g.beginPath(); g.arc(X + 7 * s, Y + 3 * s, 2.8 * s, 0, 7); g.fill(); g.stroke(); } }
+    for (const r of p.rooms) if (r.dark && !shut(r)) { const [X, Y0] = this.project(r.x + r.w / 2, 0.9, r.y + r.h / 2), Y = Y0 - 16, q = 9 * clamp(z, 0.8, 1.4); g.fillStyle = '#1c2530'; g.strokeStyle = '#f0b93c'; g.lineWidth = 2; g.beginPath(); g.arc(X, Y, q, 0, 7); g.fill(); g.stroke(); g.fillStyle = '#f0b93c'; g.beginPath(); for (const [a, b] of [[0.18, -0.68], [-0.42, 0.12], [-0.04, 0.12], [-0.18, 0.68], [0.42, -0.14], [0.04, -0.14]]) g.lineTo(X + a * q, Y + b * q); g.closePath(); g.fill(); g.strokeStyle = '#e2523c'; g.beginPath(); g.moveTo(X - q * 0.68, Y - q * 0.68); g.lineTo(X + q * 0.68, Y + q * 0.68); g.stroke(); }
     if (route.length) { const at = (i: number) => this.project(i % S + 0.5, 0.08, ((i / S) | 0) + 0.5); g.strokeStyle = '#5cb0f2'; g.lineWidth = 3; g.setLineDash([8, 6]); g.lineDashOffset = -now / 40; g.beginPath(); for (const i of [...route, route[0]]) g.lineTo(...at(i)); g.stroke(); g.setLineDash([]); g.textAlign = 'center'; g.textBaseline = 'middle'; route.forEach((i, n) => { const [X, Y] = at(i); g.fillStyle = '#2f6fa8'; g.beginPath(); g.arc(X, Y - 5, 10, 0, 7); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.stroke(); g.fillStyle = '#fff'; g.font = '700 12px system-ui, sans-serif'; g.fillText(String(n + 1), X, Y - 4.5); }); }
-    if (plans || z > 0.75) { g.textAlign = 'center'; g.textBaseline = 'middle'; const u = 11 * z / clamp(z, 0.8, 1.5); g.font = `600 ${u}px system-ui, sans-serif`; for (const r of p.rooms) { if (r.w * r.h < 9 && z < 1.3 && !plans) continue; const [X, Y] = this.project(r.x + r.w / 2, 0.1, r.y + r.h / 2); if (X < -80 || Y < -20 || X > St.w + 80 || Y > St.h + 20) continue; const ok = r.doors.length || r.type === 'tower', t = ROOMS[r.type].name + (ok ? '' : ' (no path)'), w = g.measureText(t).width; g.globalAlpha = plans ? 0.95 : 0.72; g.fillStyle = ok ? '#1f2a33' : '#a83a2a'; g.beginPath(); g.roundRect(X - w / 2 - 7, Y - u * 0.8, w + 14, u * 1.6, 5); g.fill(); g.fillStyle = '#fff'; g.fillText(t, X, Y + 0.5); g.globalAlpha = 1; } }
+    if (plans || z > 0.75) { g.textAlign = 'center'; g.textBaseline = 'middle'; const u = 11 * z / clamp(z, 0.8, 1.5); g.font = `600 ${u}px system-ui, sans-serif`; for (const r of p.rooms) { if (r.w * r.h < 9 && z < 1.3 && !plans) continue; const [X, Y] = this.project(r.x + r.w / 2, 0.1, r.y + r.h / 2); if (X < -80 || Y < -20 || X > St.w + 80 || Y > St.h + 20) continue; const path = r.doors.length || r.type === 'tower', ok = path && !shut(r) && !burning(p, r.id), t = (wingOf(p, r) ? `${wingOf(p, r)!.name} wing` : ROOMS[r.type].name) + (burning(p, r.id) ? ' (fire)' : shut(r) ? ' (closed)' : path ? '' : ' (no path)'), w = g.measureText(t).width; g.globalAlpha = plans ? 0.95 : 0.72; g.fillStyle = ok ? '#1f2a33' : '#a83a2a'; g.beginPath(); g.roundRect(X - w / 2 - 7, Y - u * 0.8, w + 14, u * 1.6, 5); g.fill(); g.fillStyle = '#fff'; g.fillText(t, X, Y + 0.5); g.globalAlpha = 1; } }
   }
 
   draw(p: Prison, now: number, f: number, ghost: Ghost | null, pick: { person?: Person; room?: Room }, plans: boolean, map: View = '', route: number[] = []): void {
-    const dt = clamp((now - this.was) / 1000, 0, 0.1); this.was = now; const fresh = p !== this.shown, ups = String(p.upgrades.length);
+    const dt = clamp((now - this.was) / 1000, 0, 0.1); this.was = now; const fresh = p !== this.shown, ups = `${p.upgrades.length}`;
     if (fresh || p.changed || this.stale || ups !== this.kitFor) {
       if (fresh) { this.bodies.clear(); this.puffs.clear(); this.stale = true; } this.still = this.stale; this.shown = p; p.changed = false; this.kitFor = ups; const land = `${p.half}:${p.place}`, green = `${land}:${p.season}:${this.stage.quality}`;
       if (land !== this.landFor) { this.landFor = land; this.lift(p); } if (green !== this.plantsFor) { this.plantsFor = green; this.grow(p); } this.build(p); this.litFor = '';
     }
-    const asleep = p.plan[0][p.hour] === 'sleep', lit = String(asleep); if (lit !== this.litFor) { this.litFor = lit; this.lamplight(p, asleep); }
+    const lit = `${p.hour}:${p.lit}:${p.black}:${p.fires.length ? Math.floor(now / 160) : ''}`; if (lit !== this.litFor) { this.litFor = lit; this.lamplight(p); }
     if (map !== this.tintView || now - this.tintAt > 400) { this.tintView = map; this.tintAt = now; this.overlay(p, map); }
     this.aim(); this.light(p, dt, map); this.stale = false; this.crowd(p, now, dt, f, this.cam.z > 0.9, pick.person); this.life(p, dt, f === 1); this.puffs.step(dt, this.stage.px); this.stage.draw(dt); this.marks(p, now, ghost, pick, plans, route);
   }

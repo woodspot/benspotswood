@@ -66,3 +66,14 @@ What someone needs to know before changing this site. The [README](../README.md)
 - `transit()` works out riders for each line (`ride`, 0 to 1 for each plot) and `trafficFlow()` takes them off the roads. A line only helps when it reaches both homes and work.
 - Anything that lasts a while goes in `City.spells` (name to end day). Tales in `people.ts` without a `find` only happen as the second half of another tale.
 - If nobody answers a tale in time, its last choice happens, so the last choice must be free.
+
+## Lockmere: things to know before changing it
+
+- `works.ts` holds power, water, stores, fires, tunnels and wings. `sim.ts` calls its `everyTick` and `everyHour`.
+- Anything new a prison remembers must be listed in `Prison.KEEP`, or it is lost on reload. `moveIn()` gives older saves mains big enough for what is already built.
+- `load`, `black` and each room's `dark` come from `power()`. Call it after changing anything that uses or gives power. `Prison.lit` goes up whenever a room goes dark or comes back, and the picture redraws its lamps from that.
+- Electric cell doors open in the dark unless the prison has backup batteries.
+- `Room.wing` and `Worker.wing` are a wing's id, 0 for none. Wing ids come from `p.next`, so they never clash with day plans 0 and 1.
+- `Prison.calmFrom` is the day of the last escape or riot. Two scenarios count from it.
+- If nobody answers a story in time, its last choice happens, so the last choice must be free.
+- Models listed in `LIVE` in `render.ts` are placed again every frame. All others are placed only when something is built.
