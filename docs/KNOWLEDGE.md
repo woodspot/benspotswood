@@ -39,3 +39,12 @@ What someone needs to know before changing this site. The [README](../README.md)
 - `body.is3d` hides the flat art. It is only set once the 3D picture is ready, so a device that can't draw it, or a file that fails to load, keeps the flat look.
 - To give a 3D thing extra information, put it in a `data-` attribute from the game's `main.ts`.
 - Quality is saved in `localStorage` as `kids3d.look` and steps down by itself on slow devices.
+
+## Underfoot: the year
+
+- A new colony lives through a year (`YEAR` in `src/underfoot/data.ts`: 5 + 5 + 4 + 3 days) and its princesses can only fly the following spring. `Colony.cal` is the calendar day, `yearAt()` the season.
+- Colonies saved before there were seasons have no `places` in the save. `Colony.load` marks them `classic`: they wake up at the start of summer and may fly in any season.
+- Winter is meant to be paid for out of the larders. Gardens drop to a fifth, barns to half, and there are at most `BARNS` barns; loosen any of these and winter stops mattering.
+- `link()` and `joined()` treat a cave as part of the nest only if an ant could walk from it to the queen, so the pale nest and lost pockets are not mistaken for home.
+- Whatever guards a place ignores passers-by until a rally is called on it. Without that, early scouts die and colonies are lost by day 6.
+- Levels won and the passed-on trait are in `localStorage` as `underfoot.ranks` and `underfoot.heir`; stars from before levels existed count as level 1 won.

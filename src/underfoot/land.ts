@@ -4,7 +4,7 @@ import { FRONT, FindKind, Land, MD, ND, SourceKind, W } from './data';
 export type FeatureKind = 'stone' | 'log' | 'flower' | 'tuft' | 'leaf' | 'puddle' | 'clover' | 'toadstool' | 'cactus' | 'twig' | 'bone' | 'acorn';
 export interface Feature { kind: FeatureKind; x: number; z: number; r: number; turn: number; seed: number }
 export interface Buried { kind: FindKind; x: number; y: number; found: boolean }
-export interface Ground { solid: Uint8Array; block: Uint8Array; features: Feature[]; buried: Buried[]; gate: number; red: { x: number; z: number }; lair: { x: number; z: number }; den: { x: number; z: number } }
+export interface Ground { solid: Uint8Array; roots: Uint8Array; block: Uint8Array; features: Feature[]; buried: Buried[]; gate: number; red: { x: number; z: number }; lair: { x: number; z: number }; den: { x: number; z: number } }
 
 export const SOIL = 1, STONE = 2, ROOT = 3;
 export function dice(seed: number): () => number { let s = seed >>> 0 || 1; return () => { s = (s + 0x6d2b79f5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -42,7 +42,8 @@ export function makeGround(land: Land, seed: number): Ground {
     const spots = f.kind === 'stone' || f.kind === 'puddle' ? [[f.x, f.z, f.r * (f.kind === 'stone' ? 0.95 : 0.9)]] : f.kind === 'log' ? Array.from({ length: 13 }, (_, k) => [f.x + Math.cos(f.turn) * f.r * (k / 6 - 1), f.z + Math.sin(f.turn) * f.r * (k / 6 - 1), 1.35]) : f.kind === 'cactus' ? [[f.x, f.z, f.r * 0.7]] : [];
     for (const [cx, cz, r] of spots) for (let z = Math.max(0, Math.floor(cz - r)); z <= Math.min(MD - 1, cz + r); z++) for (let x = Math.max(0, Math.floor(cx - r)); x <= Math.min(W - 1, cx + r); x++) if (Math.hypot(x + 0.5 - cx, z + 0.5 - cz) < r) block[z * W + x] = 1;
   }
-  return { solid, block, features, buried, gate, red, lair, den };
+  const roots = new Uint8Array(W * ND); for (let k = 0; k < roots.length; k++) roots[k] = solid[k] === ROOT ? 1 : 0;
+  return { solid, roots, block, features, buried, gate, red, lair, den };
 }
 
 /** What falls in each kind of land. */

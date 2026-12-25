@@ -25,7 +25,7 @@ export function slopeTexture(from: THREE.DataTexture): THREE.DataTexture {
 
 export interface Shared { [k: string]: { value: unknown } }
 export const GLSL = /* glsl */`
-uniform sampler2D uNoise, uSlope, uSoil, uLamp, uSeen, uTrail; uniform float uTime, uNight, uRain, uWind; uniform vec3 uPal[8];
+uniform sampler2D uNoise, uSlope, uSoil, uLamp, uSeen, uTrail; uniform float uTime, uNight, uRain, uWind; uniform vec3 uPal[8]; uniform vec2 uSeason;
 varying vec3 vW;
 const vec2 NEST = vec2(${W}.0, ${ND}.0); const vec2 FIELD = vec2(${W}.0, ${MD}.0);
 vec4 cubic(sampler2D t, vec2 p, vec2 size) { p -= 0.5; vec2 i = floor(p), f = p - i, f2 = f * f, f3 = f2 * f; vec2 w0 = (1. - 3. * f + 3. * f2 - f3) / 6., w1 = (4. - 6. * f2 + 3. * f3) / 6., w3 = f3 / 6., w2 = 1. - w0 - w1 - w3, g0 = w0 + w1, g1 = w2 + w3, h0 = (i - 0.5 + w1 / g0) / size, h1 = (i + 1.5 + w3 / g1) / size; return (texture2D(t, vec2(h0.x, h0.y)) * g0.x + texture2D(t, vec2(h1.x, h0.y)) * g1.x) * g0.y + (texture2D(t, vec2(h0.x, h1.y)) * g0.x + texture2D(t, vec2(h1.x, h1.y)) * g1.x) * g1.y; }
@@ -33,6 +33,8 @@ vec4 soilAt(vec2 xy) { return cubic(uSoil, vec2(xy.x, clamp(-xy.y, 0.5, ${ND - 0
 vec3 lampAt(vec2 xy) { return texture2D(uLamp, vec2(xy.x, clamp(-xy.y, 0.5, ${ND - 0.5})) / NEST).rgb; }
 float seenAt(vec2 xz) { return texture2D(uSeen, vec2(xz.x, -xz.y) / FIELD).r; }
 vec2 slopes(vec2 uv, float peb, float grain) { vec4 s = (texture2D(uSlope, uv) - 0.5) * 2.0; return s.xy * peb + s.zw * grain; }
+/** Autumn turns what is green to gold; snow settles on what faces up. */
+vec3 turned(vec3 c) { float g = clamp((c.g - max(c.r * 0.92, c.b)) * 9.0, 0.0, 1.0); return mix(c, vec3(c.g * 1.75 + 0.02, c.g * 0.82, c.b * 0.5), g * uSeason.x * 0.85); }
 vec3 gBump = vec3(0.0); float gRough = 0.9; vec3 gGlow = vec3(0.0);
 `;
 
@@ -89,7 +91,8 @@ export const GROUND: Patch = { bump: 0.42, color: /* glsl */`
   vec3 c = mix(uPal[4], uPal[5], smoothstep(0.35, 0.65, mid.r)) * (0.66 + 0.6 * fine.g); c = mix(c, mix(uPal[6], uPal[7], fine.g) * (0.55 + 0.75 * fine.g), moss * (1.0 - bare));
   float peb = smoothstep(0.08, 0.6, mid.b) * (1.0 - moss * 0.75); c = mix(c, mix(vec3(0.075, 0.066, 0.058), vec3(0.2, 0.175, 0.145), mid.a) * (0.55 + 0.7 * mid.b), peb * step(0.35, mid.a) * 0.9);
   vec2 sg = slopes(p * 0.071, 1.0 - moss * 0.75, 0.5) + slopes(p * 0.27 + 0.13, 0.2 * (1.0 - moss), 0.4 + moss * 0.4); gBump = vec3(sg.x, 0.0, sg.y); gRough = 0.95;
-  float wet = uRain * (0.6 + 0.4 * mid.r); c *= 1.0 - wet * 0.45; gRough = mix(gRough, 0.38, wet * 0.85);
+  c = turned(c); float drift = smoothstep(1.12 - uSeason.y * 1.25, 1.34 - uSeason.y * 1.25, big.g * 0.35 + mid.r * 0.75 + fine.g * 0.12) * (1.0 - bare * 0.35); c = mix(c, mix(vec3(0.5, 0.58, 0.72), vec3(0.82, 0.86, 0.92), 0.35 + 0.65 * fine.g), drift); gBump *= 1.0 - drift * 0.72; gRough = mix(gRough, 0.7, drift);
+  float wet = uRain * (0.6 + 0.4 * mid.r) * (1.0 - uSeason.y); c *= 1.0 - wet * 0.45; gRough = mix(gRough, 0.38, wet * 0.85);
   float s = cubic(uSeen, vec2(p.x, -p.y), FIELD).r; s = smoothstep(0.25, 0.75, s + (mid.r - 0.5) * 0.25); c = mix(vec3(dot(c, vec3(0.3, 0.5, 0.2))) * vec3(0.32, 0.4, 0.42), c, s);
   float tr = texture2D(uTrail, vec2(p.x, -p.y) / FIELD).r; diffuseColor.rgb = c;`, glow: /* glsl */`
   float grain = smoothstep(0.42, 0.75, fine.g + 0.12 * sin(uTime * 1.6 + mid.r * 20.0)); gGlow = vec3(1.0, 0.66, 0.2) * smoothstep(0.03, 0.8, tr) * (0.05 + grain * 0.4) * (0.45 + uNight * 0.9);` };
@@ -97,7 +100,7 @@ export const GROUND: Patch = { bump: 0.42, color: /* glsl */`
 /** Anything that stands on the meadow: dimmed where nobody has been, and bent by the wind when `sway` is set. */
 export function plant(sway: number, thin = false, extra = ''): Patch {
   return { head: 'varying float vTip;', vert: `vTip = position.y; ${sway ? `{ vec4 o = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0); float hh = max(0.0, (instanceMatrix * vec4(0.0, position.y, 0.0, 0.0)).y); float g = sin(uTime * 1.3 + o.x * 0.16 + o.z * 0.11) + 0.5 * sin(uTime * 2.9 + o.x * 0.7 + o.z); vec3 push = vec3(g * ${sway.toFixed(3)} * uWind * hh * hh, 0.0, 0.0); transformed += push * mat3(instanceMatrix) / max(0.01, dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz)); }` : ''}`,
-    color: `float sn = smoothstep(0.2, 0.7, seenAt(vW.xz)); ${extra} diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))) * vec3(0.28, 0.36, 0.38), diffuseColor.rgb, sn); diffuseColor.rgb *= 1.0 - uRain * 0.15;`, glow: thin ? `gGlow = diffuseColor.rgb * (1.0 - uNight) * 0.22 * smoothstep(0.0, 1.0, vTip);` : '' };
+    color: `float sn = smoothstep(0.2, 0.7, seenAt(vW.xz)); ${extra} diffuseColor.rgb = turned(diffuseColor.rgb); { float upW = (vec4(normalize(vNormal), 0.0) * viewMatrix).y; float cap = ${thin ? 'smoothstep(0.1, 1.0, vTip) * 0.62' : 'smoothstep(0.35, 0.8, upW)'} * uSeason.y; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.76, 0.81, 0.88), cap * 0.9); } diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))) * vec3(0.28, 0.36, 0.38), diffuseColor.rgb, sn); diffuseColor.rgb *= 1.0 - uRain * 0.15 * (1.0 - uSeason.y);`, glow: thin ? `gGlow = diffuseColor.rgb * (1.0 - uNight) * 0.22 * smoothstep(0.0, 1.0, vTip);` : '' };
 }
 
 export const BACKDROP = { vertex: `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.9999, 1.0); }`, fragment: /* glsl */`
