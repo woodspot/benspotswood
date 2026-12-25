@@ -58,3 +58,11 @@ What someone needs to know before changing this site. The [README](../README.md)
 - Never use `Math.random` in the engine: it has its own random numbers.
 - A draft's offers and rivals come only from its seed, so changing the card pool changes the rest of a draft in progress, but never the cards already picked.
 - After changing a card, have the computer play itself a few thousand times: the five marks should stay between 45% and 55%.
+
+## Gridhaven: things to know before changing it
+
+- `BUILDINGS` is stored in saves by position, so only ever add to the end. `PEAT`, `DEPOT`, `STATION` and the other names under it point at those positions.
+- `City.track` is a second layer over the tiles: tram rails (1) sit in roads, railway (2) sits on its own `RAIL` tile or crosses a road. `City.live` says which of it is really running, and the picture only draws trams, trains and ferries where it is.
+- `transit()` works out riders for each line (`ride`, 0 to 1 for each plot) and `trafficFlow()` takes them off the roads. A line only helps when it reaches both homes and work.
+- Anything that lasts a while goes in `City.spells` (name to end day). Tales in `people.ts` without a `find` only happen as the second half of another tale.
+- If nobody answers a tale in time, its last choice happens, so the last choice must be free.

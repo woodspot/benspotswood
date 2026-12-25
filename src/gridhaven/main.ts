@@ -1,11 +1,13 @@
 // Gridhaven: the page. Tools, touch and mouse, the ledger and other sheets, saving, and the clock.
-import { AVENUE, BUILDING, BUILDINGS, DAYS, EMPTY, H, HOLDS, HOMES, LANE, MONTHS, MUD, RIDGE, SEA, STAGES, TRADE, W, WALL, type ToolId } from './data';
+import { BUILDING, BUILDINGS, DAYS, DEPOT, EMPTY, FERRY, H, HOLDS, HOMES, LANE, LAWS, MONTHS, MUD, OPENS, PRICE, RAIL, RIDGE, SEA, SPAN, STAGES, STATION, TRADE, TRAIN, TRAM, W, WALL, type LawId, type ToolId } from './data';
 import { City, isPlot, isRoad, newCity, xy } from './sim';
 import { Chart, VIEWS } from './render';
 import { portraits } from '../gfx/portrait';
-import { plotModel, townModel } from './models';
+import { plotModel } from './models';
+import { buildingModel, spanTower, trainModel, tramModel } from './grand';
+import { TALES, household } from './people';
 import { SCENARIOS, judge } from './towns';
-import { hasMusic, hum, isMuted, play, setMusic, setMuted, unlock } from './sound';
+import { hasMusic, hum, isMuted, play, setMusic, setMuted, unlock, passing } from './sound';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (n: number) => Math.round(n).toLocaleString('en-US');
@@ -29,33 +31,39 @@ let heart = { x: W / 2, y: H / 2 };
 
 // ── Tools ──────────────────────────────────────────────────────
 const b = (...n: number[]) => n.map((k): [ToolId, string, string] => [`b${k}`, BUILDINGS[k]!.name, `${num(BUILDINGS[k]!.cost)}`]);
+const clear: [ToolId, string, string] = ['clear', 'Clear', '4 a tile'];
 const GROUPS: [string, [ToolId, string, string][]][] = [
-  ['Move', []], ['Inspect', []],
-  ['Roads', [['lane', 'Lane', '12 a tile'], ['avenue', 'Avenue', '42 a tile'], ['clear', 'Clear', '4 a tile']]],
-  ['Plots', [['homes', 'Homes', '10 a tile'], ['trade', 'Trade', '12 a tile'], ['yards', 'Yards', '12 a tile'], ['clear', 'Clear', '4 a tile']]],
-  ['Supply', b(1, 2, 3, 4, 5)], ['Services', b(6, 7, 8, 9, 10, 11)],
-  ['Shore', [...b(12), ['wall', 'Sea wall', '45 a tile'], ['clear', 'Clear', '4 a tile']]],
+  ['Move', []],
+  ['Roads', [['lane', 'Lane', '12 a tile'], ['avenue', 'Avenue', '42 a tile'], ['span', 'Grand bridge', `${PRICE.span} a tile`], clear]],
+  ['Plots', [['homes', 'Homes', '10 a tile'], ['trade', 'Trade', '12 a tile'], ['yards', 'Yards', '12 a tile'], clear]],
+  ['Supply', b(1, 2, 3, 13, 4, 5, 14)], ['Services', b(6, 15, 7, 16, 8, 17, 9, 19, 18, 20)], ['Leisure', b(10, 23, 11, 21, 22, 25, 24)],
+  ['Travel', [['tram', 'Tram line', `${PRICE.tram} a tile`], ...b(DEPOT, FERRY), ['rail', 'Railway', `${PRICE.rail} a tile`], ...b(STATION), clear]],
+  ['Shore', [...b(12, 26), ['wall', 'Sea wall', '45 a tile'], clear]], ['Landmarks', b(30, 31, 32, 33, 34)],
 ];
+const ABOUT: Partial<Record<ToolId, string>> = { span: 'Drag it over water. Broad, tall and lit at night: carries ten lanes of traffic, and people come to look at it once it is five tiles long.', tram: 'Drag it along roads, from homes to work, then build a tram depot beside it.', rail: 'Drag it over open land, and across roads and water. Lay it past a station to another station, or to the edge of the map.' };
 /** Pictures for the tool buttons, taken from the real models. */
 const pics: Partial<Record<ToolId, string>> = {};
 function snap(): void {
-  try { const list = Array.from({ length: 12 }, (_, k) => k + 1), all = portraits([...list.map((k) => ({ geo: townModel(k), a: 0xf0e2c4, b: Number.parseInt(BUILDINGS[k]!.roof.slice(1), 16) || 0x8f3d2a, fill: 1.25, cut: -0.06 })), { geo: plotModel(0, 2, 0), a: 0xf0e2c4, b: 0x9c4b30, cut: -0.02, fill: 1.2 }, { geo: plotModel(1, 3, 1), a: 0xe2c7a0, b: 0x3d5563, cut: -0.02, fill: 1.2 }, { geo: plotModel(2, 3, 0), a: 0xd8c4a4, b: 0x7a5230, cut: -0.02, fill: 1.2 }]);
-    list.forEach((k, n) => (pics[`b${k}` as ToolId] = all[n])); [pics.homes, pics.trade, pics.yards] = all.slice(12); setTool(tool); } catch { /* the buttons work without pictures */ }
+  try { const list = Array.from({ length: BUILDINGS.length - 1 }, (_, k) => k + 1), all = portraits([...list.map((k) => ({ geo: buildingModel(k), a: 0xf0e2c4, b: Number.parseInt(BUILDINGS[k]!.roof.slice(1), 16) || 0x8f3d2a, fill: 1.25, cut: -0.06 })), { geo: plotModel(0, 2, 0), a: 0xf0e2c4, b: 0x9c4b30, cut: -0.02, fill: 1.2 }, { geo: plotModel(1, 3, 1), a: 0xe2c7a0, b: 0x3d5563, cut: -0.02, fill: 1.2 }, { geo: plotModel(2, 3, 0), a: 0xd8c4a4, b: 0x7a5230, cut: -0.02, fill: 1.2 }, { geo: tramModel(), a: 0xa63a2c, fill: 1.2 }, { geo: trainModel(1), fill: 1.2 }, { geo: spanTower(), cut: -0.1, fill: 1.3 }]);
+    list.forEach((k, n) => (pics[`b${k}` as ToolId] = all[n])); [pics.homes, pics.trade, pics.yards, pics.tram, pics.rail, pics.span] = all.slice(list.length); setTool(tool); } catch { /* the buttons work without pictures */ }
 }
 const SWATCH: Partial<Record<ToolId, string>> = { homes: '#c4694c', trade: '#4f7d92', yards: '#a88645' };
 function setTool(t: ToolId, g = group): void {
   tool = t; group = g; ghost = null; $('tag').hidden = true;
   const items = GROUPS.find(([n]) => n === g)?.[1] ?? [];
   $('groups').innerHTML = GROUPS.map(([n]) => `<button data-g="${n}" class="${n === g ? 'on' : ''}">${n}</button>`).join('');
-  $('items').innerHTML = items.map(([id, n, p]) => `<button data-t="${id}" class="${id === t ? 'on' : ''}" title="${esc(id[0] === 'b' ? BUILDINGS[+id.slice(1)]!.about : n)}">${pics[id] ? `<img src="${pics[id]}" alt="">` : ''}${SWATCH[id] ? `<i class="sw" style="background:${SWATCH[id]}"></i>` : ''}${n}<small>${p}</small></button>`).join('');
+  $('items').innerHTML = items.map(([id, n, p]) => { const at = city.waits(id), own = id[0] === 'b' && BUILDINGS[+id.slice(1)]!.grand && city.has(+id.slice(1)); return `<button data-t="${id}" class="${id === t ? 'on' : ''}${at || own ? ' later' : ''}" title="${esc(id[0] === 'b' ? BUILDINGS[+id.slice(1)]!.about : ABOUT[id] ?? n)}">${pics[id] ? `<img src="${pics[id]}" alt="">` : ''}${SWATCH[id] ? `<i class="sw" style="background:${SWATCH[id]}"></i>` : ''}${n}<small>${own ? 'Built' : at ? `🔒 ${STAGES[at][1]}` : p}</small></button>`; }).join('');
 }
 $('groups').onclick = (e) => {
   const g = (e.target as HTMLElement).closest('button')?.dataset.g; if (!g) return;
-  play.tap(); setTool(g === 'Move' ? 'pan' : g === 'Inspect' ? 'ask' : GROUPS.find(([n]) => n === g)![1][0][0], g);
+  if (g !== 'Move') { pick = -1; showCard(); }
+  play.tap(); setTool(g === 'Move' ? 'pan' : GROUPS.find(([n]) => n === g)![1].find(([t]) => !city.waits(t) && !(t[0] === 'b' && BUILDINGS[+t.slice(1)]!.grand && city.has(+t.slice(1))))?.[0] ?? 'pan', g);
 };
 $('items').onclick = (e) => {
   const t = (e.target as HTMLElement).closest('button')?.dataset.t as ToolId | undefined; if (!t) return;
-  play.tap(); setTool(t); if (t[0] === 'b') say(BUILDINGS[+t.slice(1)]!.about);
+  const at = city.waits(t), about = t[0] === 'b' ? BUILDINGS[+t.slice(1)]!.about : ABOUT[t];
+  if (at) { play.no(); say(`Opens when the town is a ${STAGES[at][1].toLowerCase()}, at ${num(STAGES[at][0])} people. ${about ?? ''}`); return; }
+  play.tap(); setTool(t); if (about) say(about);
 };
 
 // ── Drawing strokes ────────────────────────────────────────────
@@ -65,7 +73,7 @@ const sizeOf = (t: ToolId) => (t[0] === 'b' ? BUILDINGS[+t.slice(1)]!.size : 1);
 /** The tiles a drag covers: a bent line for roads and walls, a box for plots and clearing. */
 function cover(a: number, z: number): number[] {
   const [x1, y1] = xy(a), [x2, y2] = xy(z), out: number[] = [];
-  if (tool === 'lane' || tool === 'avenue' || tool === 'wall') {
+  if (tool === 'lane' || tool === 'avenue' || tool === 'wall' || tool === 'span' || tool === 'tram' || tool === 'rail') {
     const wide = Math.abs(x2 - x1) >= Math.abs(y2 - y1), cx = wide ? x2 : x1, cy = wide ? y1 : y2;
     const go = (ax: number, ay: number, bx: number, by: number) => { const n = Math.max(Math.abs(bx - ax), Math.abs(by - ay)); for (let k = 0; k <= n; k++) out.push((ay + Math.sign(by - ay) * k) * W + ax + Math.sign(bx - ax) * k); };
     go(x1, y1, cx, cy); go(cx, cy, x2, y2);
@@ -91,7 +99,7 @@ function commit(): void {
   for (const i of plan) city.apply(tool, i);
   if (!speed) city.refresh();
   tool === 'clear' ? play.clear() : play.build();
-  plan = []; hud(); keep();
+  plan = []; hud(); keep(); if (tool[0] === 'b' && BUILDINGS[+tool.slice(1)]!.grand) { play.cheer(); say(`${BUILDINGS[+tool.slice(1)]!.name} is finished. The whole town has come out to look.`); setTool('pan', 'Move'); }
 }
 function takeBack(): void {
   const u = undo.pop();
@@ -150,12 +158,14 @@ function showCard(): void {
   const c = city, i = pick, k = c.kind[i], land = ['Channel', 'Mudflat', 'Meadow', 'Ridge'][c.elev[i]];
   let name = c.wood[i] ? 'Copse' : land, text = c.elev[i] === MUD ? 'Costs more to build on, and floods first.' : c.elev[i] === RIDGE ? 'High and dry: surges never reach it.' : c.elev[i] === SEA ? 'Roads cross water as bridges, at five times the price.' : 'Good building land.';
   let good = '';
-  if (isRoad(k)) { name = c.elev[i] === SEA ? 'Bridge' : k === LANE ? 'Lane' : 'Avenue'; text = `Traffic: ${Math.round(c.traffic[i] * 100)}% of what it can carry.${c.traffic[i] > 1 && k === LANE ? ' Widen it to an avenue.' : ''}`; }
+  if (isRoad(k)) { name = k === SPAN ? 'Grand bridge' : c.elev[i] === SEA ? 'Bridge' : k === LANE ? 'Lane' : 'Avenue'; text = `Traffic: ${Math.round(c.traffic[i] * 100)}% of what it can carry.${c.traffic[i] > 1 && k === LANE ? ' Widen it to an avenue.' : ''}${c.track[i] & TRAM ? c.live[i] & TRAM ? ' Trams run here.' : ' Tram rails, but no trams: put a depot beside the line.' : ''}${c.track[i] & TRAIN ? ' Level crossing.' : ''}`; }
+  else if (k === RAIL) { name = 'Railway'; text = c.live[i] & TRAIN ? 'Trains run here.' : 'No trains yet. The line must pass a station, and reach another one or the edge of the map.'; }
   else if (k === WALL) { name = 'Sea wall'; text = 'Storm surges cannot pass it.'; }
-  else if (k === BUILDING) { const q = BUILDINGS[c.type[i]]!; name = q.name; text = `${q.about} Costs ${q.upkeep} crowns a month.`; good = 'Working well.'; }
+  else if (k === BUILDING) { const q = BUILDINGS[c.type[i]]!; name = q.name; const t = c.type[i]; text = `${q.about} Costs ${q.upkeep} crowns a month.${t === DEPOT ? ` All trams carry ${num(c.riders.tram)} riders.` : t === FERRY ? ` All ferries carry ${num(c.riders.ferry)} riders.` : t === STATION ? ` Trains carry ${num(c.riders.rail)} riders${c.linked ? ', and the line reaches the world outside' : ''}.` : q.beds ? ` The town has ${num(c.visitors)} visitors and ${num(c.beds)} beds.` : ''}`; good = 'Working well.'; }
   else if (isPlot(k)) {
     const n = HOLDS[k][c.lvl[i]]; name = k === HOMES ? 'Homes' : k === TRADE ? 'Trade' : 'Yards';
     text = `${c.lvl[i] ? `Size ${c.lvl[i]} of 5, ${n} ${k === HOMES ? 'people' : 'jobs'}` : 'Marked out, not built yet'}. ${land}. Land value ${Math.round(c.value[i])}, smoke ${Math.round(c.smoke[i])}, crime ${Math.round(c.crime[i])}.`;
+    if (k === HOMES && c.lvl[i]) text += `</p><p class="folk">${household(c, i)}`; if (c.ride[i] > 0.02) text += `</p><p>${Math.round(c.ride[i] * 100)}% travel by tram, ferry or train.`;
     good = c.lvl[i] === 5 ? 'Thriving.' : 'Has all it needs, and will grow in time.';
   }
   const w = c.wants(i);
@@ -164,6 +174,7 @@ function showCard(): void {
 }
 
 // ── Top strip, notes and goals ─────────────────────────────────
+let shown = -1, asked = 0;
 const SPEEDS = ['❚❚', '▶', '▶▶', '▶▶▶'];
 function setSpeed(n: number): void { speed = n; $('speed').innerHTML = SPEEDS.map((s, k) => `<button data-s="${k}" class="${k === n ? 'on' : ''}" aria-label="${['Pause', 'Slow', 'Quick', 'Fast'][k]}">${s}</button>`).join(''); }
 $('speed').onclick = (e) => { const s = (e.target as HTMLElement).closest('button')?.dataset.s; if (s) { play.tap(); setSpeed(+s); } };
@@ -173,7 +184,8 @@ function hud(): void {
   $('town').textContent = c.name; $('when').textContent = `${STAGES[c.stage][1]} · ${stamp(c.day)}`;
   $('money').textContent = c.sandbox ? '∞ crowns' : `${num(c.money)} crowns`; $('money').className = c.money < 0 ? 'bad' : '';
   $('flow').textContent = `${net >= 0 ? '+' : '−'}${num(Math.abs(net))} a month`; $('flow').className = net < 0 ? 'bad' : 'good';
-  $('pop').textContent = `${num(c.pop)} people`; $('mood').textContent = `Mood ${Math.round(c.happy)}`;
+  $('pop').textContent = `${num(c.pop)} people`; $('mood').innerHTML = `Mood ${Math.round(c.happy)}${c.visitors >= 5 ? `<em> · ${num(c.visitors)} visitors</em>` : ''}`; if (c.stage !== shown) { shown = c.stage; setTool(tool); }
+  const a = c.ask, pill = $('ask'); pill.hidden = !a; if (a) pill.innerHTML = `<b>${TALES[a.kind].title}</b><small>${a.name} is waiting, for ${Math.max(1, a.until - c.day)} more days</small>`;
   $('tides').innerHTML = ([['Homes', c.demand.homes, '#c4694c'], ['Trade', c.demand.trade, '#4f7d92'], ['Yards', c.demand.yards, '#a88645']] as const)
     .map(([n, v, col]) => `<div class="tide"><div aria-label="${n} demand ${Math.round(v * 100)}"><u style="background:${col};${v >= 0 ? `left:50%;width:${v * 50}%` : `right:50%;width:${-v * 50}%;opacity:.45`}"></u></div>${n}</div>`).join('');
   const s = SCENARIOS.find((q) => q.id === c.scenario), g = $('goal'); g.hidden = !s;
@@ -189,9 +201,11 @@ function say(text: string, bad = false, at?: number): void {
 function look(i: number): void { [chart.cam.x, chart.cam.y] = xy(i).map((v) => v + 0.5); chart.cam.z = Math.max(chart.cam.z, 22); pick = i; showCard(); }
 function gossip(): void {
   const fresh = city.news.filter((n) => n.day > heard); if (!fresh.length) return;
-  heard = city.day; const n = fresh[0]; say(`${FACES[n.who]}: ${n.text}`, n.bad, n.at); n.bad ? play.bad() : play.news();
+  heard = city.day; const n = fresh.find((q) => q.bad) ?? fresh[0]; say(`${FACES[n.who]}: ${n.text}`, n.bad, n.at); n.bad ? play.bad() : play.news();
 }
 
+/** Somebody is at the door. It opens by itself unless you are busy building or in a hurry. */
+function knock(): void { const a = city.ask; if (!a || a.id === asked) return; asked = a.id; play.knock(); if (tool === 'pan' && speed < 3) askSheet(); }
 // ── Sheets ─────────────────────────────────────────────────────
 let held = 0;
 function open(html: string): HTMLElement { if ($('sheet').hidden) { held = speed; setSpeed(0); } $('sheet').hidden = false; $('page').innerHTML = html; $('page').scrollTop = 0; return $('page'); }
@@ -205,6 +219,7 @@ function ledger(): void {
   const l = c.ledger;
   open(`<h2>Ledger</h2><p>Monthly balance: <b class="${c.net$() < 0 ? 'bad' : 'good'}">${num(c.net$())} crowns</b></p>
     <h3>Taxes</h3>${line('Homes', 'tax-homes', c.tax.homes, 20, l.homes)}${line('Trade', 'tax-trade', c.tax.trade, 20, l.trade)}${line('Yards', 'tax-yards', c.tax.yards, 20, l.yards)}<p>Around 8% suits everyone. Higher taxes drive people away.</p>
+    ${([['Visitors', l.visitors], ['Trams, ferries and trains', l.travel], ['Town rules and deals', l.rules]] as const).map(([n, v]) => (Math.round(v) ? `<p class="sum">${n}<b class="${v < 0 ? 'bad' : 'good'}">${num(v)}</b></p>` : '')).join('')}
     <h3>Funding</h3>${line('Roads', 'fund-roads', c.fund.roads, 120, l.roads)}${line('Supply', 'fund-utilities', c.fund.utilities, 120, l.utilities)}${line('Services', 'fund-services', c.fund.services, 120, l.services)}
     <h3>Loan</h3><p>${c.loan ? `You owe ${num(c.loan)} crowns, paying ${num(-l.loan)} a month.` : 'No loan.'}</p>
     <div class="row"><button id="borrow" ${c.loan > 5000 ? 'disabled' : ''}>Borrow 5,000</button><button id="repay" ${c.loan > 0 && c.money > 0 ? '' : 'disabled'}>Repay what you can</button></div>
@@ -217,6 +232,21 @@ function ledger(): void {
   on('borrow', () => { c.borrow(); ledger(); }); on('repay', () => { const p = Math.min(c.loan, Math.max(0, c.money)); c.loan -= p; c.money -= p; ledger(); }); on('ok', () => { keep(); close(); });
   const g = $<HTMLCanvasElement>('graph').getContext('2d')!, d = c.history, top = Math.max(10, ...d);
   g.strokeStyle = '#e0a94a'; g.lineWidth = 2; g.beginPath(); d.forEach((v, n) => g.lineTo(d.length < 2 ? 0 : n / (d.length - 1) * 498 + 1, 86 - v / top * 80)); g.stroke();
+}
+function askSheet(): void {
+  const c = city, a = c.ask; if (!a) { close(); return; } const t = TALES[a.kind];
+  open(`<h2>${t.title}</h2><p class="from"><b>${a.name}</b> ${t.who}.</p><p>${t.text(c, a)}</p><div class="list">${t.choices.map((q, n) => { const cost = c.priceOf(n), poor = !c.sandbox && cost > Math.max(0, c.money); return `<button data-n="${n}" ${poor ? 'disabled' : ''}><b>${q.label}</b><small>${q.note}${cost ? `. Costs ${num(cost)} crowns` : ''}</small></button>`; }).join('')}</div><div class="row">${a.at >= 0 ? '<button id="see">Show me where</button>' : ''}<button id="wait">Decide later</button></div>`);
+  on('see', () => { close(); look(a.at); }); on('wait', close);
+  $('page').querySelectorAll<HTMLElement>('[data-n]').forEach((el) => (el.onclick = () => { const said = c.answer(+el.dataset.n!); if (!said) return; heard = c.day; if (!speed) c.refresh(); play.news(); keep(); open(`<h2>${t.title}</h2><p>${said}</p><div class="row"><button id="ok" class="on">Carry on</button></div>`); on('ok', close); hud(); }));
+}
+/** The town hall: how the town is doing, what comes next, and its rules. */
+function hall(): void {
+  const c = city, next = STAGES[c.stage + 1], used = LAWS.filter((l) => c.law(l.id)).length, opens = [...BUILDINGS.flatMap((q) => (q && q.stage === c.stage + 1 ? [q.name] : [])), ...(Object.keys(OPENS) as ToolId[]).filter((t) => OPENS[t] === c.stage + 1).map((t) => ({ tram: 'Tram lines', rail: 'Railways', span: 'Grand bridges' } as Record<string, string>)[t])], marks = BUILDINGS.flatMap((q, n) => (q?.grand && c.has(n) ? [q.name] : [])), ride = c.riders.tram + c.riders.ferry + c.riders.rail;
+  open(`<h2>Town hall</h2><p><b>${STAGES[c.stage][1]}</b>${next ? `. Next: <b>${next[1]}</b> at ${num(next[0])} people.` : ', and there is nothing grander.'}</p>${next ? `<div class="meter"><u style="width:${Math.min(100, c.pop / next[0] * 100)}%"></u></div><p><small>${opens.length ? `Opens: ${opens.join(', ')}. ` : ''}Room for ${Math.min(6, c.stage + 2)} rules.</small></p>` : ''}
+    <p>${num(c.visitors)} visitors, ${num(c.beds)} beds${c.linked ? ', and a railway to the outside world' : ''}. ${ride ? `${num(ride)} people ride: ${num(c.riders.tram)} by tram, ${num(c.riders.ferry)} by ferry, ${num(c.riders.rail)} by train.` : 'Everybody goes by road.'} ${marks.length ? `Landmarks: ${marks.join(', ')}.` : 'No landmarks yet.'}</p>
+    <h3>Rules, ${used} of ${c.seats}</h3><div class="list laws">${LAWS.map((l) => { const at = c.sandbox || c.stage >= l.stage ? 0 : l.stage, is = c.law(l.id); return `<button data-l="${l.id}" class="${is ? 'on' : ''}" ${at || (!is && used >= c.seats) ? 'disabled' : ''}><b>${is ? '✔ ' : ''}${l.name}</b><small>${at ? `🔒 ${STAGES[at][1]}` : `${l.good}. <i>${l.bad}.</i>`}</small></button>`; }).join('')}</div><div class="row"><button id="ok">Done</button></div>`);
+  on('ok', () => { keep(); close(); });
+  $('page').querySelectorAll<HTMLElement>('[data-l]').forEach((el) => (el.onclick = () => { const id = el.dataset.l as LawId, y = $('page').scrollTop; if (c.laws[id]) delete c.laws[id]; else c.laws[id] = true; play.tap(); if (!speed) c.refresh(); hall(); $('page').scrollTop = y; }));
 }
 function views(): void {
   open(`<h2>Map views</h2><div class="grid2">${VIEWS.map(([v, n, t]) => `<button data-v="${v}" class="${chart.view === v ? 'on' : ''}">${n}<br><small>${t}</small></button>`).join('')}</div>`)
@@ -231,8 +261,11 @@ function help(back: () => void): void {
     <p><b>1. Lay a lane</b> on dry land. Roads carry power and water too, so everything on connected roads shares them. Plots must be within two tiles of a road.</p>
     <p><b>2. Mark out plots.</b> Homes bring people, yards and trade give them work. The three gauges at the top fill to the right when more of that kind is wanted.</p>
     <p><b>3. Supply it.</b> Add wind sails and a spring pump beside a road, then press ▶.</p>
-    <p><b>4. Tap any plot</b> with Move or Inspect to learn what is holding it back.</p>
+    <p><b>4. Tap any plot</b> to learn what is holding it back.</p>
     <p><b>5. Grow up.</b> Schools, infirmaries, watch houses and gardens let plots grow taller. Keep smoky yards and peat burners away from homes, and widen jammed lanes to avenues.</p>
+    <p><b>6. Beat the traffic.</b> Lay a tram line along roads from homes to work, with a depot beside it. Ferries link landings on the same water. A railway to the edge of the map brings the world to you.</p>
+    <p><b>7. Show off.</b> New buildings open as the town grows. Landmarks bring visitors, inns give them beds, and both bring money. In the town hall you can set the town's rules.</p>
+    <p><b>People will come to see you.</b> There is rarely one right answer, and some of them come back.</p>
     <p><b>Mind the water.</b> Mudflats flood first; ridges never do. Sea walls hold a surge back.</p>
     <p><b>Moving around:</b> two fingers to move and zoom, or the mouse wheel and right-drag. Keys: WASD or arrows to move, space to pause, 1 to 3 for speed, Q and E to turn the view (or twist with two fingers), Z to undo, Esc to put a tool down.</p>
     <div class="row"><button id="ok" class="on">Got it</button></div>`); on('ok', back);
@@ -279,7 +312,8 @@ function finish(): void {
     <div class="row">${won ? '<button id="on" class="on">Keep playing</button>' : ''}<button id="menu">Menu</button></div>`);
   on('on', () => { city.scenario = ''; city.result = ''; keep(); close(); }); on('menu', () => { try { localStorage.removeItem(SAVE); } catch { /* private mode */ } playing = false; title(); });
 }
-on('menu-btn', title); on('money-btn', ledger); on('ledger-btn', ledger); on('views-btn', views); on('news-btn', newsSheet); on('undo-btn', takeBack);
+new ResizeObserver(() => document.documentElement.style.setProperty('--bar', `${$('top').offsetHeight + 16}px`)).observe($('top'));
+on('hall-btn', hall); on('ask', askSheet); on('menu-btn', title); on('money-btn', ledger); on('ledger-btn', ledger); on('views-btn', views); on('news-btn', newsSheet); on('undo-btn', takeBack);
 
 // ── Saving and the clock ───────────────────────────────────────
 function keep(): void {
@@ -287,10 +321,10 @@ function keep(): void {
   const ok = write(SAVE, city.save());
   if (!ok && !saveFailed) say('This browser is not letting the game save.', true); saveFailed = !ok;
 }
-function adopt(c: City): void { city = c; heard = c.day; chart.repaint(c); pick = -1; showCard(); hud(); }
+function adopt(c: City): void { city = c; heard = c.day; asked = 0; shown = -1; chart.repaint(c); pick = -1; showCard(); hud(); }
 function begin(c: City): void {
   playing = true; show = null; chart.turn = chart.yaw = 0; document.body.classList.remove('home'); undo.length = 0; chart.view = ''; $('views-btn').classList.remove('on'); adopt(c); setTool('pan', 'Move');
-  let sx = 0, sy = 0, n = 0; for (let i = 0; i < W * H; i++) if (c.kind[i] !== EMPTY && c.kind[i] <= AVENUE + 4) { const [x, y] = xy(i); sx += x; sy += y; n++; }
+  let sx = 0, sy = 0, n = 0; for (let i = 0; i < W * H; i++) if (c.kind[i] !== EMPTY && c.kind[i] <= BUILDING) { const [x, y] = xy(i); sx += x; sy += y; n++; }
   chart.cam = { x: n ? sx / n : W / 2, y: n ? sy / n : H / 2, z: n ? 18 : Math.max(9, Math.min(innerWidth, innerHeight) / 46) };
   held = 0; close(); keep();
   if (!read(SEEN)) { write(SEEN, '1'); help(close); }
@@ -306,7 +340,7 @@ function frame(now: number): void {
     owed += dt * PACE[speed]; const until = performance.now() + 12; let ran = false;
     while (owed >= 1 && performance.now() < until) { owed--; city.tick(); ran = true; if (city.day % DAYS === 0) { judge(city); keep(); if (city.result) { hud(); finish(); break; } } }
     owed = Math.min(owed, 3);
-    if (ran) { hud(); gossip(); if (pick >= 0) showCard(); }
+    if (ran) { hud(); passing([...(city.riders.tram >= 1 ? ['tram' as const] : []), ...(city.riders.rail >= 1 || city.linked ? ['rail' as const] : []), ...(city.riders.ferry >= 1 ? ['ferry' as const] : [])]); gossip(); if (playing && !city.result) knock(); if (pick >= 0) showCard(); }
   }
   if (show) { chart.turn = chart.yaw = Math.sin(now / 60000) * 0.9 - 0.35; const side = innerWidth > 640 ? -5 : 0, c = Math.cos(chart.yaw), s = Math.sin(chart.yaw), down = innerWidth > 640 ? 0 : 4; chart.cam.x = heart.x + Math.sin(now / 23000) * 4 + side * c + down * s; chart.cam.y = heart.y + Math.cos(now / 29000) * 4 - side * s + down * c; }
   chart.draw(show ?? city, now, dt, ghost, show ? -1 : pick, !playing || (!speed && !!$('sheet').hidden) ? !show : false); hum();

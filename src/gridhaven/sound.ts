@@ -26,7 +26,20 @@ export const play = {
   news: () => { tone(784, 0.5, 0.12); tone(988, 0.6, 0.08, 'sine', 0.12); },
   bad: () => { tone(330, 0.4, 0.18, 'triangle'); tone(247, 0.6, 0.18, 'triangle', 0.2); },
   cheer: () => [392, 494, 587, 740, 880].forEach((f, n) => tone(f, 0.6, 0.15, 'triangle', n * 0.12)),
+  knock: () => [0, 0.16, 0.32].forEach((at) => { tone(150, 0.09, 0.35, 'triangle', at, 90); tone(420, 0.03, 0.06, 'square', at, 200); }),
 };
+/** Now and then a tram rings, a train whistles or a ferry sounds its horn. */
+const CALLS = {
+  tram: () => [0, 0.17].forEach((at) => { tone(1568, 0.5, 0.05, 'sine', at); tone(2637, 0.3, 0.02, 'sine', at); }),
+  rail: () => [0, 0.55].forEach((at, n) => [622, 740, 932].forEach((f) => tone(f * 0.97, n ? 0.9 : 0.4, 0.028, 'triangle', at, f))),
+  ferry: () => { tone(116, 1.3, 0.12, 'triangle'); tone(174, 1.3, 0.05, 'triangle'); },
+};
+let due = 0;
+export function passing(kinds: (keyof typeof CALLS)[]): void {
+  if (!ctx || muted || ctx.state !== 'running' || !kinds.length || ctx.currentTime < due) return;
+  if (due) CALLS[kinds[Math.floor(Math.random() * kinds.length)]]();
+  due = ctx.currentTime + 14 + Math.random() * 22;
+}
 const SCALE = [146.8, 164.8, 196, 220, 246.9, 293.7, 329.6, 392, 440, 493.9];
 /** Call often; it adds a note whenever the last one is nearly over. */
 export function hum(): void {

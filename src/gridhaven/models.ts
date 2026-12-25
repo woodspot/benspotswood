@@ -3,17 +3,17 @@ import * as THREE from 'three';
 import { Look, Maker } from '../gfx/maker';
 import { dice } from '../gfx/noise';
 
-const WALL: Look = { c: 0xffffff, a: 1, rough: 0.86 }, ROOF: Look = { c: 0xffffff, b: 1, rough: 0.72 }, STONE: Look = { c: 0x857c6e, rough: 0.92 }, TRIM: Look = { c: 0xeee6d4, rough: 0.7 }, WOOD: Look = { c: 0x5a3d26, rough: 0.8 }, DARK: Look = { c: 0x2b231d, rough: 0.75 }, BRICK: Look = { c: 0x8e4f38, rough: 0.9 }, IRON: Look = { c: 0x3a3f44, rough: 0.42, metal: 0.7 }, BRASS: Look = { c: 0xc7963e, rough: 0.3, metal: 0.85 }, SAIL: Look = { c: 0xf3ead6, rough: 0.85 }, GREEN: Look = { c: 0x4c7a34, rough: 0.9 };
-const LAMP: Look = { c: 0xffe2a0, glow: 1, rough: 0.3 };
+export const WALL: Look = { c: 0xffffff, a: 1, rough: 0.86 }, ROOF: Look = { c: 0xffffff, b: 1, rough: 0.72 }, STONE: Look = { c: 0x857c6e, rough: 0.92 }, TRIM: Look = { c: 0xeee6d4, rough: 0.7 }, WOOD: Look = { c: 0x5a3d26, rough: 0.8 }, DARK: Look = { c: 0x2b231d, rough: 0.75 }, BRICK: Look = { c: 0x8e4f38, rough: 0.9 }, IRON: Look = { c: 0x3a3f44, rough: 0.42, metal: 0.7 }, BRASS: Look = { c: 0xc7963e, rough: 0.3, metal: 0.85 }, SAIL: Look = { c: 0xf3ead6, rough: 0.85 }, GREEN: Look = { c: 0x4c7a34, rough: 0.9 };
+export const LAMP: Look = { c: 0xffe2a0, glow: 1, rough: 0.3 };
 let pane = 0;
 /** One window: a pale frame and a pane that can light up. */
-function win(m: Maker, x: number, y: number, z: number, ry: number, w = 0.05, h = 0.072): void {
+export function win(m: Maker, x: number, y: number, z: number, ry: number, w = 0.05, h = 0.072): void {
   const s = Math.sin(ry), c = Math.cos(ry); pane = (pane + 0.137) % 1;
   m.add(new THREE.PlaneGeometry(w + 0.018, h + 0.02), TRIM, x + s * 0.002, y, z + c * 0.002, 0, ry, 0); m.add(new THREE.PlaneGeometry(w, h), { c: 0x26313c, glow: 1, id: 0.02 + pane * 0.96, rough: 0.14, metal: 0.2 }, x + s * 0.004, y, z + c * 0.004, 0, ry, 0);
 }
-interface House { x: number; z: number; w: number; d: number; n: number; roof?: 'gable' | 'front' | 'hip' | 'flat' | 'step'; frame?: boolean; rh?: number; chimney?: number; dormer?: boolean; door?: boolean; wall?: Look; fh?: number; gap?: number }
-const FLOOR = 0.145;
-function house(m: Maker, o: House): number {
+export interface House { x: number; z: number; w: number; d: number; n: number; roof?: 'gable' | 'front' | 'hip' | 'flat' | 'step'; frame?: boolean; rh?: number; chimney?: number; dormer?: boolean; door?: boolean; wall?: Look; fh?: number; gap?: number }
+export const FLOOR = 0.145;
+export function house(m: Maker, o: House): number {
   const { x, z, w, d, n } = o, fh = o.fh ?? FLOOR, h = n * fh + 0.03, wall = o.wall ?? WALL, roof = o.roof ?? 'gable', gap = o.gap ?? 0.105;
   m.box(x, -0.4, z, w + 0.03, 0.43, d + 0.03, STONE); m.box(x, 0.02, z, w, h - 0.02, d, wall);
   if (n > 1) for (let f = 1; f < n; f++) m.box(x, f * fh + 0.022, z, w + 0.012, 0.011, d + 0.012, o.frame ? WOOD : TRIM);
@@ -30,12 +30,12 @@ function house(m: Maker, o: House): number {
   if (o.chimney) for (let i = 0; i < o.chimney; i++) { const p = x + (i ? -1 : 1) * w * 0.3; m.box(p, h, z - d * 0.12, 0.05, rh + 0.08, 0.05, BRICK); m.box(p, h + rh + 0.08, z - d * 0.12, 0.062, 0.016, 0.062, STONE); }
   return h + rh;
 }
-function shrub(m: Maker, x: number, z: number, r: number, s: number): void { m.lump(x, r * 0.6, z, r, { ...GREEN, c: s % 2 ? 0x55803a : 0x416c30 }, s, 0.25, 1); }
-function fence(m: Maker, x0: number, z0: number, x1: number, z1: number): void { const n = Math.max(2, Math.round(Math.hypot(x1 - x0, z1 - z0) / 0.07)); m.rod([x0, 0.055, z0], [x1, 0.055, z1], 0.006, TRIM, 4); for (let i = 0; i <= n; i++) m.box(x0 + (x1 - x0) * i / n, -0.05, z0 + (z1 - z0) * i / n, 0.014, 0.13, 0.014, TRIM); }
-function awning(m: Maker, x: number, y: number, z: number, w: number, d = 0.1): void { const n = Math.max(4, Math.round(w / 0.045)); for (let i = 0; i < n; i++) m.add(new THREE.BoxGeometry(w / n, 0.008, d), i % 2 ? { c: 0xf6eedb } : { c: 0xffffff, b: 1, rough: 0.8 }, x + (i - (n - 1) / 2) * w / n, y, z, 0.42, 0, 0); }
-const crate = (m: Maker, x: number, y: number, z: number, s: number, ry = 0) => { m.box(x, y, z, s, s, s, { c: 0x9a7044 }, ry); m.box(x, y + s * 0.42, z, s * 1.04, s * 0.12, s * 1.04, { c: 0x6d4c2c }, ry); };
-const barrel = (m: Maker, x: number, y: number, z: number, r = 0.024) => m.turn(x, y, z, [[0, 0], [r * 0.8, 0], [r, r], [r, r * 1.6], [r * 0.8, r * 2.6], [0, r * 2.6]], { c: 0x77502e }, 10);
-const stack = (m: Maker, x: number, z: number, h: number, r = 0.055) => { m.box(x, -0.3, z, r * 3, 0.42, r * 3, BRICK); m.cyl(x, 0.1, z, r * 1.15, r * 0.8, h, BRICK, 14); m.cyl(x, h * 0.9 + 0.1, z, r * 0.98, r * 0.98, 0.03, STONE, 14); m.cyl(x, h + 0.09, z, r * 0.95, r * 0.95, 0.025, DARK, 14); };
+export function shrub(m: Maker, x: number, z: number, r: number, s: number): void { m.lump(x, r * 0.6, z, r, { ...GREEN, c: s % 2 ? 0x55803a : 0x416c30 }, s, 0.25, 1); }
+export function fence(m: Maker, x0: number, z0: number, x1: number, z1: number): void { const n = Math.max(2, Math.round(Math.hypot(x1 - x0, z1 - z0) / 0.07)); m.rod([x0, 0.055, z0], [x1, 0.055, z1], 0.006, TRIM, 4); for (let i = 0; i <= n; i++) m.box(x0 + (x1 - x0) * i / n, -0.05, z0 + (z1 - z0) * i / n, 0.014, 0.13, 0.014, TRIM); }
+export function awning(m: Maker, x: number, y: number, z: number, w: number, d = 0.1): void { const n = Math.max(4, Math.round(w / 0.045)); for (let i = 0; i < n; i++) m.add(new THREE.BoxGeometry(w / n, 0.008, d), i % 2 ? { c: 0xf6eedb } : { c: 0xffffff, b: 1, rough: 0.8 }, x + (i - (n - 1) / 2) * w / n, y, z, 0.42, 0, 0); }
+export const crate = (m: Maker, x: number, y: number, z: number, s: number, ry = 0) => { m.box(x, y, z, s, s, s, { c: 0x9a7044 }, ry); m.box(x, y + s * 0.42, z, s * 1.04, s * 0.12, s * 1.04, { c: 0x6d4c2c }, ry); };
+export const barrel = (m: Maker, x: number, y: number, z: number, r = 0.024) => m.turn(x, y, z, [[0, 0], [r * 0.8, 0], [r, r], [r, r * 1.6], [r * 0.8, r * 2.6], [0, r * 2.6]], { c: 0x77502e }, 10);
+export const stack = (m: Maker, x: number, z: number, h: number, r = 0.055) => { m.box(x, -0.3, z, r * 3, 0.42, r * 3, BRICK); m.cyl(x, 0.1, z, r * 1.15, r * 0.8, h, BRICK, 14); m.cyl(x, h * 0.9 + 0.1, z, r * 0.98, r * 0.98, 0.03, STONE, 14); m.cyl(x, h + 0.09, z, r * 0.95, r * 0.95, 0.025, DARK, 14); };
 
 const homes: ((m: Maker, r: () => number) => void)[] = [
   (m, r) => { const x = r() * 0.2 - 0.1; house(m, { x, z: -0.08, w: 0.42, d: 0.3, n: 1, chimney: 1, frame: r() < 0.5, dormer: r() < 0.5 }); fence(m, -0.42, 0.4, 0.42, 0.4); fence(m, -0.42, 0.4, -0.42, -0.3); fence(m, 0.42, 0.4, 0.42, -0.3); for (let i = 0; i < 4; i++) shrub(m, -0.34 + i * 0.22 + r() * 0.05, 0.31, 0.04 + r() * 0.02, i + 1); m.box(-0.3, -0.03, 0.12, 0.16, 0.045, 0.2, { c: 0x5a3f28 }); for (let i = 0; i < 6; i++) shrub(m, -0.35 + (i % 2) * 0.1, 0.05 + (i >> 1) * 0.07, 0.018, 2); },
@@ -61,7 +61,7 @@ const works: ((m: Maker, r: () => number) => void)[] = [
 /** kind 0 homes, 1 trade, 2 yards; level 1 to 5; a few versions of each. */
 export function plotModel(kind: number, level: number, version: number): THREE.BufferGeometry { const m = new Maker(); [homes, trade, works][kind][level - 1](m, dice(kind * 100 + level * 10 + version + 3)); return m.geo(); }
 
-/** The twelve town buildings. Two-tile ones are drawn about the middle of their four tiles. */
+/** The first twelve town buildings; the rest are in grand.ts. Two-tile ones are drawn about the middle of their four tiles. */
 export function townModel(type: number): THREE.BufferGeometry {
   const m = new Maker(), pave = (w: number, c = 0x9a907e) => { m.box(0, -0.4, 0, w, 0.41, w, { c, rough: 0.95 }); m.box(0, -0.4, 0, w - 0.05, 0.418, w - 0.05, { c: 0xb0a592, rough: 0.95 }); };
   const hedge = (x: number, z: number, w: number, d: number) => m.box(x, 0, z, w, 0.07, d, { c: 0x3f6a2d, rough: 0.95 }), lamp = (x: number, z: number) => { m.cyl(x, 0, z, 0.012, 0.007, 0.26, IRON, 6); m.ball(x, 0.275, z, 0.022, LAMP, 1, 1.2, 1, 8); };

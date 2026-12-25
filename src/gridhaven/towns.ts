@@ -74,9 +74,9 @@ export class Builder {
 /** Let a town grow by itself until it has this many people. */
 function settle(c: City, pop: number, dirty = false): Builder {
   const b = new Builder(c, dirty), calm = c.disasters;
-  c.disasters = false;
+  c.disasters = false; c.nextAsk = 1e9;
   for (let m = 0; m < 120 && c.pop < pop; m++) { b.month(); for (let d = 0; d < 30; d++) c.tick(); }
-  c.disasters = calm; c.day = 0; c.news = []; c.history = []; c.debtMonths = 0; c.quietUntil = 180;
+  c.disasters = calm; c.day = 0; c.news = []; c.history = []; c.debtMonths = 0; c.quietUntil = 180; c.ask = null; c.later = []; c.told = []; c.spells = {}; c.nextAsk = 40; c.refresh();
   return b;
 }
 
@@ -105,7 +105,14 @@ export const SCENARIOS: Scenario[] = [
   { id: 'bridges', name: 'Two Halves', tale: 'Storms took the bridges of Tansy Reach. Each bank insists it is the real town.', goal: 'Reach 6,000 people with a mood of 58 or more.', years: 12,
     setup: () => { const c = newCity(312); settle(c, 1500); c.name = 'Tansy Reach'; for (let i = 0; i < N; i++) if (isRoad(c.kind[i]) && (c.elev[i] === SEA || xy(i)[0] === 36)) c.raze(i); c.money = 8000; c.refresh(); return c; },
     won: (c) => c.pop >= 6000 && c.happy >= 58, progress: (c) => `${people(c, 6000)}, mood ${Math.round(c.happy)}` },
+  { id: 'rails', name: 'Rush Hour', tale: 'Every road in Long Eddy leads to the same bridge, and everybody is on it.', goal: 'Have 1,000 people riding trams, ferries or trains, in a town of 5,000.', years: 10,
+    setup: () => { const c = newCity(77); settle(c, 2400); c.name = 'Long Eddy'; c.money = 11000; return c; },
+    won: (c) => c.pop >= 5000 && riding(c) >= 1000, progress: (c) => `${riding(c).toLocaleString('en-US')} riding, ${people(c, 5000)}` },
+  { id: 'season', name: 'The Grand Season', tale: 'Harlequin Bay has sun, sand and one very small hotel, which is shut.', goal: 'Host 400 visitors at once, with a mood of 55 or more.', years: 10,
+    setup: () => { const c = newCity(41); settle(c, 2200); c.name = 'Harlequin Bay'; c.money = 14000; return c; },
+    won: (c) => c.visitors >= 400 && c.happy >= 55, progress: (c) => `${Math.round(c.visitors)} visitors, mood ${Math.round(c.happy)}` },
 ];
+const riding = (c: City) => Math.round(c.riders.tram + c.riders.ferry + c.riders.rail);
 export function homeSmoke(c: City): number {
   let s = 0, n = 0;
   for (let i = 0; i < N; i++) if (c.kind[i] === 3 && c.lvl[i]) { s += c.smoke[i]; n++; }
