@@ -55,6 +55,7 @@ export default defineConfig({
         gridhaven: resolve(import.meta.dirname, 'gridhaven/index.html'),
         lockmere: resolve(import.meta.dirname, 'lockmere/index.html'),
         underfoot: resolve(import.meta.dirname, 'underfoot/index.html'),
+        evermark: resolve(import.meta.dirname, 'evermark/index.html'),
       },
     },
   },

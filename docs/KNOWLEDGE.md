@@ -48,3 +48,10 @@ What someone needs to know before changing this site. The [README](../README.md)
 - `link()` and `joined()` treat a cave as part of the nest only if an ant could walk from it to the queen, so the pale nest and lost pockets are not mistaken for home.
 - Whatever guards a place ignores passers-by until a rally is called on it. Without that, early scouts die and colonies are lost by day 6.
 - Levels won and the passed-on trait are in `localStorage` as `underfoot.ranks` and `underfoot.heir`; stars from before levels existed count as level 1 won.
+
+## Evermark: rules that hold the game together
+
+- `Game.act()` is the only way to change a match. It returns '' or the reason it was refused, and the same decks, seed and list of acts always give the same match. A match in progress is saved as that list, so changing a card or rule can make an old saved match play out differently.
+- `CARDS` ids are in saves (`evermark.save`: owned cards and decks). Rename a card's `name` freely, but never its id.
+- `luck()` in `engine.ts` softens long waits for power for both players. It draws from the match's own random numbers; never use `Math.random` in the engine.
+- After changing a card, have the computer play itself a few thousand times: the five marks should stay between 45% and 55%.
