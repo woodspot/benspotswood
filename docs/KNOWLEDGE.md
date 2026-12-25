@@ -77,3 +77,14 @@ What someone needs to know before changing this site. The [README](../README.md)
 - `Prison.calmFrom` is the day of the last escape or riot. Two scenarios count from it.
 - If nobody answers a story in time, its last choice happens, so the last choice must be free.
 - Models listed in `LIVE` in `render.ts` are placed again every frame. All others are placed only when something is built.
+
+## Night Harbor: things to know before changing it
+
+- A career is one seed. The city never changes; the 150 residents are made again from the seed each shift, and only what changed about them is saved (`pack()` and `unpack()` in `game.ts`). Anything new a resident remembers must go in both.
+- Changing the order of random draws in `folk.ts` changes who lives in every saved career.
+- Every case must have exactly one suspect who fits all its clues. `solve()` in `cases.ts` checks this and the tests rely on it. The same goes for the eight people in the Lamplighter mystery.
+- A wrong arrest is only found out in the end-of-shift report, and that culprit commits the next case.
+- A dialog choice returns the next page of the conversation, or null to end it. Every page needs at least one choice that is not greyed out.
+- `bot.ts` drives well enough to run whole shifts in tests. It is clumsy, so its merit is a low estimate of a real player's.
+- Lamp light is painted into one map of the whole city (`uLit`) and capped in `lampAt()`. Without the cap, pale walls and sand near several lamps turn white.
+- With a hidden browser pane the page draws about once a second. To test there, call `nh.g.tick()` and `nh.scene.draw()` directly.

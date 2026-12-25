@@ -36,6 +36,7 @@ export default defineConfig({
       input: {
         hub: resolve(import.meta.dirname, 'index.html'),
         skyarmada: resolve(import.meta.dirname, 'skyarmada/index.html'),
+        harbor: resolve(import.meta.dirname, 'harbor/index.html'),
         keepfall: resolve(import.meta.dirname, 'keepfall/index.html'),
         balloons: resolve(import.meta.dirname, 'balloons/index.html'),
         match: resolve(import.meta.dirname, 'match/index.html'),
