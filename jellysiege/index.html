@@ -41,6 +41,7 @@
       <summary>How to play</summary>
       <ul>
         <li>Pick a tower on the right, then tap the map to put it down (not on the path). Tap <b>ⓘ</b> on any tower to see everything it does.</li>
+        <li><b>Pinch</b> to zoom the map (or use the mouse wheel), then drag with one finger to move around. <b>⤢ Whole map</b> goes back. While placing a tower, move the map with two fingers.</li>
         <li>Press <b>Round</b>. Every hit knocks a layer off a jelly, and the one underneath is quicker.</li>
         <li>Tap a tower to upgrade it. Each has two paths of four upgrades, but only one path can go past tier 2.</li>
         <li><b>Iron</b> jellies shrug off darts, spikes and frost: use bombs, fire, lightning, or anything that says "breaks iron". A Wise Turtle can teach nearby towers to break iron.</li>
@@ -59,6 +60,7 @@
   <section id="game" class="game" hidden>
     <div id="board" class="board">
       <div id="pad" class="pad"></div>
+      <button id="fit" class="pill fit" hidden>⤢ Whole map</button>
       <div class="hud">
         <span id="lives" class="pill" title="Lives"></span>
         <span id="cash" class="pill" title="Coins"></span>
@@ -85,6 +87,7 @@
   <section id="editor" class="game" hidden>
     <div id="ed-board" class="board">
       <div id="ed-pad" class="pad"></div>
+      <button id="ed-fit" class="pill fit" hidden>⤢ Whole map</button>
       <div class="ed-tip" id="ed-tip">Tap to add a point. Drag a point to move it. Right-click (or long-press) a point to remove it.</div>
     </div>
     <aside id="ed-panel" class="panel ed-panel"></aside>

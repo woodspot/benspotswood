@@ -412,3 +412,7 @@ body { background: #2a1a3e; }
 @media (orientation: portrait) { .board { z-index: 1; } }
 .dlg-body { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.35) transparent; }
 @media (orientation: portrait) and (max-width: 420px) { .hud, .ctl { gap: 3px; } .hud { left: 5px; } .ctl { right: 5px; } .pill { font-size: .72rem; padding: 4px 6px; } .btn-s { min-width: 27px; } }
+/* Shows once the map is zoomed in. */
+.fit { position: absolute; left: calc(8px + env(safe-area-inset-left)); top: calc(48px + env(safe-area-inset-top)); z-index: 2; cursor: pointer; }
+.fit[hidden] { display: none; }
+@media (orientation: portrait) { .fit { top: calc(36px + env(safe-area-inset-top)); } }

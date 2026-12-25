@@ -1,4 +1,5 @@
 // Jelly Siege: the menu, the controls, the tower guide, the map editor and the game loop.
+import { moveMap } from './hands';
 import {
   canTier, CROSS_TIER, DIFF, JELLY, rbe, MAPS, MODE_IDS, MODES, statLine, statsFor, TARGETS, THEME_IDS, THEMES, TOWER, TOWERS, WIN_ROUND,
   type Difficulty, type JellyId, type MapDef, type Mode, type Pt, type Role, type Target, type TowerId,
@@ -375,6 +376,7 @@ function startGame(state: State): void {
   spellKey = '';
   demo = null;
   layout();
+  wholeMap();
   view.clearFx();
   renderPanel();
   updateHud();
@@ -903,6 +905,14 @@ function select(t: Tower | null): void {
 
 const canvas = $('pad');
 let downOnMap = false;
+const showFit = () => { $('fit').hidden = $('ed-fit').hidden = !view.zoomed; };
+const wholeMap = () => { view.wholeMap(); showFit(); };
+$('fit').onclick = $('ed-fit').onclick = wholeMap;
+moveMap(canvas, view, () => !!(placing || aiming), () => {
+  downOnMap = false;
+  ghost = null;
+  aim = null;
+}, showFit);
 
 function updateGhost(e: PointerEvent): void {
   if (aiming) {
@@ -1020,6 +1030,7 @@ function openEditor(d: Draft, keepSaved = false): void {
   $('game').hidden = true;
   $('editor').hidden = false;
   layout();
+  wholeMap();
   view.clearFx();
   renderEd();
 }
@@ -1149,6 +1160,11 @@ function cleanDraft(): Draft {
 }
 
 const edCanvas = $('ed-pad');
+moveMap(edCanvas, view, () => !!dragging, () => {
+  clearTimeout(pressTimer);
+  dragging = null;
+  edHover = null;
+}, showFit);
 const edPoint = (e: PointerEvent): Pt => {
   const { x, y } = view.toWorld(e.clientX, e.clientY);
   return [Math.max(0, Math.min(1000, snap(x))), Math.max(0, Math.min(600, snap(y)))];

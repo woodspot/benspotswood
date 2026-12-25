@@ -35,6 +35,9 @@ const LEAN = 0.2;
 const JOB = { attack: lin(0xd9b98a), support: lin(0x8fcf7a), money: lin(0xffd05a) };
 const place = (x: number, y: number, z: number, yaw = 0, s = 1, sy = s, rx = 0, rz = 0) => M.compose(V.set(x, y, z), Q.setFromEuler(E.set(rx, yaw, rz)), S3.set(s, sy, s));
 
+/** How far the camera looks down, and how close it can come. */
+const PITCH = 0.86, MAX_ZOOM = 4;
+
 export class View {
   stage: Stage; mats: Mats; land!: Land; private body = {} as Record<JellyId, Flock>; private trim = {} as Record<JellyId, Flock>; private critter = {} as Record<TowerId, Flock>; private bases: Flock[]; private things = {} as Record<string, Flock>; private marks: Flock; private glowMarks: Flock; private bubbles: Flock;
   private beams: Beams; private smoke: Puffs; private glow: Puffs; private fx: Fx[] = []; private drops: Drop[] = []; private stands = new Map<number, Stand>(); private hud: CanvasRenderingContext2D; private dpr = 1; private full: Rect = { x: 0, y: 0, w: 1, h: 1 }; private safe: Rect = { x: 0, y: 0, w: 1, h: 1 }; private shake = 0; private mood = ''; private lampKey = '?'; private s: State | null = null; private t = 0; private pics = new Map<string, string>(); private emojis = new Map<string, HTMLCanvasElement>(); private home = new THREE.Vector3(); private airT = 0; private thumbs = new Map<string, HTMLCanvasElement>(); private lite = false;
@@ -59,13 +62,26 @@ export class View {
   private lens(safe = this.safe): void { const f = this.full, c = this.stage.cam; c.setViewOffset(safe.w, safe.h, f.x - safe.x, f.y - safe.y, f.w, f.h); }
   /** Find the closest spot from which the whole map fits. */
   private aim(safe = this.safe, side = 26, top = 34): void {
-    const c = this.stage.cam, asp = safe.w / safe.h, pitch = 0.86, hx = W * U / 2 + side * U, up = new THREE.Vector3(0, Math.sin(pitch), Math.cos(pitch)); this.lens(safe);
+    const asp = safe.w / safe.h, pitch = PITCH, hx = W * U / 2 + side * U, up = new THREE.Vector3(0, Math.sin(pitch), Math.cos(pitch)); this.lens(safe);
     const pts = [[-hx, -H * U / 2 - top * U, 0.9], [hx, -H * U / 2 - top * U, 0.9], [-hx, H * U / 2 + 14 * U, 0], [hx, H * U / 2 + 14 * U, 0]]; let lo = 10, hi = 160, tz = 0;
     const span = (d: number) => { let x = 0, a = 9, b = -9; for (const [px, pz, py] of pts) { const ry = py, rz = pz - tz, depth = d - (ry * up.y + rz * up.z), v = (ry * up.z - rz * up.y) / depth / TAN; x = Math.max(x, Math.abs(px) / depth / TAN / asp); a = Math.min(a, v); b = Math.max(b, v); } return { x, a, b }; };
     for (let i = 0; i < 26; i++) { const d = (lo + hi) / 2; for (let j = 0; j < 4; j++) { const q = span(d); tz -= (q.a + q.b) / 2 * TAN * d / up.y; } const q = span(d); if (q.x > 1 || q.b > 1) lo = d; else hi = d; }
-    this.home.set(0, 0, tz); c.position.copy(up).multiplyScalar(hi).add(this.home); c.lookAt(this.home); c.updateMatrixWorld(); this.far = hi; this.haze();
+    this.far = hi; this.midZ = tz; this.stand(safe === this.safe);
   }
-  private far = 60;
+  private far = 60; private midZ = 0; private zoom = 1; private panX = 0; private panZ = 0;
+  /** Put the camera where the zoom and the dragging have it. A picture for the menu always shows the whole map. */
+  private stand(moved = true): void {
+    const c = this.stage.cam, k = moved ? this.zoom : 1, room = 1 - 1 / k, mx = (W * U / 2 + 1) * room, mz = (H * U / 2 + 1) * room;
+    if (moved) { this.panX = Math.max(-mx, Math.min(mx, this.panX)); this.panZ = Math.max(-mz, Math.min(mz, this.panZ)); }
+    this.home.set(moved ? this.panX : 0, 0, (moved ? this.panZ : 0) + this.midZ / k); c.position.set(0, Math.sin(PITCH), Math.cos(PITCH)).multiplyScalar(this.far / k).add(this.home); c.lookAt(this.home); c.updateMatrixWorld(); this.haze();
+  }
+  get zoomed(): boolean { return this.zoom > 1.02; }
+  /** Keep the bit of map that was under one spot on the page under another, while zooming. */
+  grip(fromX: number, fromY: number, toX: number, toY: number, by = 1): void {
+    const a = this.toWorld(fromX, fromY); this.zoom = Math.max(1, Math.min(MAX_ZOOM, this.zoom * by)); this.stand(); const b = this.toWorld(toX, toY); this.panX += (a.x - b.x) * U; this.panZ += (a.y - b.y) * U; this.stand();
+  }
+  /** Back to the whole map. */
+  wholeMap(): void { this.zoom = 1; this.panX = this.panZ = 0; this.stand(); }
   /** Mist starts behind the map, however far away the camera has to stand. */
   private haze(near = this.far + 14, deep = this.far + 130): void { const f = this.stage.scene.fog as THREE.Fog | null; if (f) { f.near = near; f.far = deep; } }
   private get px(): number { return this.stage.renderer.domElement.height * (this.safe.h / this.full.h) / (2 * TAN); }
@@ -236,7 +252,7 @@ export class View {
     for (const l of s.links) { const [x, y] = this.at((l.a.x + l.b.x) / 2, (l.a.y + l.b.y) / 2, 1.35); this.emoji(COMBOS.find((c) => c.id === l.combo)!.icon, 15 * k, x, y); }
     for (const j of s.jellies) { const def = JELLY[j.kind]; if (!def.big || j.underUntil > s.t) continue; const [x, y] = this.at(j.x, j.y, def.r * U * (j.kind === 'king' ? 2.7 : 2.3)), w = def.r * 2.1 * k, f = Math.max(0, j.hp / def.hp); g.fillStyle = 'rgba(20,10,34,.8)'; g.beginPath(); g.roundRect(x - w / 2 - 2, y - 5, w + 4, 10, 5); g.fill(); g.fillStyle = f > 0.5 ? '#6fdc5a' : f > 0.25 ? '#ffc93c' : '#ff5a5a'; g.beginPath(); g.roundRect(x - w / 2, y - 3, Math.max(6, w * f), 6, 3); g.fill(); }
     if (aim) { const [x, y] = this.at(aim.x, aim.y, 0.6); this.emoji(aim.icon, 32 * k, x, y); }
-    for (const f of this.fx) if (f.kind === 'text') { const u = 1 - f.life / f.max, [x0, y0] = this.at(f.x, f.y, f.h), sz = Math.round(23 * k), e = Math.min(1, u * 7); g.globalAlpha = Math.min(1, f.life / f.max * 2.2); g.font = `900 ${sz}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round'; const w = g.measureText(f.text!).width / 2 + 8, x = Math.max(w, Math.min(this.full.w - w, x0)), y = y0 - u * 34 * k; g.save(); g.translate(x, y); g.scale(0.6 + 0.4 * e, 0.6 + 0.4 * e); g.strokeStyle = 'rgba(36,14,48,.85)'; g.lineWidth = 5 * k; g.strokeText(f.text!, 0, 0); g.fillStyle = f.css!; g.fillText(f.text!, 0, 0); g.restore(); } g.globalAlpha = 1; void dt;
+    for (const f of this.fx) if (f.kind === 'text') { const u = 1 - f.life / f.max, news = this.zoomed && f.x === W / 2, [x0, y0] = news ? [this.full.w / 2, this.full.h * (f.y > H / 2 ? 0.8 : 0.5)] : this.at(f.x, f.y, f.h); /* Zoomed in, messages for you (always mid-map) stay in view, and the rest stay where they happened. */ if (this.zoomed && !news && (x0 < 0 || x0 > this.full.w)) continue; const sz = Math.round(23 * k), e = Math.min(1, u * 7); g.globalAlpha = Math.min(1, f.life / f.max * 2.2); g.font = `900 ${sz}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round'; const w = g.measureText(f.text!).width / 2 + 8, x = Math.max(w, Math.min(this.full.w - w, x0)), y = y0 - u * 34 * k; g.save(); g.translate(x, y); g.scale(0.6 + 0.4 * e, 0.6 + 0.4 * e); g.strokeStyle = 'rgba(36,14,48,.85)'; g.lineWidth = 5 * k; g.strokeText(f.text!, 0, 0); g.fillStyle = f.css!; g.fillText(f.text!, 0, 0); g.restore(); } g.globalAlpha = 1; void dt;
   }
   /** How many page pixels one unit takes up in the middle of the map. */
   private unit(): number { const [a] = this.at(W / 2, H / 2), [b] = this.at(W / 2 + 1 / U, H / 2); return b - a; }
