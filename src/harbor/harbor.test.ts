@@ -11,7 +11,7 @@ import { Stop } from './stop';
 import type { Inputs } from './traffic';
 import { LAMP } from './words';
 
-const still: Inputs = { steer: 0, gas: 0, hand: false, mx: 0, mz: 0, run: false }, run = (g: Game, s: number) => { for (let k = 0; k < s * 60 && !g.talk; k++) g.tick(1 / 60, still); };
+const still: Inputs = { steer: 0, gas: 0, hand: false, mx: 0, mz: 0, run: false, lift: 0 }, run = (g: Game, s: number) => { for (let k = 0; k < s * 60 && !g.talk; k++) g.tick(1 / 60, still); };
 /** Take every road through a conversation, and make sure each one ends. */
 const talkOut = (g: Game, r: () => number) => { let n = 0; while (g.talk && n++ < 80) { const o = g.talk.opts.map((q, k) => [q, k] as const).filter(([q]) => !q.off); expect(o.length).toBeGreaterThan(0); expect(g.talk.text.length).toBeGreaterThan(3); expect(g.talk.text).not.toMatch(/undefined|NaN|\{\w\}/); g.choose(o[Math.floor(r() * o.length)][1]); } expect(g.talk).toBeNull(); };
 
@@ -47,4 +47,18 @@ describe('a career', () => {
   it('runs whole shifts without a hitch', () => {
     for (const s of [2, 5]) { const c = newCareer(s), g = new Game(c, s % 3), b = new Bot(g, 1, dice(s)); let n = 0; while (!g.sh.over && n++ < 60 * 1100) { g.tick(1 / 60, b.step(1 / 60)); g.fx.length = 0; if (n % 900 === 0) { const m = g.tr.me; expect(Number.isFinite(m.x + m.z + m.h + m.v)).toBe(true); expect(g.tr.cars.length).toBeLessThan(60); expect(g.tr.cars.every((q) => Number.isFinite(q.x + q.z))).toBe(true); } } expect(g.sh.over).toBe(true); g.report(); expect(c.day).toBe(2); expect(c.stats.stops).toBeGreaterThan(0); }
   }, 60000);
+});
+describe('the newer districts', () => {
+  const c = new City(); it('are joined to the rest, with nobody from an older career moved', () => { for (const n of [PLACES.findIndex((p) => p[0] === 'Skerry Field'), PLACES.length - 1]) { const p = c.places[n], q = c.curb(p.x, p.z); expect(c.route(0, q.a).length).toBeGreaterThan(3); } const f = people(c, 9); expect(f.length).toBe(210); expect(f.slice(0, 150).every((p) => p.home.x < 776 && p.home.z > -6)).toBe(true); expect(f.slice(150).some((p) => p.home.x > 848 || p.home.z < -6)).toBe(true); });
+  it('give an older save its missing districts', () => { const k = newCareer(4); k.trust = [50, 60, 50, 50, 50, 20]; new Game(k, 0); expect(k.trust).toEqual([50, 60, 50, 50, 50, 20, 50, 50, 50]); });
+});
+describe('the dog', () => {
+  const crew = (seed: number, kind = 0) => { const c = newCareer(seed); c.dog = { kind, bond: 0 }; return new Game(c, 0); };
+  it('runs somebody down and holds them', () => { for (let kind = 0; kind < 3; kind++) { const g = crew(12 + kind, kind), m = g.tr.me; g.tr.out(); run(g, 1); const w = g.tr.walkers.find((q) => !q.tag && g.tr.far(q) < 120)!; expect(w).toBeDefined(); g.footChase(w, 'Stop!'); expect(g.sic()).toBe(true); let n = 0; while (g.dog!.mode === 'run' && n++ < 60 * 60) g.tick(1 / 60, still); expect(g.dog!.mode).toBe('hold'); expect(w.doing).toBe('down'); m.fx = w.x + 0.5; m.fz = w.z; run(g, 1); expect(g.c.stats.caught).toBe(1); expect(g.dog!.mode).toBe('heel'); } });
+  it('follows a scent to something that never clears the culprit', () => { for (let s = 1; s < 9; s++) { const g = crew(s, s % 3), c = g.c.cases[0], p = g.city.places[c.place], m = g.tr.me; for (const k of c.clues) k.found = k.firm; m.x = p.x; m.z = p.z; g.tr.out(); m.fx = p.x; m.fz = p.z; run(g, 0.5); while (g.talk) g.choose(0); (g as unknown as { track(c: unknown): void }).track(c); let n = 0; while (c.trail !== 2 && n++ < 60 * 200) { m.fx = g.dog!.x; m.fz = g.dog!.z; g.tick(1 / 60, still); while (g.talk && (g.talk as Talk).clue !== 'dog') g.choose(0); } expect(c.trail).toBe(2); expect(c.cleared!.length).toBe(s % 3 === 1 ? 2 : 1); expect(c.cleared).not.toContain(c.culprit); } });
+});
+describe('the helicopter', () => {
+  it('can be flown, and lands only where there is room', () => { const g = new Game(newCareer(6), 1), H = g.heli, m = g.tr.me; g.c.merit = 400; g.tr.out(); g.takeOff(); const fly = (s: number, gas: number, lift: number) => { for (let k = 0; k < s * 60; k++) { g.tick(1 / 60, { ...still, gas, lift }); g.talk = null; } }; fly(6, 0, 1); expect(H.y).toBeGreaterThan(40); expect(m.air).toBe(true); H.x = 812; H.z = 100; g.land(); expect(m.air).toBe(true); H.x = 1103; H.z = 0; fly(1, 0, 0); g.land(); fly(40, 0, 0); expect(m.air).toBe(false); expect(m.foot).toBe(true); expect(H.mode).toBe('ground'); expect(g.tr.far(H)).toBeLessThan(6); g.toCar(); g.talk = null; expect(Math.hypot(m.x - m.fx, m.z - m.fz)).toBeLessThan(160); });
+  it('never flies through a building', () => { const g = new Game(newCareer(6), 1), H = g.heli; g.tr.out(); g.takeOff(); const r = dice(3); let i = { ...still }; for (let k = 0; k < 60 * 120; k++) { if (k % 90 === 0) i = { ...still, gas: r() * 1.6 - 0.4, steer: r() * 2 - 1, lift: r() < 0.6 ? -1 : 0 }; g.tick(1 / 60, i); g.talk = null; if (k > 200) expect(g.city.buildings.some((b) => Math.abs(b.x - H.x) < b.w / 2 && Math.abs(b.z - H.z) < b.d / 2 && H.y < b.base + b.h)).toBe(false); } });
+  it('keeps somebody from slipping away when called', () => { const g = new Game(newCareer(8), 2), c = g.bring(g.folk[9], g.spot(30, 90), { drunk: false, load: '' }); g.startChase(c, 'Go'); expect(g.sky()).toBe(true); expect(g.sky()).toBe(false); let lit = 0; for (let k = 0; k < 60 * 25 && g.chase; k++) { g.tick(1 / 60, still); if (g.lit) lit++; } expect(lit).toBeGreaterThan(60 * 8); });
 });

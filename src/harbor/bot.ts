@@ -2,7 +2,7 @@
 import type { Game } from './game';
 import type { Inputs } from './traffic';
 
-const still = (): Inputs => ({ steer: 0, gas: 0, hand: false, mx: 0, mz: 0, run: false });
+const still = (): Inputs => ({ steer: 0, gas: 0, hand: false, mx: 0, mz: 0, run: false, lift: 0 });
 export class Bot {
   path: number[] = []; goal = ''; stuck = 0; back = 0; since = 0; asked = 0; idle = 0; log: Record<string, number> = {}; met = new Map<string, number>();
   constructor(public g: Game, public skill = 1, public r: () => number = Math.random) {}
@@ -10,8 +10,8 @@ export class Bot {
   /** One step: what to press, after making any choices on screen. */
   step(dt: number): Inputs {
     const g = this.g, t = g.tr, m = t.me, i = still(); if (g.talk) { this.answer(); return i; } this.since += dt;
-    if (g.chase) { if (this.since > 6) { this.since = 0; if (g.chase.car && g.chase.t > 5) { if (!g.spikes()) g.backup(); } } if (g.chase.runner) { if (!m.foot && Math.abs(m.v) < 6) t.out(); if (m.foot) { const w = g.chase.runner, d = Math.hypot(w.x - m.fx, w.z - m.fz) || 1; i.mx = (w.x - m.fx) / d; i.mz = (w.z - m.fz) / d; i.run = true; return i; } i.gas = -1; return i; } }
-    const p = g.prompt(); const again = p && !/window|driver/.test(p.label) && (this.met.get(p.label) ?? -99) > g.now - 70; if (p && !again && !p.off && !m.walkTo && (!g.stop || g.stop.c.doing === 'halt') && !/this person/.test(p.label)) { this.count(p.label.split(' ')[0]); this.met.set(p.label, g.now); p.go(); return i; } if (m.walkTo) return i;
+    if (g.chase) { if (this.since > 6) { this.since = 0; if (g.chase.car && g.chase.t > 5) { g.sky(); if (!g.spikes()) g.backup(); } } if (g.chase.runner) { if (!m.foot && Math.abs(m.v) < 6) t.out(); g.sic(); if (m.foot) { const w = g.chase.runner, d = Math.hypot(w.x - m.fx, w.z - m.fz) || 1; i.mx = (w.x - m.fx) / d; i.mz = (w.z - m.fz) / d; i.run = true; return i; } i.gas = -1; return i; } }
+    let p = g.prompt(); if (p && /helicopter|Take off|Land|the scent|^Pet /.test(p.label)) p = null; const again = p && !/window|driver/.test(p.label) && (this.met.get(p.label) ?? -99) > g.now - 70; if (p && !again && !p.off && !m.walkTo && (!g.stop || g.stop.c.doing === 'halt') && !/this person/.test(p.label)) { this.count(p.label.split(' ')[0]); this.met.set(p.label, g.now); p.go(); return i; } if (m.walkTo) return i;
     if (m.foot) { if (g.stop && !g.stop.done && t.far(g.stop.c) < 20) return i; g.fetch(); g.toCar(); return i; } if (g.stop && !g.stop.done && g.stop.c.tag.startsWith('van')) return this.to(g.stop.c.x, g.stop.c.z, i, dt, 9);
     if (g.stop && !g.stop.done) { const c = g.stop.c; return this.to(c.x - Math.sin(c.h) * 9, c.z - Math.cos(c.h) * 9, i, dt, 5); } if (g.chase?.car) { const c = g.chase.car; return this.to(c.x, c.z, i, dt, c.doing === 'halt' ? 9 : 0, true); }
     const c = g.target; if (c && c.doing === 'go' && t.far(c) < 34 && (Object.keys(c.seen).length || g.c.bolos.some((b) => b.plate === c.ride.plate)) && c.watch > 0) { if (g.pull()) { this.count('pull'); return i; } }

@@ -9,7 +9,7 @@ export const KEYS: Record<Key, string> = { shoe: 'Shoes', tire: 'Tires', paint: 
 /** `firm` clues come from things. The others come from people, who can be wrong. */
 export interface Clue { key: Key | 'print'; value: string; text: string; firm: boolean; found: boolean; from: string }
 export interface Suspect { id: number; why: string; asked: boolean; place: number; checked: '' | 'yes' | 'no'; truth: boolean; secret: string; print: '' | 'match' | 'none'; out: boolean }
-export interface Case { id: number; kind: number; place: number; day: number; hour: number; culprit: number; clues: Clue[]; suspects: Suspect[]; state: 'open' | 'court' | 'solved' | 'wrong' | 'cold'; named: number; again: number; seen: boolean; plate: string }
+export interface Case { id: number; kind: number; place: number; day: number; hour: number; culprit: number; clues: Clue[]; suspects: Suspect[]; state: 'open' | 'court' | 'solved' | 'wrong' | 'cold'; named: number; again: number; seen: boolean; plate: string; /** The dog's trail: 1 on it, 2 followed to the end, and who it ruled out. */ trail?: number; cleared?: number[] }
 
 export function trait(p: Person, k: Key, city: City): string { return k === 'shoe' ? `size ${p.shoe}` : k === 'tire' ? CARS[p.car.type].tire : k === 'paint' ? PAINTS[p.car.paint][0] : k === 'trace' ? p.trace : k === 'haunt' ? city.places[p.haunt].name : k === 'tall' ? HEIGHTS[p.tall] : HAIR[p.face.hair][0]; }
 /** What the files show straight away. The rest has to be seen in person. */

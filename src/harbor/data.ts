@@ -4,8 +4,8 @@ export type Rand = () => number;
 export const pick = <T,>(r: Rand, l: readonly T[]): T => l[Math.floor(r() * l.length)];
 export function shuffle<T>(r: Rand, l: readonly T[]): T[] { const o = [...l]; for (let i = o.length - 1; i > 0; i--) { const k = Math.floor(r() * (i + 1)); [o[i], o[k]] = [o[k], o[i]]; } return o; }
 
-export const DISTRICTS = ['Hillcrest', 'Old Town', 'Downtown', 'Foundry', 'Beachside', 'The Docks'] as const;
-export const HILL = 0, OLD = 1, DOWN = 2, FOUND = 3, BEACH = 4, DOCKS = 5;
+export const DISTRICTS = ['Hillcrest', 'Old Town', 'Downtown', 'Foundry', 'Beachside', 'The Docks', 'Pinewood', 'Eastbank', 'Skerry Field'] as const;
+export const HILL = 0, OLD = 1, DOWN = 2, FOUND = 3, BEACH = 4, DOCKS = 5, PINE = 6, EASTB = 7, FIELD = 8;
 
 // ── Cars ─────────────────────────────────────────────────────────
 export type CarId = 'sedan' | 'hatch' | 'wagon' | 'suv' | 'van' | 'pickup' | 'sports' | 'taxi' | 'truck';
@@ -32,7 +32,11 @@ export const JOBS: { job: string; at: string[]; trace: string }[] = [
   { job: 'fish packer', at: ['fish'], trace: 'fish scales' }, { job: 'deckhand', at: ['marina', 'dock'], trace: 'tar' }, { job: 'baker', at: ['bakery', 'cafe'], trace: 'flour' }, { job: 'mechanic', at: ['garage'], trace: 'engine oil' },
   { job: 'carpenter', at: ['timber'], trace: 'sawdust' }, { job: 'teacher', at: ['school'], trace: 'chalk' }, { job: 'painter', at: ['paint', 'gallery'], trace: 'paint' }, { job: 'welder', at: ['works'], trace: 'metal filings' }, { job: 'gardener', at: ['park', 'florist'], trace: 'potting soil' }, { job: 'barista', at: ['cafe'], trace: 'coffee grounds' },
 ];
-export type PlaceKind = 'fish' | 'marina' | 'dock' | 'bakery' | 'cafe' | 'garage' | 'timber' | 'school' | 'paint' | 'gallery' | 'works' | 'park' | 'florist' | 'bar' | 'shop' | 'bank' | 'hospital' | 'station' | 'hotel' | 'diner' | 'office' | 'museum' | 'arcade' | 'hall' | 'home';
+/** Trades that came with the newer districts. Only people who moved in later have them. */
+export const JOBS2: typeof JOBS = [
+  { job: 'stagehand', at: ['theater'], trace: 'gold glitter' }, { job: 'baggage handler', at: ['airport'], trace: 'luggage tags' }, { job: 'aircraft mechanic', at: ['airport', 'air'], trace: 'aircraft grease' }, { job: 'ranger', at: ['ranger'], trace: 'pine needles' }, { job: 'noodle cook', at: ['diner'], trace: 'chili oil' }, { job: 'telescope keeper', at: ['museum'], trace: 'lens polish' },
+];
+export type PlaceKind = 'fish' | 'marina' | 'dock' | 'bakery' | 'cafe' | 'garage' | 'timber' | 'school' | 'paint' | 'gallery' | 'works' | 'park' | 'florist' | 'bar' | 'shop' | 'bank' | 'hospital' | 'station' | 'hotel' | 'diner' | 'office' | 'museum' | 'arcade' | 'hall' | 'home' | 'theater' | 'airport' | 'air' | 'ranger';
 /** Named places: name, kind, district, opening hours, sign color. */
 export const PLACES: [string, PlaceKind, number, number, number, string][] = [
   ['Harbor Police', 'station', DOWN, 0, 24, '#7fb4ff'], ['St. Brigid Hospital', 'hospital', DOWN, 0, 24, '#ff7a70'], ['First Tidewater Bank', 'bank', DOWN, 9, 17, '#e8c66a'], ['City Hall', 'hall', DOWN, 8, 18, '#f0e6c8'], ['Meridian Hotel', 'hotel', DOWN, 0, 24, '#ffcf6e'], ['Halloran & Pike', 'office', DOWN, 8, 19, '#cfe3ee'], ['The Glass Eel', 'bar', DOWN, 17, 26, '#4fe0c8'], ['Copper Kettle', 'cafe', DOWN, 6, 21, '#ff9d5c'], ['Lumen Gallery', 'gallery', DOWN, 10, 20, '#f58bd0'], ['Night Owl Diner', 'diner', DOWN, 0, 24, '#ff5f7e'],
@@ -41,6 +45,10 @@ export const PLACES: [string, PlaceKind, number, number, number, string][] = [
   ['Foundry Works', 'works', FOUND, 6, 22, '#ff8a4a'], ['Kestrel Timber', 'timber', FOUND, 7, 18, '#e8b86a'], ['Brightside Paints', 'paint', FOUND, 8, 18, '#ff70b8'], ['Gasket & Sons', 'garage', FOUND, 8, 20, '#ffd24a'], ['The Slag Heap', 'bar', FOUND, 16, 26, '#ff6a4a'], ['Anvil Canteen', 'diner', FOUND, 5, 22, '#ffc88a'],
   ['Neon Tide Arcade', 'arcade', BEACH, 12, 25, '#ff4fd0'], ['Sandpiper Motel', 'hotel', BEACH, 0, 24, '#4fd8ff'], ['Saltwater Taffy', 'shop', BEACH, 10, 22, '#ff9fd8'], ['The Tipsy Gull', 'bar', BEACH, 15, 26, '#ffe04a'], ['Breaker Surf', 'shop', BEACH, 9, 19, '#5cf0d0'], ['Chowder King', 'diner', BEACH, 11, 24, '#ff7a4a'], ['Pier Pawn', 'shop', BEACH, 10, 23, '#c0ff5c'],
   ['Skerry Fish Co', 'fish', DOCKS, 4, 18, '#8fd0ff'], ['Harbor Marina', 'marina', DOCKS, 6, 22, '#9fe8ff'], ['Port Authority', 'dock', DOCKS, 0, 24, '#e0e8f0'], ['Coldwell Storage', 'dock', DOCKS, 6, 20, '#a8f0ff'], ['The Rusty Anchor', 'bar', DOCKS, 14, 26, '#ff8f5c'], ['Dockside Bait', 'shop', DOCKS, 4, 19, '#b0ff8a'],
+  // From here on: the newer districts. Saves count on the order, so add only at the end.
+  ['Pinewood Lodge', 'hotel', PINE, 0, 24, '#ffc27a'], ['Starling Observatory', 'museum', PINE, 14, 26, '#a8c4ff'], ['Mossy Mug', 'cafe', PINE, 6, 20, '#a8e07a'], ['Acorn General Store', 'shop', PINE, 7, 21, '#ffd07a'], ['Ranger Station', 'ranger', PINE, 6, 22, '#8fe0a0'], ['Timberline Bar', 'bar', PINE, 16, 26, '#ff9a5c'],
+  ['The Orpheum', 'theater', EASTB, 12, 25, '#ffd24a'], ['Jade Market', 'shop', EASTB, 11, 25, '#5cf0a8'], ['Velvet Static', 'bar', EASTB, 18, 28, '#d06aff'], ['Nine Noodles', 'diner', EASTB, 10, 26, '#ff5a4a'], ['Carousel Records', 'shop', EASTB, 11, 22, '#ff8fd0'], ['Moonrise Bakery', 'bakery', EASTB, 5, 18, '#ffe0a0'], ['Paper Crane Hotel', 'hotel', EASTB, 0, 24, '#ff7a90'], ['Eastbank Savings', 'bank', EASTB, 9, 17, '#c8e86a'], ['Ninth Wave Gallery', 'gallery', EASTB, 10, 21, '#6ad8ff'], ['Lucky Lantern', 'arcade', EASTB, 12, 26, '#ff4a6a'],
+  ['Skerry Field', 'airport', FIELD, 0, 24, '#bfe4ff'], ['Police Air Unit', 'air', FIELD, 0, 24, '#7fb4ff'], ['Hangar Nine', 'shop', FIELD, 8, 20, '#ffb04a'], ['Prop Wash Diner', 'diner', FIELD, 5, 23, '#ff8a6a'], ['Cloudbase Freight', 'dock', FIELD, 5, 22, '#d8e4ff'],
 ];
 
 // ── Traffic law ──────────────────────────────────────────────────
@@ -63,10 +71,10 @@ export const LOADS: { id: string; seen: string; found: string; job: string }[] =
 
 // ── The career ───────────────────────────────────────────────────
 export const RANKS: [string, number][] = [['Probationer', 0], ['Patrol Officer', 150], ['Senior Officer', 420], ['Corporal', 850], ['Sergeant', 1500], ['Detective', 2400], ['Detective Sergeant', 3600], ['Lieutenant', 5200], ['Captain', 7500]];
-export type PerkId = 'spikes' | 'engine' | 'tires' | 'bumper' | 'ear' | 'lab' | 'friends' | 'radar' | 'boots';
+export type PerkId = 'spikes' | 'engine' | 'tires' | 'bumper' | 'ear' | 'lab' | 'friends' | 'radar' | 'boots' | 'nose' | 'fuel';
 export const PERKS: Record<PerkId, [string, string]> = {
   spikes: ['Extra spike strips', 'Two roadblocks in every chase instead of one'], engine: ['Interceptor engine', 'Your car is quicker and reaches a higher speed'], tires: ['Rain tires', 'Much better grip, above all in the wet'], bumper: ['Push bar', 'Nudging a fleeing car works twice as well, and hurts yours half as much'],
-  ear: ['An ear for lies', 'You are told when somebody\'s story sounds wrong'], lab: ['Friend in the lab', 'Fingerprints can be compared without a broken alibi'], friends: ['Coffee with everyone', 'Trust grows faster, and people call in more tips'], radar: ['Long-range radar', 'Read plates and speeds from twice as far away'], boots: ['Running shoes', 'You run faster, and for longer'],
+  ear: ['An ear for lies', 'You are told when somebody\'s story sounds wrong'], lab: ['Friend in the lab', 'Fingerprints can be compared without a broken alibi'], friends: ['Coffee with everyone', 'Trust grows faster, and people call in more tips'], radar: ['Long-range radar', 'Read plates and speeds from twice as far away'], boots: ['Running shoes', 'You run faster, and for longer'], nose: ['Scent school', 'Your dog clears one more suspect on every trail, and notices illegal goods as you walk up to a car'], fuel: ['Long-range tanks', 'Air support stays twice as long, and gets there faster'],
 };
 export const SHIFTS: { id: string; name: string; from: number; about: string }[] = [
   { id: 'day', name: 'Day shift', from: 9, about: 'Busy streets and open shops. The best time to find people at work.' }, { id: 'eve', name: 'Evening shift', from: 16, about: 'Rush hour, sunset, and bars filling up. A bit of everything.' }, { id: 'night', name: 'Night shift', from: 21, about: 'Empty streets, drunk drivers and break-ins. The chases happen here.' },

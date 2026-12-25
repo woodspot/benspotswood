@@ -80,8 +80,13 @@ What someone needs to know before changing this site. The [README](../README.md)
 
 ## Night Harbor: things to know before changing it
 
-- A career is one seed. The city never changes; the 150 residents are made again from the seed each shift, and only what changed about them is saved (`pack()` and `unpack()` in `game.ts`). Anything new a resident remembers must go in both.
-- Changing the order of random draws in `folk.ts` changes who lives in every saved career.
+- A career is one seed. The city never changes; the 210 residents are made again from the seed each shift, and only what changed about them is saved (`pack()` and `unpack()` in `game.ts`). Anything new a resident remembers must go in both.
+- Changing the order of random draws in `folk.ts` changes who lives in every saved career. The first six districts, 43 named places and 150 residents come first and use the old dice. Everything newer is laid out afterwards in `outskirts.ts` with dice of its own. Add more the same way: at the end, never in the middle.
+- Saves keep trust per district, so `Game` tops up a short list when districts are added.
+- `RIMS` in `outskirts.ts` is all ground outside the blocks, and `YARDS` is where people and cars may go. A new piece of land needs both.
+- `Traffic.here` is where the officer is: in the car, on foot, or in the helicopter (`me.air`). In the air `me.foot` is false, so check `me.air` before treating that as driving.
+- The dog's trail must never clear the culprit, and it only crosses out people the lasting clues have not already pointed to.
+- Calls are only made within 660 meters by road. A straight line is misleading because of the river.
 - Every case must have exactly one suspect who fits all its clues. `solve()` in `cases.ts` checks this and the tests rely on it. The same goes for the eight people in the Lamplighter mystery.
 - A wrong arrest is only found out in the end-of-shift report, and that culprit commits the next case.
 - A dialog choice returns the next page of the conversation, or null to end it. Every page needs at least one choice that is not greyed out.

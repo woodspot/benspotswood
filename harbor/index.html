@@ -19,10 +19,10 @@
     <div id="feed" role="log" aria-live="polite"></div>
     <div id="buttons"><button id="b-map" title="Map (M)"><svg viewBox="0 0 24 24"><path d="M9 4 3 6.5v13L9 17l6 2.5 6-2.5V4l-6 2.5zM9 4v13M15 6.5v13"/></svg></button><button id="b-book" title="Notebook (N)"><svg viewBox="0 0 24 24"><path d="M6 3h12v18H6zM6 7H4M6 12H4M6 17H4M10 8h5M10 12h5"/></svg><i id="book-dot" hidden></i></button><button id="b-menu" title="Menu (Esc)"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></div>
     <div id="merit"><b></b><span></span></div>
-    <div id="chase" hidden><div class="row"><b id="chase-name">Chase</b><span id="chase-far"></span></div><div class="bar"><i id="danger"></i></div><div class="row small"><span>Danger to the public</span></div><div class="acts"><button id="c-block"></button><button id="c-units"></button><button id="c-off">Call it off <kbd>3</kbd></button></div></div>
+    <div id="chase" hidden><div class="row"><b id="chase-name">Chase</b><span id="chase-far"></span></div><div class="bar"><i id="danger"></i></div><div class="row small"><span>Danger to the public</span></div><div class="acts"><button id="c-block"></button><button id="c-units"></button><button id="c-sky"></button><button id="c-off">Call it off <kbd>4</kbd></button></div></div>
     <div id="target" hidden><div class="row"><b id="t-name"></b><span id="t-speed"></span></div><div class="row"><span id="t-plate"></span><span id="t-far"></span></div><ul id="t-seen"></ul><div class="acts"><button id="t-pull">Pull over <kbd>Q</kbd></button><button id="t-run">Run plate <kbd>R</kbd></button></div></div>
     <canvas id="mini" width="360" height="360" aria-label="Small map"></canvas><div id="way" hidden></div>
-    <div id="gauge"><b id="mph">0</b><span>mph</span><i id="hurt"><u></u></i></div>
+    <div id="gauge"><b id="mph">0</b><span>mph</span><em id="alt"></em><i id="hurt"><u></u></i></div>
     <button id="act" hidden></button><div id="hint" hidden></div><div id="pops"></div><div id="tag" hidden></div>
     <div id="touch"><div id="stick"><i></i></div><button id="p-light" aria-label="Lights and siren"><svg viewBox="0 0 24 24"><path d="M6 18v-5a6 6 0 0 1 12 0v5M4 21h16M12 2v2M3 6l1.5 1.5M21 6l-1.5 1.5"/></svg></button><button id="p-out" aria-label="Get in or out"><svg viewBox="0 0 24 24"><path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h9"/></svg></button><button id="p-brake">Brake</button><button id="p-gas">Go</button></div>
   </div>
