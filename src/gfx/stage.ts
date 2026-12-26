@@ -9,10 +9,13 @@ import { noiseTexture, slopeTexture } from './noise';
 
 export type Quality = 'low' | 'medium' | 'high';
 export interface Shared { [k: string]: { value: unknown } }
-const LENS = { name: 'Lens', uniforms: { tDiffuse: { value: null }, uBlur: { value: 0 }, uFocus: { value: 0.5 }, uBand: { value: 0.22 }, uSize: { value: new THREE.Vector2(1, 1) }, uDark: { value: 0.45 }, uSat: { value: 1.1 }, uLow: { value: new THREE.Color(1, 1, 1) }, uHigh: { value: new THREE.Color(1, 1, 1) }, uFlash: { value: new THREE.Color(0, 0, 0) } },
+const LENS = { name: 'Lens', uniforms: { tDiffuse: { value: null }, uBlur: { value: 0 }, uFocus: { value: 0.5 }, uBand: { value: 0.22 }, uSize: { value: new THREE.Vector2(1, 1) }, uDark: { value: 0.45 }, uSat: { value: 1.1 }, uLow: { value: new THREE.Color(1, 1, 1) }, uHigh: { value: new THREE.Color(1, 1, 1) }, uFlash: { value: new THREE.Color(0, 0, 0) }, uDrops: { value: 0 }, uTime: { value: 0 } },
   vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: /* glsl */`
-varying vec2 vUv; uniform sampler2D tDiffuse; uniform float uBlur, uFocus, uBand, uDark, uSat; uniform vec2 uSize; uniform vec3 uLow, uHigh, uFlash;
-void main() { float d = max(0.0, abs(vUv.y - uFocus) - uBand) * 1.8, r = uBlur * d * d * 26.0; vec3 c = texture2D(tDiffuse, vUv).rgb;
+varying vec2 vUv; uniform sampler2D tDiffuse; uniform float uBlur, uFocus, uBand, uDark, uSat; uniform vec2 uSize; uniform vec3 uLow, uHigh, uFlash; uniform float uDrops, uTime; vec2 rnd(vec2 p) { return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5); }
+void main() { vec2 at = vUv; float wetG = 0.0;
+  // Raindrops on the lens, near the edges, each bending what is behind it.
+  if (uDrops > 0.01) for (int k = 0; k < 2; k++) { float s = k == 0 ? 6.0 : 11.0; vec2 p = vUv * vec2(uSize.x / uSize.y, 1.0) * s, i = floor(p); vec2 h = rnd(i + float(k) * 7.0); float life = fract(uTime * 0.045 * (0.6 + h.y) + h.x * 9.0); vec2 o = fract(p) - 0.5 - (rnd(i + 5.0) - 0.5) * 0.5; o.y += smoothstep(0.55, 1.0, life) * 0.25; float r = (0.06 + 0.13 * h.y) * smoothstep(0.0, 0.03, life) * smoothstep(1.0, 0.75, life), e = smoothstep(0.22, 0.62, length(vUv - 0.5)), m = step(h.x, 0.42) * uDrops * e * smoothstep(r, r * 0.75, length(o * vec2(1.0, 0.86))); at -= o * m * 0.42 / s * 2.2; wetG += m * (0.05 * smoothstep(0.3 * r, r, length(o - vec2(0.0, r * 0.3)))); }
+  float d = max(0.0, abs(vUv.y - uFocus) - uBand) * 1.8, r = uBlur * d * d * 26.0; vec3 c = texture2D(tDiffuse, at).rgb * (1.0 - wetG * 3.0);
   if (r > 0.4) { float w = 1.0; for (int k = 1; k < 20; k++) { float f = float(k), a = f * 2.39996, l = sqrt(f / 19.0) * r; vec3 s = texture2D(tDiffuse, vUv + vec2(cos(a), sin(a)) * l / uSize).rgb; float q = 1.0 + min(3.0, dot(s, vec3(0.6))); c += s * q; w += q; } c /= w; }
   float g = dot(c, vec3(0.25, 0.65, 0.1)); c = max(vec3(0.0), mix(vec3(g), c, uSat)); c *= mix(uLow, uHigh, smoothstep(0.0, 0.7, g)); vec2 v = (vUv - 0.5) * vec2(1.0, 0.9); c *= mix(1.0 - uDark, 1.0, smoothstep(0.86, 0.26, length(v))); gl_FragColor = vec4(c + uFlash, 1.0); }` };
 
@@ -40,7 +43,7 @@ export class Stage {
   }
   /** How many pixels tall one unit is, one unit from the camera. */
   get px(): number { return this.renderer.domElement.height / (2 * Math.tan(this.cam.fov * Math.PI / 360)); }
-  draw(dt: number): void { this.time += dt; this.shared.uTime.value = this.time; this.composer.render(dt); this.pace(dt); }
+  draw(dt: number): void { this.time += dt; this.shared.uTime.value = this.lens.uniforms.uTime.value = this.time; this.composer.render(dt); this.pace(dt); }
   private pace(dt: number): void { if (!this.auto || document.hidden || dt > 0.4 || dt <= 0) return; this.samples.push(dt); if (this.samples.length < 90) return; const m = [...this.samples].sort((a, b) => a - b)[45]; this.samples.length = 0; if (m > 0.031 && this.time > 4) { if (++this.slow >= 2 && this.quality !== 'low') { this.slow = 0; this.setQuality(this.quality === 'high' ? 'medium' : 'low'); this.onQuality(this.quality); } } else this.slow = 0; }
 }
 

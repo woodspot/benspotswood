@@ -6,6 +6,7 @@ import { solve } from './cases';
 import { City } from './city';
 import { PLACES, RANKS } from './data';
 import { hear } from './ears';
+import { room } from './shops';
 import { people } from './folk';
 import { Game, newCareer, rankOf, type Talk } from './game';
 import { Pilot, type Help } from './pilot';
@@ -89,7 +90,12 @@ describe('being driven, finding people, and the helicopter', () => {
   it('keeps you on helicopter patrol after landing, until you choose the car', () => { const c = newCareer(6); c.rank = 1; const g = new Game(c, 1), m = g.tr.me; g.takeOff(); for (let n = 0; n < 60 * 8; n++) g.tick(1 / 60, { ...still, gas: 1 }); m.air = false; m.foot = true; g.heli.mode = 'ground'; m.fx = g.heli.x + 300; m.fz = g.heli.z; const x = m.x; g.toCar(); expect(m.air).toBe(true); expect(m.x).toBe(x); g.swap(); expect(m.air || m.foot).toBe(false); expect(g.wing).toBe(false); g.swap(); expect(m.air).toBe(true); });
 });
 
+describe('how things look', () => {
+  it('gives every shop front a room of the right kind', () => { { const c = new City(); for (const b of c.buildings) { const p = c.places[b.place] as typeof c.places[0] | undefined, r = room(b, p); expect(Number.isInteger(r)).toBe(true); expect(r).toBeGreaterThanOrEqual(1); expect(r).toBeLessThanOrEqual(12); if (p?.kind === 'bakery') expect(r).toBe(2); if (p?.kind === 'bar') expect(r).toBe(3); } } });
+  it('dents a car on the side that was hit', () => { const g = new Game(newCareer(6), 0), t = g.tr, m = t.me, c = t.cars.find((q) => !q.police)!; t.cars = [c]; c.h = m.h; c.v = 0; c.x = m.x + Math.sin(m.h) * 3.6; c.z = m.z + Math.cos(m.h) * 3.6; m.vx = Math.sin(m.h) * 9; m.vz = Math.cos(m.h) * 9; (t as unknown as { touch(): void }).touch(); expect(c.dent).toBeGreaterThan(0.01); expect(c.dent).toBeLessThan(0.99); expect(Number.isFinite(c.side)).toBe(true); expect(Math.cos(m.side!)).toBeGreaterThan(0.6); });
+});
 describe('what you can hear', () => {
+  it('has music by an open bar, and echoes downtown but not out in the fields', () => { const g = new Game(newCareer(5), 2), m = g.tr.me, p = g.city.places.find((q) => q.kind === 'bar')!; g.tr.out(); g.sh.mins = 180; const at = (x: number, z: number) => { m.fx = x; m.fz = z; return hear(g, still, 0); }; expect(at(p.x, p.z).bar).toBeGreaterThan(0.5); const tall = [...g.city.buildings].sort((a, b) => b.h - a.h)[0], low = [...g.city.buildings].sort((a, b) => a.h - b.h)[0]; expect(at(tall.x + tall.w / 2 + 4, tall.z).walls).toBeGreaterThan(at(low.x + low.w / 2 + 4, low.z).walls); });
   it('puts passing cars on the right side, louder when near, and never gives a bad number', () => {
     const g = new Game(newCareer(5), 2), m = g.tr.me, left = { x: Math.cos(m.h), z: -Math.sin(m.h) }, c = g.tr.cars.find((q) => !q.police)!; c.v = 10; c.x = m.x + left.x * 12; c.z = m.z + left.z * 12; expect(hear(g, still, m.h).near.find((q) => q.id === c.id)!.pan).toBeLessThan(-0.5); expect(hear(g, still, m.h + Math.PI).near.find((q) => q.id === c.id)!.pan).toBeGreaterThan(0.5);
     for (let n = 0; n < 60 * 40; n++) { g.talk = null; g.tick(1 / 60, { ...still, gas: 0.6, steer: Math.sin(n / 90) }); if (n === 1200) g.tr.out(); const w = hear(g, still, m.h); for (const v of Object.values(w)) if (typeof v === 'number') expect(Number.isFinite(v)).toBe(true); for (const q of w.near) { expect(Math.abs(q.pan)).toBeLessThanOrEqual(1); expect(Number.isFinite(q.close)).toBe(true); } for (let k = 1; k < w.near.length; k++) expect(w.near[k].far).toBeGreaterThanOrEqual(w.near[k - 1].far); }
