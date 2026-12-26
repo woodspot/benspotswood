@@ -5,6 +5,7 @@ import { makeCall, arrive, type CallKind } from './calls';
 import { solve } from './cases';
 import { City } from './city';
 import { PLACES, RANKS } from './data';
+import { hear } from './ears';
 import { people } from './folk';
 import { Game, newCareer, rankOf, type Talk } from './game';
 import { Stop } from './stop';
@@ -52,6 +53,13 @@ describe('the newer districts', () => {
   const c = new City(); it('are joined to the rest, with nobody from an older career moved', () => { for (const n of [PLACES.findIndex((p) => p[0] === 'Skerry Field'), PLACES.length - 1]) { const p = c.places[n], q = c.curb(p.x, p.z); expect(c.route(0, q.a).length).toBeGreaterThan(3); } const f = people(c, 9); expect(f.length).toBe(210); expect(f.slice(0, 150).every((p) => p.home.x < 776 && p.home.z > -6)).toBe(true); expect(f.slice(150).some((p) => p.home.x > 848 || p.home.z < -6)).toBe(true); });
   it('give an older save its missing districts', () => { const k = newCareer(4); k.trust = [50, 60, 50, 50, 50, 20]; new Game(k, 0); expect(k.trust).toEqual([50, 60, 50, 50, 50, 20, 50, 50, 50]); });
 });
+describe('what you can hear', () => {
+  it('puts passing cars on the right side, louder when near, and never gives a bad number', () => {
+    const g = new Game(newCareer(5), 2), m = g.tr.me, left = { x: Math.cos(m.h), z: -Math.sin(m.h) }, c = g.tr.cars.find((q) => !q.police)!; c.v = 10; c.x = m.x + left.x * 12; c.z = m.z + left.z * 12; expect(hear(g, still, m.h).near.find((q) => q.id === c.id)!.pan).toBeLessThan(-0.5); expect(hear(g, still, m.h + Math.PI).near.find((q) => q.id === c.id)!.pan).toBeGreaterThan(0.5);
+    for (let n = 0; n < 60 * 40; n++) { g.talk = null; g.tick(1 / 60, { ...still, gas: 0.6, steer: Math.sin(n / 90) }); if (n === 1200) g.tr.out(); const w = hear(g, still, m.h); for (const v of Object.values(w)) if (typeof v === 'number') expect(Number.isFinite(v)).toBe(true); for (const q of w.near) { expect(Math.abs(q.pan)).toBeLessThanOrEqual(1); expect(Number.isFinite(q.close)).toBe(true); } for (let k = 1; k < w.near.length; k++) expect(w.near[k].far).toBeGreaterThanOrEqual(w.near[k - 1].far); }
+  });
+});
+
 describe('the dog', () => {
   const crew = (seed: number, kind = 0) => { const c = newCareer(seed); c.dog = { kind, bond: 0 }; return new Game(c, 0); };
   it('runs somebody down and holds them', () => { for (let kind = 0; kind < 3; kind++) { const g = crew(12 + kind, kind), m = g.tr.me; g.tr.out(); run(g, 1); const w = g.tr.walkers.find((q) => !q.tag && g.tr.far(q) < 120)!; expect(w).toBeDefined(); g.footChase(w, 'Stop!'); expect(g.sic()).toBe(true); let n = 0; while (g.dog!.mode === 'run' && n++ < 60 * 60) g.tick(1 / 60, still); expect(g.dog!.mode).toBe('hold'); expect(w.doing).toBe('down'); m.fx = w.x + 0.5; m.fz = w.z; run(g, 1); expect(g.c.stats.caught).toBe(1); expect(g.dog!.mode).toBe('heel'); } });

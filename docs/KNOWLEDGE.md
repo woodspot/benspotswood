@@ -86,6 +86,7 @@ What someone needs to know before changing this site. The [README](../README.md)
 - `RIMS` in `outskirts.ts` is all ground outside the blocks, and `YARDS` is where people and cars may go. A new piece of land needs both.
 - `Traffic.here` is where the officer is: in the car, on foot, or in the helicopter (`me.air`). In the air `me.foot` is false, so check `me.air` before treating that as driving.
 - The dog's trail must never clear the culprit, and it only crosses out people the lasting clues have not already pointed to.
+- Sound is in four files: `ears.ts` works out what can be heard (no audio, tested), `sound.ts` plays it, `music.ts` is the band, `synth.ts` the instruments. `build()` takes an `OfflineAudioContext` too, so levels can be measured without listening.
 - Calls are only made within 660 meters by road. A straight line is misleading because of the river.
 - Every case must have exactly one suspect who fits all its clues. `solve()` in `cases.ts` checks this and the tests rely on it. The same goes for the eight people in the Lamplighter mystery.
 - A wrong arrest is only found out in the end-of-shift report, and that culprit commits the next case.
