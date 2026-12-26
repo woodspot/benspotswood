@@ -19,7 +19,7 @@ export class Dog {
   /** Go and get them. */
   send(w: Walker): void { if (this.mode === 'car') this.leap(); this.mode = 'run'; this.prey = w; this.stuck = 0; this.then = null; }
   /** Follow a scent, waiting for the officer to keep up. */
-  follow(path: Spot[], then: () => void): void { if (this.mode === 'car') this.leap(); this.mode = 'trail'; this.path = [...path]; this.then = then; this.far = 0; }
+  follow(path: Spot[], then: () => void): void { if (this.mode === 'car') this.leap(); this.mode = 'trail'; this.path = [...path]; this.then = then; this.far = this.stuck = 0; this.best = 1e9; }
   heel(): void { this.prey = null; this.path = []; this.then = null; this.mode = this.mode === 'car' ? 'car' : 'heel'; }
   /** Move toward a spot. Gives how far there is left to go. */
   private go(x: number, z: number, top: number, dt: number, near = 0.25): number {
@@ -31,14 +31,14 @@ export class Dog {
     else if (this.mode === 'hold') { if (!prey || prey.doing === 'gone') this.heel(); else { this.v = 0; this.go(prey.x + 0.9, prey.z + 0.4, 3, dt); this.h = Math.atan2(prey.x - this.x, prey.z - this.z); nod = 0.25 + Math.sin(this.t * 9) * 0.12; } }
     else if (this.mode === 'trail') {
       const h = this.tr.here, d = Math.hypot(h.x - this.x, h.z - this.z), p = this.path[0]; nod = 0.75 + Math.sin(this.t * 5) * 0.12; if (d > 60 || m.air) this.far += dt; else this.far = 0; if (!p) { const f = this.then; this.heel(); f?.(); return; }
-      if (d > 13) { this.v = 0; this.h += clamp(Math.sin(Math.atan2(h.x - this.x, h.z - this.z) - this.h), -1, 1) * dt * 6; nod = -0.1; sit = 1; } else if (this.go(p.x + Math.sin(this.t * 2.4) * 0.4, p.z + Math.cos(this.t * 2.1) * 0.4, m.fv > 4.5 ? 6.4 : 4.4, dt) < 0.9) this.path.shift();
+      if (d > 13) { this.v = 0; this.h += clamp(Math.sin(Math.atan2(h.x - this.x, h.z - this.z) - this.h), -1, 1) * dt * 6; nod = -0.1; sit = 1; } else if (this.go(p.x + Math.sin(this.t * 2.4) * 0.4, p.z + Math.cos(this.t * 2.1) * 0.4, m.fv > 4.5 ? 6.4 : 4.4, dt) < 0.9) { this.path.shift(); this.stuck = 0; } else if ((this.stuck += dt) > 3 && this.v > 0.5) { const L = Math.hypot(p.x - this.x, p.z - this.z); if (L < this.best - 0.5) this.best = L; else { const q = Math.min(1, 5 / L); this.x += (p.x - this.x) * q; this.z += (p.z - this.z) * q; this.best = 1e9; } this.stuck = 1; }
     } else if (m.air) this.mode = 'car';
     else if (this.mode === 'car') { if (m.foot) { this.leap(); this.mode = 'heel'; } }
     else if (!m.foot) { if (this.mode !== 'back') { this.mode = 'back'; this.stuck = 0; } this.stuck += dt; const s = Math.sin(m.h), c = Math.cos(m.h), d = this.go(m.x + c * 1.4 - s * 0.6, m.z - s * 1.4 - c * 0.6, 11, dt); if (d < 0.6 || d > 26 || this.stuck > 4 || Math.abs(m.v) > 3) this.mode = 'car'; }
     else { this.mode = 'heel'; const s = Math.sin(m.fh), c = Math.cos(m.fh), x = m.fx - s * 0.5 - c * 0.95, z = m.fz - c * 0.5 + s * 0.95, d = Math.hypot(x - this.x, z - this.z); if (d > 34) { this.x = x; this.z = z; } if (d > (this.v > 0.2 ? 0.25 : 0.9)) this.go(x, z, 10.5, dt); else { this.v = Math.max(0, this.v - 20 * dt); const t = Math.atan2(Math.sin(m.fh - this.h), Math.cos(m.fh - this.h)); if (m.fv > 0.3) this.rest = 0; else this.rest += dt; this.h += clamp(t, -4 * dt, 4 * dt); sit = this.rest > 1.2 ? 1 : 0; } }
     this.nod += (nod - this.nod) * Math.min(1, dt * 8); this.sit += (sit - this.sit) * Math.min(1, dt * 6);
   }
-  private rest = 0;
+  private rest = 0; private best = 1e9;
 }
 /** A way along the sidewalks from one spot to another. */
 export function scent(city: City, from: Spot, to: Spot): Spot[] {

@@ -87,6 +87,9 @@ What someone needs to know before changing this site. The [README](../README.md)
 - `Traffic.here` is where the officer is: in the car, on foot, or in the helicopter (`me.air`). In the air `me.foot` is false, so check `me.air` before treating that as driving.
 - The dog's trail must never clear the culprit, and it only crosses out people the lasting clues have not already pointed to.
 - `pilot.ts` is the steering help. It is separate from the bot, and gets the wheel only while the player is not steering.
+- `chauffeur.ts` drives the car by itself (to a place, or in behind a stopped car). `game.ts` owns it as `auto`; `steer()` is the only way in, and any input from the player ends it. It uses `pilot.ts` on straights. If it is wedged in after several tries, it sets the car back in its lane.
+- A missing person's real spot is `Call.lost`; the red circle is only near it. `spotted()` is what moves the mark onto them.
+- `Game.wing` means helicopter patrol: getting back in brings the helicopter, not the car.
 - The siren is handled in `civil()` in `traffic.ts`, just before the gap to the car in front. Cars on the street pull right and stop; cars on side streets wait at the line.
 - Sound is in four files: `ears.ts` works out what can be heard (no audio, tested), `sound.ts` plays it, `music.ts` is the band, `synth.ts` the instruments. `build()` takes an `OfflineAudioContext` too, so levels can be measured without listening.
 - Calls are only made within 660 meters by road. A straight line is misleading because of the river.
