@@ -144,7 +144,7 @@ export class Traffic {
 
   // ── The officer ────────────────────────────────────────────────
   private onFoot(dt: number, i: Inputs): void {
-    const m = this.me; let mx = i.mx, mz = i.mz; const go = m.walkTo; if (go && Math.hypot(mx, mz) > 0.35) m.walkTo = null; else if (go) { const dx = go.x - m.fx, dz = go.z - m.fz, d = Math.hypot(dx, dz); if (d < 0.7) { m.walkTo = null; m.fv = 0; go.then(); return; } mx = dx / d; mz = dz / d; }
+    const m = this.me; let mx = i.mx, mz = i.mz; const go = m.walkTo; if (go && Math.hypot(mx, mz) > 0.35) m.walkTo = null; else if (go) { const dx = go.x - m.fx, dz = go.z - m.fz, d = Math.hypot(dx, dz); if (d < 0.7) { m.walkTo = null; m.fv = 0; go.then(); return; } const aim = { x: go.x, z: go.z }; this.clear(aim, 0.42); const me = { x: m.fx, z: m.fz }, w = this.round(me, aim, 0.42), D = Math.hypot(w.x - m.fx, w.z - m.fz) || 1; mx = (w.x - m.fx) / D; mz = (w.z - m.fz) / D; }
     const l = Math.min(1, Math.hypot(mx, mz)), run = (i.run || (go && Math.hypot(go.x - m.fx, go.z - m.fz) > 5)) && m.wind > 0.05, top = l * (run ? 7.1 * (0.92 + 0.08 * this.legs) + (this.legs > 1 ? 0.7 : 0) : 3.4); m.wind = clamp(m.wind + (run && l > 0.3 && !go ? -dt * 0.045 / this.legs : dt * 0.12)); m.fv += clamp(top - m.fv, -22 * dt, 16 * dt); if (l > 0.1) { const a = Math.atan2(mx, mz), d = Math.atan2(Math.sin(a - m.fh), Math.cos(a - m.fh)); m.fh += clamp(d, -11 * dt, 11 * dt); }
     m.fx += Math.sin(m.fh) * m.fv * dt; m.fz += Math.cos(m.fh) * m.fv * dt; m.step += m.fv * dt * 2.6; const o = { x: m.fx, z: m.fz }; this.city.bump(o, 0.4); for (const c of [...this.cars, m]) this.shove(o, c, 0.4); m.fx = o.x; m.fz = o.z; m.v *= Math.exp(-dt * 6); m.vx = m.vz = 0; m.brake = true;
   }
