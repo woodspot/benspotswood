@@ -23,7 +23,7 @@ export class Dog {
   heel(): void { this.prey = null; this.path = []; this.then = null; this.mode = this.mode === 'car' ? 'car' : 'heel'; }
   /** Move toward a spot. Gives how far there is left to go. */
   private go(x: number, z: number, top: number, dt: number, near = 0.25): number {
-    const dx = x - this.x, dz = z - this.z, d = Math.hypot(dx, dz), want = d < near ? 0 : Math.min(top, d * 3.2 + 0.4); this.v += clamp(want - this.v, -34 * dt, 20 * dt); if (d > near) { const a = Math.atan2(dx, dz), t = Math.atan2(Math.sin(a - this.h), Math.cos(a - this.h)); this.h += clamp(t, -9 * dt, 9 * dt); const go = Math.min(d, this.v * dt); this.x += dx / d * go; this.z += dz / d * go; const o = { x: this.x, z: this.z }; this.tr.city.bump(o, 0.3); this.x = o.x; this.z = o.z; } this.step += this.v * dt * (this.kind === 2 ? 4.6 : 2.7); return d;
+    const aim = { x, z }; this.tr.clear(aim, 0.35); const left = Math.hypot(aim.x - this.x, aim.z - this.z), way = this.tr.round(this, aim, 0.35), dx = way.x - this.x, dz = way.z - this.z, d = way === aim ? left : Math.max(near + 0.01, Math.hypot(dx, dz)), want = d < near ? 0 : Math.min(top, (way === aim ? d : left + 2) * 3.2 + 0.4); this.v += clamp(want - this.v, -34 * dt, 20 * dt); if (d > near) { const a = Math.atan2(dx, dz), t = Math.atan2(Math.sin(a - this.h), Math.cos(a - this.h)); this.h += clamp(t, -9 * dt, 9 * dt); const go = Math.min(d, this.v * dt); this.x += dx / d * go; this.z += dz / d * go; const o = { x: this.x, z: this.z }; this.tr.city.bump(o, 0.3); this.tr.clear(o, 0.3); this.x = o.x; this.z = o.z; } this.step += this.v * dt * (this.kind === 2 ? 4.6 : 2.7); return left;
   }
   tick(dt: number): void {
     const m = this.tr.me, prey = this.prey; this.t += dt; let nod = 0, sit = 0;
@@ -34,7 +34,7 @@ export class Dog {
       if (d > 13) { this.v = 0; this.h += clamp(Math.sin(Math.atan2(h.x - this.x, h.z - this.z) - this.h), -1, 1) * dt * 6; nod = -0.1; sit = 1; } else if (this.go(p.x + Math.sin(this.t * 2.4) * 0.4, p.z + Math.cos(this.t * 2.1) * 0.4, m.fv > 4.5 ? 6.4 : 4.4, dt) < 0.9) this.path.shift();
     } else if (m.air) this.mode = 'car';
     else if (this.mode === 'car') { if (m.foot) { this.leap(); this.mode = 'heel'; } }
-    else if (!m.foot) { this.mode = 'back'; const d = this.go(m.x, m.z, 11, dt); if (d < 2.6 || d > 26 || Math.abs(m.v) > 3) this.mode = 'car'; }
+    else if (!m.foot) { if (this.mode !== 'back') { this.mode = 'back'; this.stuck = 0; } this.stuck += dt; const s = Math.sin(m.h), c = Math.cos(m.h), d = this.go(m.x + c * 1.4 - s * 0.6, m.z - s * 1.4 - c * 0.6, 11, dt); if (d < 0.6 || d > 26 || this.stuck > 4 || Math.abs(m.v) > 3) this.mode = 'car'; }
     else { this.mode = 'heel'; const s = Math.sin(m.fh), c = Math.cos(m.fh), x = m.fx - s * 0.5 - c * 0.95, z = m.fz - c * 0.5 + s * 0.95, d = Math.hypot(x - this.x, z - this.z); if (d > 34) { this.x = x; this.z = z; } if (d > (this.v > 0.2 ? 0.25 : 0.9)) this.go(x, z, 10.5, dt); else { this.v = Math.max(0, this.v - 20 * dt); const t = Math.atan2(Math.sin(m.fh - this.h), Math.cos(m.fh - this.h)); if (m.fv > 0.3) this.rest = 0; else this.rest += dt; this.h += clamp(t, -4 * dt, 4 * dt); sit = this.rest > 1.2 ? 1 : 0; } }
     this.nod += (nod - this.nod) * Math.min(1, dt * 8); this.sit += (sit - this.sit) * Math.min(1, dt * 6);
   }

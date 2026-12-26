@@ -36,7 +36,12 @@ function car(m: Maker, id: CarId, police = false): void {
   if (police) { for (const z of [-1, 1]) { m.box((f + b) / 2 + 0.05, low + 0.14, z * (W + 0.003), 1.9, belt - low - 0.2, 0.006, k(0x16305c, 0.35, 0.2)); m.box((f + b) / 2 + 0.05, belt - 0.15, z * (W + 0.006), 1.9, 0.05, 0.006, GOLD); m.add(new THREE.CircleGeometry(0.17, 5), GOLD, 0.35, belt - 0.33, z * (W + 0.012), 0, z > 0 ? 0 : Math.PI, 0); m.ball(g3 + 0.05, belt + 0.12, z * W * 0.8, 0.07, CHROME, 1, 1, 0.8, 10); } m.box(-0.25, top + 0.005, 0, 0.3, 0.05, 1.2, BLACK); for (let n = 0; n < 3; n++) { m.box(-0.25, top + 0.05, 0.14 + n * 0.18, 0.24, 0.1, 0.165, COP_R); m.box(-0.25, top + 0.05, -0.14 - n * 0.18, 0.24, 0.1, 0.165, COP_B); } m.box(L + 0.08, 0.36, 0, 0.06, 0.32, 1.1, BLACK); for (const z of [-0.36, 0.36]) m.box(L + 0.1, 0.34, z, 0.07, 0.46, 0.07, BLACK); m.rod([-1.6, belt, 0.4], [-1.9, 1.95, 0.42], 0.008, BLACK); }
   if (id === 'suv') for (const z of [-1, 1]) m.box(-0.75, top + 0.005, z * W * 0.6, 2.1, 0.05, 0.05, DARK); m.at();
 }
-export const CAR_MODELS: Record<string, (m: Maker) => void> = { ...Object.fromEntries((Object.keys(SHAPES) as CarId[]).map((id) => [id, (m: Maker) => car(m, id)])), police: (m) => car(m, 'sedan', true) };
+/** Where the front side window is: how far along the car it runs, and the spot on its sill where a driver leans. */
+const pane = (id: CarId): [number, number] => { const g = SHAPES[id].g; return [Math.max((g[1] + g[2]) / 2 - 0.01, g[2] - 0.95), g[2] + 0.12]; };
+export const SILL = Object.fromEntries((Object.keys(SHAPES) as CarId[]).map((id) => { const s = SHAPES[id], p = pane(id), gap = s.roof - s.belt; return [id, { x: s.wide * 0.385 + 0.01, y: s.belt + Math.max(0, gap - 0.52) * 0.35, z: (p[0] + p[1]) / 2, size: Math.min(1, Math.max(0.86, gap / 0.54)) }]; })) as Record<CarId, { x: number; y: number; z: number; size: number }>;
+/** A side window wound down: the dark inside of the car, with the edge of the door below it. */
+function open(m: Maker, id: CarId, from: number, to: number): void { const s = SHAPES[id], x = s.wide * 0.385, y0 = s.belt - 0.06, y1 = s.roof - 0.13; m.box(x - 0.03, y0, (from + to) / 2, 0.076, y1 - y0, to - from, k(0x050607, 0.95)); m.box(x + 0.012, s.belt - 0.03, (from + to) / 2, 0.03, 0.035, to - from, DARK); }
+export const CAR_MODELS: Record<string, (m: Maker) => void> = { ...Object.fromEntries((Object.keys(SHAPES) as CarId[]).map((id) => [`${id}-open`, (m: Maker) => open(m, id, ...pane(id))])), 'police-open': (m) => open(m, 'sedan', -0.9, -0.33), ...Object.fromEntries((Object.keys(SHAPES) as CarId[]).map((id) => [id, (m: Maker) => car(m, id)])), police: (m) => car(m, 'sedan', true) };
 
 // ── Things in the street ─────────────────────────────────────────
 const leaf = (o: Partial<Look> = {}): Look => k(0xffffff, 0.95, 0, { b: 1, ...o });
@@ -120,7 +125,16 @@ function body(m: Maker, d: Dress): void {
   if (d === 'short') { m.box(0, 1.1, 0.165, 0.02, 0.44, 0.02, k(0x2a2c30, 0.6)); m.ring(0, 1.43, 0, 0.085, 0.03, coat, Math.PI / 2, 16); }
   if (cop) { m.cyl(0, 0.83, 0, 0.183, 0.183, 0.06, BLACK, 16); m.box(0, 0.835, 0.18, 0.06, 0.05, 0.02, GOLD); m.box(0.19, 0.72, 0.02, 0.05, 0.17, 0.1, BLACK); m.box(-0.19, 0.78, 0.04, 0.06, 0.1, 0.07, BLACK); m.add(new THREE.CircleGeometry(0.035, 5), GOLD, 0.09, 1.26, 0.198); m.box(-0.1, 1.24, 0.185, 0.07, 0.025, 0.012, GOLD); m.box(-0.13, 1.3, 0.13, 0.04, 0.09, 0.05, BLACK); m.cyl(0, 1.715, -0.01, 0.122, 0.155, 0.07, coat, 20); m.cyl(0, 1.785, -0.01, 0.155, 0.13, 0.02, coat, 20); m.cyl(0, 1.695, -0.008, 0.126, 0.126, 0.03, BLACK, 20); m.ball(0, 1.7, 0.1, 0.085, BLACK, 1.15, 0.12, 0.85, 12); m.add(new THREE.CircleGeometry(0.028, 5), GOLD, 0, 1.745, 0.137); }
 }
+/** A driver from the chest up, turned to look out of an open window with an arm on the sill. The middle of the sill is 0, 0, 0 and x points out of the car. */
+function leaner(m: Maker, d: Dress): void {
+  const skin = k(0xffffff, 0.6, 0, { b: 1 }), hair = k(0xffffff, 0.85, 0, { glow: 1 }), coat = k(0xffffff, 0.85, 0, { a: 1 }), y = -1.36; m.at(-0.05, 0, 0, 1);
+  m.turn(0, y + 1.31, 0, [[0.001, 0], [0.185, 0], [0.18, 0.08], [0.09, 0.15], [0.001, 0.16]], coat, 16); m.cyl(0, y + 1.42, 0.02, 0.06, 0.058, 0.12, skin, 10); for (const s of [-1, 1]) m.ball(s * 0.18, y + 1.35, 0, 0.082, coat, 1, 1, 1, 10);
+  m.at(0.075, 0, 0.01, 1.2); m.ball(0, y + 1.64, 0.005, 0.115, skin, 0.88, 1.12, 0.98, 16); m.ball(0, y + 1.625, 0.115, 0.02, skin, 0.9, 1.2, 1, 8); for (const s of [-1, 1]) { m.ball(s * 0.04, y + 1.655, 0.1, 0.014, BLACK, 1, 1, 0.6, 8); m.ball(s * 0.1, y + 1.635, 0, 0.026, skin, 0.5, 1, 0.8, 8); }
+  m.add(new THREE.SphereGeometry(d === 'long' ? 0.128 : 0.125, 16, 10, 0, 6.29, 0, d === 'long' ? 1.6 : 1.45), hair, 0, y + 1.663, -0.016, -0.31, 0, 0); if (d === 'long') m.ball(0, y + 1.56, -0.075, 0.105, hair, 1, 1.4, 0.6, 12);
+  m.at(); m.add(new THREE.CapsuleGeometry(0.046, 0.26, 3, 9), coat, 0.09, 0.012, -0.03, Math.PI / 2, 0, 0); m.ball(0.09, 0.012, 0.15, 0.044, skin, 0.9, 0.75, 1.3, 8);
+}
 export const FOLK_MODELS: Record<string, (m: Maker) => void> = {
+  shortsit: (m) => leaner(m, 'short'), longsit: (m) => leaner(m, 'long'),
   short: (m) => body(m, 'short'), long: (m) => body(m, 'long'), cop: (m) => body(m, 'cop'),
   goat(m) { const f = k(0xe6e0d2, 0.95), d = k(0x3a332c, 0.9); m.ball(0, 0.62, 0, 0.23, f, 0.9, 0.95, 1.75, 14); m.ball(0, 0.92, 0.45, 0.12, f, 0.85, 1.1, 1.1, 12); m.ball(0, 0.87, 0.57, 0.07, d, 0.9, 0.8, 1.3, 10); m.rod([0, 0.7, 0.32], [0, 0.9, 0.44], 0.09, f); for (const s of [-1, 1]) { m.rod([s * 0.05, 1.02, 0.42], [s * 0.1, 1.2, 0.3], 0.02, d); m.ball(s * 0.14, 0.93, 0.42, 0.05, f, 1.4, 0.4, 0.8, 8); m.ball(s * 0.07, 0.95, 0.54, 0.015, BLACK); m.cyl(s * 0.12, 0, 0.26, 0.03, 0.045, 0.5, { ...f, id: s > 0 ? 0.1 : 0.2 }, 7); m.cyl(s * 0.12, 0, -0.26, 0.03, 0.045, 0.5, { ...f, id: s > 0 ? 0.2 : 0.1 }, 7); } m.add(new THREE.ConeGeometry(0.03, 0.14, 6), f, 0, 0.76, 0.55, Math.PI, 0, 0); m.ball(0, 0.78, -0.4, 0.06, f, 0.7, 1.4, 0.7, 8); },
 };
