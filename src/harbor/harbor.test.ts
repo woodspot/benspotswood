@@ -8,6 +8,7 @@ import { PLACES, RANKS } from './data';
 import { hear } from './ears';
 import { people } from './folk';
 import { Game, newCareer, rankOf, type Talk } from './game';
+import { Pilot, type Help } from './pilot';
 import { Stop } from './stop';
 import type { Inputs } from './traffic';
 import { LAMP } from './words';
@@ -53,6 +54,18 @@ describe('the newer districts', () => {
   const c = new City(); it('are joined to the rest, with nobody from an older career moved', () => { for (const n of [PLACES.findIndex((p) => p[0] === 'Skerry Field'), PLACES.length - 1]) { const p = c.places[n], q = c.curb(p.x, p.z); expect(c.route(0, q.a).length).toBeGreaterThan(3); } const f = people(c, 9); expect(f.length).toBe(210); expect(f.slice(0, 150).every((p) => p.home.x < 776 && p.home.z > -6)).toBe(true); expect(f.slice(150).some((p) => p.home.x > 848 || p.home.z < -6)).toBe(true); });
   it('give an older save its missing districts', () => { const k = newCareer(4); k.trust = [50, 60, 50, 50, 50, 20]; new Game(k, 0); expect(k.trust).toEqual([50, 60, 50, 50, 50, 20, 50, 50, 50]); });
 });
+describe('driving help and sirens', () => {
+  /** Put the patrol car on a wide street with empty roads, and give a way to place others on it. */
+  const wide = (seed: number) => { const g = new Game(newCareer(seed), 1), t = g.tr, m = t.me, N = t.city.nodes, e = [...t.city.edges.values()].find((q) => q.wide && q.len > 90 && N[q.b].signal)!, A = N[e.a], B = N[e.b], dx = Math.sign(B.x - A.x), dz = Math.sign(B.z - A.z); t.cars.length = 0; t.walkers.length = 0; m.x = A.x + dx * 14 - dz * 2.2; m.z = A.z + dz * 14 + dx * 2.2; m.h = Math.atan2(dx, dz); const put = (a: number, b: number, s: number, lane: number) => { const c = t.add(g.folk[t.cars.length], g.folk[t.cars.length].car, a, b, s, b); c.lane = lane; c.keep = true; return c; }; return { g, t, m, e, put, across: (o: { x: number; z: number }) => dx ? (o.z - A.z) * dx : -(o.x - A.x) * dz }; };
+  it('steers round a stopped car, and "lane" lets go instead of pushing you into it', () => { const go = (how: Help) => { const { t, m, e, put, across } = wide(3), c = put(e.a, e.b, 45, 2.1), p = new Pilot(), i = { ...still, gas: 0.7 }; c.doing = 'halt'; c.v = 0; let hit = 0, off = 0; for (let n = 0; n < 60 * 7; n++) { const h = p.help(t, how, 0, m.v > 14 ? 0 : 0.7); i.steer = h.steer; i.gas = h.gas; t.step(1 / 60, i); hit += t.bangs.filter((b) => b.what === 'car').length; t.bangs.length = 0; if (t.far(c) < 6) off = Math.max(off, Math.abs(across(m) - across(c))); } return { hit, off }; }; const a = go('2'); expect(a.hit).toBe(0); expect(a.off).toBeGreaterThan(1.9); expect(new Pilot().help(wide(3).t, '0', 0, 1).steer).toBe(0); });
+  it('pulls everybody over for the siren, and holds cross traffic at the line', () => {
+    const { t, m, e, put, across } = wide(4), ahead = put(e.a, e.b, 45, 2.1), facing = put(e.b, e.a, 30, 2.1), N = t.city.nodes[e.b], side = N.to.find((n) => (t.city.nodes[n].x === N.x) !== (t.city.nodes[e.a].x === N.x))!, cross = put(side, e.b, 10, 2.1), start = cross.b, x = m.x, z = m.z, hold = (v: number) => { m.x = x; m.z = z; m.v = v; m.vx = Math.sin(m.h) * v; m.vz = Math.cos(m.h) * v; t.step(1 / 60, still); }; m.lights = m.siren = true;
+    for (let n = 0; n < 60 * 9; n++) hold(20); expect(ahead.v).toBeLessThan(0.3); expect(across(ahead)).toBeGreaterThan(5.5); expect(facing.v).toBeLessThan(0.3); expect(across(facing)).toBeLessThan(-5.5); expect(cross.turn).toBe(0); expect(cross.b).toBe(start); expect(cross.v).toBeLessThan(0.5);
+    m.lights = m.siren = false; for (let n = 0; n < 60 * 25; n++) hold(0); expect(ahead.b === e.b && ahead.s < 50).toBe(false);
+  });
+  it('writes the ticket for the street where the speeding happened', () => { const { g, t, e, put } = wide(5), slow = [...t.city.edges.values()].find((q) => q.limit === 30)!, c = put(e.a, e.b, 40, 2.1); c.seen.speed = 17.9; c.zone = slow.limit; const s = new Stop(g, c); s.note(); expect(s.seen.speed).toBe('40 mph in a 30 zone'); });
+});
+
 describe('what you can hear', () => {
   it('puts passing cars on the right side, louder when near, and never gives a bad number', () => {
     const g = new Game(newCareer(5), 2), m = g.tr.me, left = { x: Math.cos(m.h), z: -Math.sin(m.h) }, c = g.tr.cars.find((q) => !q.police)!; c.v = 10; c.x = m.x + left.x * 12; c.z = m.z + left.z * 12; expect(hear(g, still, m.h).near.find((q) => q.id === c.id)!.pan).toBeLessThan(-0.5); expect(hear(g, still, m.h + Math.PI).near.find((q) => q.id === c.id)!.pan).toBeGreaterThan(0.5);

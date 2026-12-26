@@ -9,7 +9,7 @@ export type Doing = 'go' | 'pull' | 'halt' | 'flee' | 'block' | 'wreck' | 'gone'
 export interface Rail { a: number; b: number; s: number; turn: number; next: number; lane: number; off: number; path: number[] }
 export interface Car extends Rail {
   id: number; who: Person; ride: Ride; police: boolean; x: number; z: number; h: number; v: number; doing: Doing; want: number; waits: number; ran: number; sure: number; drunk: boolean; onPhone: boolean; stolen: boolean; urgent: boolean; load: string; from: string; to: string; goal: number;
-  seen: Partial<Record<OffenseId, number>>; watch: number; top: number; checked: boolean; hold: number; shake: number; nerve: number; flat: boolean; lost: number; brake: boolean; keep: boolean; age: number; told: Set<string>; wob: number; tag: string;
+  seen: Partial<Record<OffenseId, number>>; /** The speed limit where it was seen speeding. */ zone: number; watch: number; top: number; checked: boolean; hold: number; shake: number; nerve: number; flat: boolean; lost: number; brake: boolean; keep: boolean; age: number; told: Set<string>; wob: number; tag: string;
 }
 export interface Walker extends Rail { id: number; who: Person; x: number; z: number; h: number; v: number; doing: 'walk' | 'stand' | 'run' | 'down' | 'gone'; wind: number; keep: boolean; kind: 'person' | 'goat'; tag: string; step: number; pose: number; scare: number; /** How far it has stepped aside for a stopped car. */ px?: number; pz?: number }
 export interface Inputs { steer: number; gas: number; hand: boolean; mx: number; mz: number; run: boolean; lift: number }
@@ -44,7 +44,7 @@ export class Traffic {
 
   // ── Making and removing ────────────────────────────────────────
   add(who: Person, ride: Ride, a: number, b: number, s: number, goal: number, more: Partial<Car> = {}): Car {
-    const path = this.city.route(b, goal), c: Car = { id: this.id++, who, ride, police: false, a, b, s: clamp(s, 0, this.span(a, b).len), turn: 0, next: path[1] ?? this.any(a, b), lane: this.laneOf(a, b, this.r() < 0.5 ? 1 : 0), off: 0, path: path.slice(1), x: 0, z: 0, h: 0, v: 7, doing: 'go', want: 0, waits: 0, ran: -1, sure: 0, drunk: false, onPhone: false, stolen: false, urgent: false, load: '', from: '', to: '', goal, seen: {}, watch: 0, top: 0, checked: false, hold: 0, shake: 0, nerve: 100, flat: false, lost: 0, brake: false, keep: false, age: 0, told: new Set(), wob: this.r() * 9, tag: '', ...more };
+    const path = this.city.route(b, goal), c: Car = { id: this.id++, who, ride, police: false, a, b, s: clamp(s, 0, this.span(a, b).len), turn: 0, next: path[1] ?? this.any(a, b), lane: this.laneOf(a, b, this.r() < 0.5 ? 1 : 0), off: 0, path: path.slice(1), x: 0, z: 0, h: 0, v: 7, doing: 'go', want: 0, waits: 0, ran: -1, sure: 0, drunk: false, onPhone: false, stolen: false, urgent: false, load: '', from: '', to: '', goal, seen: {}, zone: 30, watch: 0, top: 0, checked: false, hold: 0, shake: 0, nerve: 100, flat: false, lost: 0, brake: false, keep: false, age: 0, told: new Set(), wob: this.r() * 9, tag: '', ...more };
     this.place(c); this.cars.push(c); return c;
   }
   walk(who: Person, a: number, b: number, s: number, lane: number, more: Partial<Walker> = {}): Walker { const e = this.city.edge(a, b)!, w: Walker = { id: this.id++, who, a, b, s, turn: 0, next: 0, lane: Math.sign(lane) * (e.half + WALK), off: (this.r() - 0.5) * 1.1, path: [], x: 0, z: 0, h: 0, v: 1.2 + this.r() * 0.5, doing: 'walk', wind: 1, keep: false, kind: 'person', tag: '', step: this.r() * 6, pose: 0, scare: 0, ...more }; w.next = this.corner(w); if (w.doing !== 'stand') this.place(w, 1); this.walkers.push(w); return w; }
@@ -83,7 +83,6 @@ export class Traffic {
     if (c.turn) want = Math.min(want, Math.abs(Math.sin(this.bearing(c.b, c.next) - this.bearing(c.a, c.b))) > 0.5 ? 6.5 : 11);
     else {
       if (c.doing === 'pull') { c.sure += dt; if (c.sure > 22) { c.doing = 'halt'; c.v = 0; c.hold = 0; } if (c.sure > 0.9) { off = e.wide ? 6.6 - c.lane : 4.5 - c.lane; const room = togo > 9 && c.s > 5; want = room ? Math.max(0, 7.5 - (c.sure - 0.9) * 2.4) : 6.5; if (room && c.v < 0.4 && c.sure > 2) { c.doing = 'halt'; c.v = 0; c.hold = 0; } } }
-      else if (m.siren && m.lights && !m.foot && Math.hypot(m.x - c.x, m.z - c.z) < 48 && Math.sin(c.h) * (c.x - m.x) + Math.cos(c.h) * (c.z - m.z) > -4 && Math.cos(c.h - m.h) > 0.5) { off = e.wide ? 6.4 - c.lane : 2.3; want = Math.min(want, 3.5); }
       const N = this.city.nodes[c.b]; if (togo < 34 && c.ran !== c.b) {
         const g = N.signal ? this.signal(N.id, q.dx !== 0) : 0, reach = c.v * c.v / 9; if (N.signal && (g === 1 || (g === 2 && togo < reach))) { if (togo < 2) c.ran = c.b; }
         else if (N.signal) { if (c.sure !== -c.b - 9 && c.doing === 'go') { c.waits = this.r() < (c.urgent ? 0.8 : c.who.rush * (this.quietAt(N.id, c) ? 1 : 0)) ? 1 : 0; c.sure = -c.b - 9; } if (c.waits === 1 && c.doing === 'go') { want = Math.min(want, 12); if (togo < 1.5) { c.ran = c.b; c.waits = 0; if (g === 0) this.caught(c, 'red'); } } else want = Math.min(want, Math.sqrt(Math.max(0, togo - 1.2) * 7)); }
@@ -91,11 +90,20 @@ export class Traffic {
       } if (c.ran === c.b && togo < 34) want = Math.max(want, 5);
       const bend = Math.abs(Math.sin(this.bearing(c.b, c.next) - this.bearing(c.a, c.b))) > 0.5; if (bend) want = Math.min(want, Math.sqrt(42 + Math.max(0, togo) * 7));
     }
+    // A siren: everybody on this street pulls to the right and stops, and nobody drives into a crossing that the patrol car is heading for.
+    if (m.siren && m.lights && !m.foot && !m.air && c.doing === 'go') {
+      const s = Math.sin(m.h), k = Math.cos(m.h), dx = c.x - m.x, dz = c.z - m.z, f = dx * s + dz * k, l = -dx * k + dz * s, way = Math.cos(c.h - m.h), reach = (46 + Math.abs(m.v) * 2.5) * (0.85 + (c.id % 4) * 0.1), line = Math.sqrt(Math.max(0, togo - 1.2) * 7);
+      if (c.turn) { if (f > -10 && f < reach && Math.abs(l) < 16) want = Math.max(want, 9); }
+      else if (Math.abs(way) > 0.6) { if (f > -6 && f < reach && Math.abs(l) < 14) { off = this.beside(c) ? c.off : e.wide ? 6.5 - c.lane : e.park ? 0.6 : 2.3; want = c.ran === c.b && togo < 0.4 + c.v * c.v / 17 ? Math.max(want, 7) : Math.min(want, line, c.s < 4 || Math.abs(off - c.off) > 0.35 ? 4 : 0); } }
+      else if (togo > 0.4 + c.v * c.v / 17) { const N = this.city.nodes[c.b], nx = N.x - m.x, nz = N.z - m.z, nf = nx * s + nz * k; if (nf > -7 && nf < reach && Math.abs(-nx * k + nz * s) < 11) want = Math.min(want, line); }
+    }
     const gap = this.ahead(c, 6 + c.v * 1.7, c.off > 1 || off > 1 ? 1.3 : 1.7); if (gap < 40) want = Math.min(want, Math.max(0, gap < 1.6 ? 0 : Math.sqrt(gap * 6.5) - 1)); if (c.v < 0.4 && gap < 3) { c.hold -= dt; if (c.hold < -9 && this.far(c) > 40) { c.s += 0; c.hold = 0; if (!c.keep) c.doing = 'gone'; } } else if (c.hold < 0) c.hold = 0;
     if (c.drunk || (c.onPhone && Math.sin(c.wob * 0.35) > 0.2)) off += Math.sin(c.wob * 1.25) * (c.drunk ? 1.25 : 0.7) * Math.min(1, c.v / 6);
     c.brake = want < c.v - 0.6 || c.v < 0.3; c.v += clamp(want - c.v, -8.5 * dt, 3.4 * dt); c.off += clamp(off - c.off, -2.2 * dt, 2.2 * dt); if (this.roll(c, dt)) this.onward(c); this.place(c);
     if (c.doing === 'go' && c.path.length < 1 && !c.turn && c.s > q.len * 0.5 && this.far(c) > 85 && !c.keep) c.doing = 'gone'; if (!c.keep && this.far(c) > 330) c.doing = 'gone';
   }
+  /** Somebody is right next to this car, on its right. */
+  private beside(c: Car): boolean { return this.cars.some((o) => { if (o === c || Math.abs(o.x - c.x) > 9 || Math.abs(o.z - c.z) > 9) return false; const s = Math.sin(c.h), k = Math.cos(c.h), dx = o.x - c.x, dz = o.z - c.z, l = -dx * k + dz * s; return Math.abs(dx * s + dz * k) < 6 && l > 0.8 && l < 5.2; }); }
   /** A red light is only worth running when nobody is coming. */
   private quietAt(n: number, c: Car): boolean { const N = this.city.nodes[n]; return !this.cars.some((o) => o !== c && Math.hypot(o.x - N.x, o.z - N.z) < 11 && o.v > 2); }
   private caught(c: Car, what: OffenseId): void { const h = this.here, d = this.far(c); if (d < (this.me.air ? 110 : 85) && (this.me.air || this.city.clear(h.x, h.z, c.x, c.z) > 0.97)) { c.seen[what] = this.t; this.ranNear.push(c); } }
