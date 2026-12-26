@@ -8,6 +8,7 @@ export type Doing = 'go' | 'pull' | 'halt' | 'flee' | 'block' | 'wreck' | 'gone'
 /** Something that follows the streets: a stretch from crossing a to b, then a curve onto the next. */
 export interface Rail { a: number; b: number; s: number; turn: number; next: number; lane: number; off: number; path: number[] }
 export interface Car extends Rail {
+  /** How long it has been waiting for the patrol car to move. */ shy?: number; 
   id: number; who: Person; ride: Ride; police: boolean; x: number; z: number; h: number; v: number; doing: Doing; want: number; waits: number; ran: number; sure: number; drunk: boolean; onPhone: boolean; stolen: boolean; urgent: boolean; load: string; from: string; to: string; goal: number;
   seen: Partial<Record<OffenseId, number>>; /** The speed limit where it was seen speeding. */ zone: number; watch: number; top: number; checked: boolean; hold: number; shake: number; nerve: number; flat: boolean; lost: number; brake: boolean; keep: boolean; age: number; told: Set<string>; wob: number; tag: string;
 }
@@ -15,11 +16,11 @@ export interface Walker extends Rail { id: number; who: Person; x: number; z: nu
 export interface Inputs { steer: number; gas: number; hand: boolean; mx: number; mz: number; run: boolean; lift: number }
 export interface Me { x: number; z: number; h: number; v: number; vx: number; vz: number; steer: number; foot: boolean; fx: number; fz: number; fh: number; fv: number; step: number; wind: number; lights: boolean; siren: boolean; hurt: number; slip: number; brake: boolean; walkTo: { x: number; z: number; then: () => void } | null; /** Up in the helicopter, and where. */ air: boolean; ax: number; az: number }
 export interface Block { x: number; z: number; h: number; t: number; a: number; b: number; used: boolean }
-export type Bang = { x: number; z: number; hard: number; what: 'wall' | 'car' | 'flee' | 'walker' | 'spikes' };
+export type Bang = { x: number; z: number; hard: number; what: 'wall' | 'car' | 'flee' | 'walker' | 'spikes' ; fault?: boolean };
 
 const WALK = 1.9, G = 9.8;
 export class Traffic {
-  cars: Car[] = []; walkers: Walker[] = []; blocks: Block[] = []; me: Me; t = 0; id = 1; hour = 12; weather: Weather = 'clear'; bangs: Bang[] = []; ranNear: Car[] = []; private busy = new Map<number, [number, number]>(); quick = 1; grip = 0; bar = 1; legs = 1;
+  cars: Car[] = []; walkers: Walker[] = []; blocks: Block[] = []; me: Me; t = 0; id = 1; hour = 12; weather: Weather = 'clear'; bangs: Bang[] = []; ranNear: Car[] = []; private busy = new Map<number, [number, number]>(); /** The car is driving itself, so knocks cost nothing. */ easy = false; quick = 1; grip = 0; bar = 1; legs = 1;
   constructor(public city: City, public r: Rand) { const p = city.places[0], c = city.curb(p.x, p.z), A = city.nodes[c.a], e = city.edge(c.a, c.b)!, lane = e.wide ? 2.2 : 2.1, x = e.x ? p.x : A.x - lane, z = e.x ? A.z + lane : p.z; this.me = { x, z, h: e.x ? Math.PI / 2 : 0, v: 0, vx: 0, vz: 0, steer: 0, foot: false, fx: p.x, fz: p.z, fh: 0, fv: 0, step: 0, wind: 1, lights: false, siren: false, hurt: 0, slip: 0, brake: false, walkTo: null, air: false, ax: 0, az: 0 }; }
   /** Where the player is, in the car or on foot. */
   get here(): { x: number; z: number } { const m = this.me; return m.air ? { x: m.ax, z: m.az } : m.foot ? { x: m.fx, z: m.fz } : m; }
@@ -98,10 +99,24 @@ export class Traffic {
       else if (togo > 0.4 + c.v * c.v / 17) { const N = this.city.nodes[c.b], nx = N.x - m.x, nz = N.z - m.z, nf = nx * s + nz * k; if (nf > -7 && nf < reach && Math.abs(-nx * k + nz * s) < 11) want = Math.min(want, line); }
     }
     const gap = this.ahead(c, 6 + c.v * 1.7, c.off > 1 || off > 1 ? 1.3 : 1.7); if (gap < 40) want = Math.min(want, Math.max(0, gap < 1.6 ? 0 : Math.sqrt(gap * 6.5) - 1)); if (c.v < 0.4 && gap < 3) { c.hold -= dt; if (c.hold < -9 && this.far(c) > 40) { c.s += 0; c.hold = 0; if (!c.keep) c.doing = 'gone'; } } else if (c.hold < 0) c.hold = 0;
+    // Nobody drives into the player's car if they can help it.
+    let slam = 8.5; if (!m.foot && !m.air && want > 0 && Math.abs(c.x - m.x) < 24 && Math.abs(c.z - m.z) < 24) { const T = this.meets(c); c.shy = T && c.v < 0.4 && Math.abs(m.v) < 0.8 ? (c.shy ?? 0) + dt : T ? c.shy : 0; if (T && !((c.shy ?? 0) > 3 && this.room(c))) { want = Math.min(want, T < 1.1 ? 0 : c.v * 0.5); slam = 13; } }
     if (c.drunk || (c.onPhone && Math.sin(c.wob * 0.35) > 0.2)) off += Math.sin(c.wob * 1.25) * (c.drunk ? 1.25 : 0.7) * Math.min(1, c.v / 6);
-    c.brake = want < c.v - 0.6 || c.v < 0.3; c.v += clamp(want - c.v, -8.5 * dt, 3.4 * dt); c.off += clamp(off - c.off, -2.2 * dt, 2.2 * dt); if (this.roll(c, dt)) this.onward(c); this.place(c);
+    c.brake = want < c.v - 0.6 || c.v < 0.3; c.v += clamp(want - c.v, -slam * dt, 3.4 * dt); c.off += clamp(off - c.off, -2.2 * dt, 2.2 * dt); if (this.roll(c, dt)) this.onward(c); this.place(c);
     if (c.doing === 'go' && c.path.length < 1 && !c.turn && c.s > q.len * 0.5 && this.far(c) > 85 && !c.keep) c.doing = 'gone'; if (!c.keep && this.far(c) > 330) c.doing = 'gone';
   }
+  /** Where a car will be over the next moments, following its rails round corners, if it carries on as it is going. */
+  foresee(c: Car, n: number, gap: number, pace = c.v): { x: number; z: number; h: number }[] {
+    const q = { a: c.a, b: c.b, s: c.s, turn: c.turn, next: c.next, lane: c.lane, off: c.off, v: pace, x: c.x, z: c.z, h: c.h, path: c.path }, o: { x: number; z: number; h: number }[] = [], N = this.city.nodes[c.b], w = this.span(c.a, c.b), stops = !c.turn && c.ran !== c.b && (N.signal ? this.signal(N.id, w.dx !== 0) !== 1 : N.to.length > 2);
+    for (let k = 0; k < n; k++) { if (stops) q.s = Math.max(c.s, Math.min(w.len - 0.01, q.s + pace * gap)); else if (this.roll(q, gap)) q.next = this.city.nodes[q.b].to.find((t) => t !== q.a) ?? q.a; this.place(q); o.push({ x: q.x, z: q.z, h: q.h }); } return o;
+  }
+  /** How soon this car would run into the side or the front of the player's car. 0 if it will not. */
+  private meets(c: Car): number {
+    const m = this.me, touch = (x: number, z: number, h: number, X: number, Z: number) => { const dx = X - x, dz = Z - z, s = Math.sin(h), k = Math.cos(h), ms = Math.sin(m.h), mk = Math.cos(m.h); if (dx * s + dz * k < -2.2) return false; for (const a of [1.35, 0, -1.35]) for (const b of [1.35, 0, -1.35]) if (Math.hypot(dx + ms * b - s * a, dz + mk * b - k * a) < 2.08) return true; return false; };
+    if (touch(c.x, c.z, c.h, m.x, m.z)) return 0; const l = this.foresee(c, 10, 0.16, Math.max(c.v, 2)); for (let k = 0; k < l.length; k++) { const T = (k + 1) * 0.16; if (touch(l[k].x, l[k].z, l[k].h, m.x + m.vx * T, m.z + m.vz * T)) return T; } return 0;
+  }
+  /** After waiting on a patrol car that is not moving: is there at least a little way to go before touching it? */
+  private room(c: Car): boolean { const m = this.me, q = this.foresee(c, 1, 0.5, 2)[0], s = Math.sin(m.h), k = Math.cos(m.h), S = Math.sin(q.h), K = Math.cos(q.h); for (const a of [1.35, 0, -1.35]) for (const b of [1.35, 0, -1.35]) if (Math.hypot(m.x + s * b - q.x - S * a, m.z + k * b - q.z - K * a) < 1.95) return false; return true; }
   /** Somebody is right next to this car, on its right. */
   private beside(c: Car): boolean { return this.cars.some((o) => { if (o === c || Math.abs(o.x - c.x) > 9 || Math.abs(o.z - c.z) > 9) return false; const s = Math.sin(c.h), k = Math.cos(c.h), dx = o.x - c.x, dz = o.z - c.z, l = -dx * k + dz * s; return Math.abs(dx * s + dz * k) < 6 && l > 0.8 && l < 5.2; }); }
   /** A red light is only worth running when nobody is coming. */
@@ -155,7 +170,7 @@ export class Traffic {
     m.steer += clamp(i.steer - m.steer, -5 * dt, 5 * dt); const push = i.gas > 0 ? (f < -0.5 ? 13 : 8.2 * this.quick * (1 - Math.max(0, f) / top)) * i.gas : i.gas < 0 ? (f > 0.8 ? -15 : f > -9 ? -5 : 0) * -i.gas : -Math.sign(f) * Math.min(Math.abs(f) / dt, 1.7); f += push * dt; if (i.hand) f -= Math.sign(f) * Math.min(Math.abs(f), 7 * dt); if (lawn) f -= f * 0.35 * dt; m.brake = (i.gas < 0 && f > 0.5) || i.hand;
     const grip = (11.5 + this.grip * 3 - wet * (this.grip ? 1.2 : 3.2)) * (i.hand ? 1.25 : 1), yaw = clamp(f / 2.9 * Math.tan(m.steer * (0.56 - 0.0085 * Math.min(40, Math.abs(f)))), -grip / Math.max(3, Math.abs(f)), grip / Math.max(3, Math.abs(f))); m.h -= yaw * dt;
     const nx = Math.sin(m.h), nz = Math.cos(m.h), vx = fx * f - fz * l, vz = fz * f + fx * l; f = vx * nx + vz * nz; l = -vx * nz + vz * nx; l *= Math.exp(-dt * (i.hand ? 1.6 : 7.5 - wet * (this.grip ? 1 : 2.8))); m.slip = Math.abs(l); m.vx = nx * f - nz * l; m.vz = nz * f + nx * l; m.v = f; m.x += m.vx * dt; m.z += m.vz * dt;
-    for (const s of [1.35, -1.35]) { const o = { x: m.x + nx * s, z: m.z + nz * s }, ox = o.x, oz = o.z, hit = this.city.bump(o, 0.98); if (hit) { m.x += o.x - ox; m.z += o.z - oz; const into = m.vx * hit.nx + m.vz * hit.nz; if (into < 0) { m.vx -= hit.nx * into * 1.15; m.vz -= hit.nz * into * 1.15; m.h += (nx * hit.nz - nz * hit.nx) * -Math.sign(s) * Math.min(0.05, -into * 0.004); if (into < -3.5) { this.bangs.push({ x: o.x, z: o.z, hard: -into, what: 'wall' }); m.hurt = clamp(m.hurt + (-into - 3) * 0.011 * this.bar); } } } }
+    for (const s of [1.35, -1.35]) { const o = { x: m.x + nx * s, z: m.z + nz * s }, ox = o.x, oz = o.z, hit = this.city.bump(o, 0.98); if (hit) { m.x += o.x - ox; m.z += o.z - oz; const into = m.vx * hit.nx + m.vz * hit.nz; if (into < 0) { m.vx -= hit.nx * into * 1.15; m.vz -= hit.nz * into * 1.15; m.h += (nx * hit.nz - nz * hit.nx) * -Math.sign(s) * Math.min(0.05, -into * 0.004); if (into < -3.5) { this.bangs.push({ x: o.x, z: o.z, hard: -into, what: 'wall' }); m.hurt = clamp(m.hurt + (this.easy ? 0 : (-into - 3) * 0.011 * this.bar)); } } } }
   }
   /** Cars that are standing still near a spot, the patrol car included. */
   private still(o: { x: number; z: number }): { x: number; z: number; h: number; ride?: { type: CarId } }[] { const l: { x: number; z: number; h: number; ride?: { type: CarId } }[] = this.cars.filter((c) => c.v < 1 && Math.abs(c.x - o.x) < 9 && Math.abs(c.z - o.z) < 9); if (Math.abs(this.me.v) < 2 && Math.abs(this.me.x - o.x) < 9 && Math.abs(this.me.z - o.z) < 9) l.push(this.me); return l; }
@@ -178,7 +193,7 @@ export class Traffic {
   /** The patrol car against other cars and walkers. */
   private touch(): void {
     const m = this.me; if (m.foot || m.air) return; const nx = Math.sin(m.h), nz = Math.cos(m.h);
-    for (const c of this.cars) { if (Math.abs(c.x - m.x) > 6 || Math.abs(c.z - m.z) > 6) continue; for (const s of [1.4, 0, -1.4]) { const o = { x: m.x + nx * s, z: m.z + nz * s }, ox = o.x, oz = o.z; if (!this.shove(o, c, 0.85)) continue; const px = o.x - ox, pz = o.z - oz, d = Math.hypot(px, pz) || 1, ux = px / d, uz = pz / d, rel = (m.vx - Math.sin(c.h) * c.v) * ux + (m.vz - Math.cos(c.h) * c.v) * uz; m.x += px; m.z += pz; if (rel < 0) { m.vx -= ux * rel * 0.75; m.vz -= uz * rel * 0.75; const hard = -rel; if (hard > 1.2) { this.bangs.push({ x: o.x, z: o.z, hard, what: c.doing === 'flee' ? 'flee' : 'car' }); m.hurt = clamp(m.hurt + Math.max(0, hard - 2) * 0.009 * this.bar); if (c.doing === 'flee') { c.nerve -= Math.min(26, 4 + hard * 2.1) * (this.bar < 1 ? 2 : 1); c.shake = 1; c.v = Math.max(3, c.v - hard * 0.5); } else if (hard > 5 && !c.police && c.doing === 'go') { c.doing = 'halt'; c.hold = 14; } } } } }
+    for (const c of this.cars) { if (Math.abs(c.x - m.x) > 6 || Math.abs(c.z - m.z) > 6) continue; for (const s of [1.4, 0, -1.4]) { const o = { x: m.x + nx * s, z: m.z + nz * s }, ox = o.x, oz = o.z; if (!this.shove(o, c, 0.85)) continue; const px = o.x - ox, pz = o.z - oz, d = Math.hypot(px, pz) || 1, ux = px / d, uz = pz / d, rel = (m.vx - Math.sin(c.h) * c.v) * ux + (m.vz - Math.cos(c.h) * c.v) * uz; m.x += px; m.z += pz; if (rel < 0) { const mine = -(m.vx * ux + m.vz * uz); m.vx -= ux * rel * 0.75; m.vz -= uz * rel * 0.75; const hard = -rel, fault = mine > 1.5 && mine > hard * 0.4; if (hard > 1.2) { this.bangs.push({ x: o.x, z: o.z, hard, what: c.doing === 'flee' ? 'flee' : 'car', fault }); m.hurt = clamp(m.hurt + (this.easy ? 0 : Math.max(0, hard - 2) * 0.009 * this.bar)); if (c.doing === 'flee') { c.nerve -= Math.min(26, 4 + hard * 2.1) * (this.bar < 1 ? 2 : 1); c.shake = 1; c.v = Math.max(3, c.v - hard * 0.5); } else if (hard > 5 && !c.police && c.doing === 'go') { c.doing = 'halt'; c.hold = 14; } } } } }
     for (const w of this.walkers) { const d = Math.hypot(w.x - m.x, w.z - m.z); if (d < 2.3 && Math.abs(m.v) > 5 && w.scare < 1.9 && w.pose <= 0) { w.pose = 1.5; this.bangs.push({ x: w.x, z: w.z, hard: Math.abs(m.v), what: 'walker' }); } w.pose = Math.max(0, w.pose - 0.016); }
   }
   /** The car in front that the officer is looking at. */
