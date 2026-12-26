@@ -9,7 +9,7 @@ import { hear } from './ears';
 import { people } from './folk';
 import { Game, newCareer, rankOf, type Talk } from './game';
 import { Pilot, type Help } from './pilot';
-import { Stop } from './stop';
+import { monthsOff, Stop } from './stop';
 import type { Inputs } from './traffic';
 import { LAMP } from './words';
 
@@ -30,6 +30,12 @@ describe('cases', () => {
   });
 });
 describe('stops', () => {
+  it('only call papers expired when the date has really passed', () => {
+    expect(monthsOff(-1, new Date(2026, 0, 5))).toBe('12/2025'); expect(monthsOff(1, new Date(2026, 11, 5))).toBe('1/2027'); expect(monthsOff(0, new Date(2026, 11, 5))).toBe('12/2026');
+    const d = new Date(), now = d.getFullYear() * 12 + d.getMonth(), at = (s: string) => { const [m, y] = s.split('/').map(Number); return y * 12 + m - 1; }, g = new Game(newCareer(4), 0); let out = 0; for (const p of g.folk) { const c = g.bring(p, g.spot(20, 80), { drunk: false, load: '' }), s = new Stop(g, c); s.bolt = ''; s.open(); s.menu().opts.find((o) => /license and reg/.test(o.label))!.go(); const q = s.papers!; expect(q.regBad).toBe(at(q.reg) < now); expect(q.bad).toBe(at(q.expires) < now); if (q.regBad) out++; c.doing = 'gone'; } expect(out).toBeGreaterThan(5); expect(out).toBeLessThan(45);
+  });
+  it('renews a registration once it has been ticketed, and remembers', () => { const c = newCareer(4), g = new Game(c, 0), p = g.folk.find((q) => !q.car.reg && !q.load)!, k = g.bring(p, g.spot(20, 80), { drunk: false, load: '' }), s = new Stop(g, k); g.stop = s; s.seen.reg = 'x'; s.ticks.add('reg'); s.finish('ticket'); g.pack(); expect(new Game(c, 0).folk[p.id].car.reg).toBe(true); });
+  it('says which case a suspect would be arrested for, and what fits', () => { const g = new Game(newCareer(7), 0), c = g.c.cases[0], G = g as unknown as { interview(c: unknown, id: number): Talk }; c.clues.forEach((k) => { k.found = true; }); const t = G.interview(c, c.culprit), a = t.opts.find((o) => /^Arrest/.test(o.label))!; expect(t.about).toContain(a.note); expect(a.note.length).toBeGreaterThan(8); expect(t.facts!.filter((f) => f[0] === '✓').length).toBeGreaterThanOrEqual(4); expect(a.go()!.about).toContain(a.note); });
   it('end properly whatever you say', () => { for (let s = 1; s < 60; s++) { const r = dice(s), g = new Game(newCareer(s), s % 3), p = g.folk[Math.floor(r() * 150)], c = g.bring(p, g.spot(20, 80), { drunk: s % 5 === 0, urgent: s % 7 === 0, stolen: s % 11 === 0, load: s % 3 ? '' : 'gnome' }); g.stop = new Stop(g, c); g.stop.bolt = s % 13 ? '' : 'talk'; c.doing = 'halt'; g.talk = g.stop.open(); talkOut(g, r); expect(g.stop).toBeNull(); } });
   it('only pay for offenses that were seen', () => { const g = new Game(newCareer(3), 0), p = g.folk.find((q) => !q.load && !q.wanted && !q.license && q.car.reg && !q.car.light)!, c = g.bring(p, g.spot(20, 80), { drunk: false, load: '' }); g.c.merit = 100; g.stop = new Stop(g, c); g.stop.ticks.add('red'); g.stop.finish('ticket'); expect(g.c.merit).toBeLessThan(100); const d = g.bring(p, g.spot(20, 80), { drunk: false, load: '' }), m = g.c.merit; d.seen.red = 1; g.stop = new Stop(g, d); g.stop.ticks.add('red'); g.stop.finish('ticket'); expect(g.c.merit).toBeGreaterThan(m); });
   it('need grounds for an arrest', () => { const g = new Game(newCareer(3), 0), c = g.bring(g.folk[4], g.spot(20, 80), { drunk: false, load: '' }); g.c.merit = 100; g.stop = new Stop(g, c); g.stop.finish('arrest'); expect(g.c.merit).toBeLessThan(100); expect(g.folk[4].jailed).toBe(0); });

@@ -6,6 +6,8 @@ import type { Car } from './traffic';
 import { BYE_TICKET, BYE_WARN, HELLO, INSIDE, OWN_UP, RUNS, SMELL, STORIES, URGENT, WHY } from './words';
 
 export interface Papers { name: string; born: number; tall: number; face: Person['face']; expires: string; bad: boolean; owner: string; car: string; plate: string; reg: string; regBad: boolean }
+/** A date on a card, so many months from today. Papers go by the real calendar, so anybody can tell at a glance if one has run out. */
+export function monthsOff(n: number, now = new Date()): string { const m = now.getFullYear() * 12 + now.getMonth() + n; return `${(m % 12) + 1}/${Math.floor(m / 12)}`; }
 export class Stop {
   papers: Papers | null = null; seen: Partial<Record<OffenseId, string>> = {}; reason: string[] = []; asked = new Set<string>(); arrest = ''; bolt: 'pull' | 'walk' | 'talk' | '' = ''; story = ''; lie = false; urgent = -1; realUrgent = false; inside: string; ticks = new Set<OffenseId>(); said = ''; found = ''; done = false; escort = false; talks = 0;
   constructor(public g: Game, public c: Car) {
@@ -38,8 +40,8 @@ export class Stop {
   private because(t: string): void { if (!this.reason.includes(t)) this.reason.push(t); }
   facts(): string[] { return [...Object.values(this.seen), ...this.reason, ...(this.arrest ? [`Grounds for arrest: ${this.arrest}`] : [])]; }
   private showPapers(): void {
-    const c = this.c, w = c.who, g = this.g, year = 2031, owner = c.stolen ? g.folk.find((p) => p.car.plate === c.ride.plate) ?? w : w; const bad = w.license === 'expired';
-    this.papers = { name: w.name, born: year - w.age, tall: w.tall, face: w.face, expires: bad ? `${1 + Math.floor(g.r() * 12)}/${year - 1}` : `${1 + Math.floor(g.r() * 12)}/${year + 2}`, bad, owner: owner.name, car: carName(c.ride), plate: c.ride.plate, reg: c.ride.reg ? `${1 + Math.floor(g.r() * 12)}/${year + 1}` : `${1 + Math.floor(g.r() * 12)}/${year - 2}`, regBad: !c.ride.reg };
+    const c = this.c, w = c.who, g = this.g, year = new Date().getFullYear(), owner = c.stolen ? g.folk.find((p) => p.car.plate === c.ride.plate) ?? w : w; const bad = w.license === 'expired';
+    this.papers = { name: w.name, born: year - w.age, tall: w.tall, face: w.face, expires: monthsOff(bad ? -1 - Math.floor(g.r() * 14) : 4 + Math.floor(g.r() * 60)), bad, owner: owner.name, car: carName(c.ride), plate: c.ride.plate, reg: monthsOff(c.ride.reg ? 1 + Math.floor(g.r() * 11) : -1 - Math.floor(g.r() * 9)), regBad: !c.ride.reg };
     if (bad) this.seen.license = 'License has expired'; if (!c.ride.reg) this.seen.reg = 'Registration has expired'; if (c.stolen) this.because('The car belongs to somebody else');
   }
   private lookup(): string {
@@ -61,7 +63,7 @@ export class Stop {
       g.award(-20, `Arrested ${w.name} without grounds`); g.trust(-6, c); g.say(deep ? 'The desk sergeant lets them go. You were right about them, but you could not show why.' : 'The desk sergeant lets them go, with an apology and a biscuit.'); if (deep) g.miss(`${w.name} walked free, because you had no grounds. It was ${deep}.`); this.leave(); return null;
     }
     const real = [...this.ticks].filter((k) => this.seen[k]), wrong = [...this.ticks].filter((k) => !this.seen[k]);
-    if (how === 'ticket') { st.tickets++; let sum = 0; for (const k of real) sum += OFFENSES[k].merit; if (real.length) g.award(sum, `Ticket: ${real.map((k) => OFFENSES[k].name.toLowerCase()).join(', ')}`); if (wrong.length) { g.award(-6 * wrong.length, 'Part of a ticket was thrown out'); g.trust(-2, c); } if (this.realUrgent) { g.trust(-8, c); g.miss('You wrote a ticket while somebody needed a hospital. They got there. Only just.'); } if (c.ride.light && this.seen.light) w.car.light = false; g.say(`"${BYE_TICKET[w.mood]}"`); }
+    if (how === 'ticket') { st.tickets++; let sum = 0; for (const k of real) sum += OFFENSES[k].merit; if (real.length) g.award(sum, `Ticket: ${real.map((k) => OFFENSES[k].name.toLowerCase()).join(', ')}`); if (wrong.length) { g.award(-6 * wrong.length, 'Part of a ticket was thrown out'); g.trust(-2, c); } if (this.realUrgent) { g.trust(-8, c); g.miss('You wrote a ticket while somebody needed a hospital. They got there. Only just.'); } if (c.ride.light && this.seen.light) w.car.light = false; if (real.includes('reg') && !c.stolen) w.car.reg = true; g.say(`"${BYE_TICKET[w.mood]}"`); }
     else { if (Object.keys(this.seen).length) { g.award(4, 'A fair warning'); g.trust(2, c); } else if (!c.tag) g.trust(-1, c); g.say(`"${BYE_WARN[w.mood]}"`); }
     if (deep) { g.miss(c.stolen ? `The ${carName(c.ride)} you let go was stolen.` : w.wanted ? `${w.name} was wanted for ${w.wanted}. You had them, and let them go.` : c.load ? `${w.name} was ${LOADS.find((l) => l.id === c.load)!.job}. You were one good look away.` : c.drunk ? `${w.name} had been drinking, and later parked in the City Hall fountain.` : `${w.name} drove off with a suspended license.`); if (c.load) g.c.slipped = w.id; if (c.drunk) g.trust(-4, c); g.callDone(c.tag, false); } else g.callDone(c.tag, true);
     this.leave(); return null;
