@@ -1,0 +1,7 @@
+Biscuit, Duchess and Pretzel are based on:
+
+"Dog Dachshund -Tacskó" by PusztaiAndras (PAndras)
+https://sketchfab.com/3d-models/dog-dachshund-tacsko-046f4d21810e4bf68feabe393a6b83cf
+Licensed under Creative Commons Attribution 4.0 (CC BY 4.0): http://creativecommons.org/licenses/by/4.0/
+
+Changes: fewer triangles, a skeleton and movement, new body shapes for the German shepherd and the bloodhound, repainted coats, fur, upright ears for the shepherd, eyes, a tongue, and police vests.

@@ -1,4 +1,5 @@
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { dice } from '../gfx/noise';
 import { Bot } from './bot';
@@ -8,6 +9,8 @@ import { City } from './city';
 import { PLACES, RANKS } from './data';
 import { hear } from './ears';
 import { room } from './shops';
+import { DOGS } from './dog';
+import { bend, Hound, type Doing, type Frame } from './hound';
 import { people } from './folk';
 import { Game, newCareer, rankOf, type Talk } from './game';
 import { Pilot, type Help } from './pilot';
@@ -149,4 +152,13 @@ describe('flying into things', () => {
   it('only takes damage from a gentle knock', () => { const { g, H, X, Z } = aimed(0); for (let n = 0; n < 200 && !H.hurt; n++) { H.vx = -X * 6; H.vz = -Z * 6; g.tick(1 / 60, still); } expect(H.hurt).toBeGreaterThan(0.1); expect(H.hurt).toBeLessThan(0.6); expect(H.mode).toBe('mine'); });
   it('never touches anything when it flies itself', () => { const r = dice(77); let there = 0; for (let k = 0; k < 24; k++) { const g = up(k + 1), H = g.heli, p = g.city.places[Math.floor(r() * g.city.places.length)], q = g.city.places[Math.floor(r() * g.city.places.length)]; H.x = q.x; H.z = q.z; H.h = r() * 6; H.y = Math.max(12, H.roof(q.x, q.z, 9) + 4); g.drive(p.x, p.z, p.name); for (let n = 0; n < 60 * 90 && g.auto.on; n++) { const w = g.steer(0, 0, 1 / 60); g.tick(1 / 60, { ...still, steer: w?.steer ?? 0, gas: w?.gas ?? 0 }); g.talk = null; for (const b of g.city.tall) if (H.y < b.top + 0.5 && H.y + 3 > b.lo && Math.abs(H.x - b.x) < b.w / 2 + 4.9 && Math.abs(H.z - b.z) < b.d / 2 + 4.9) throw new Error(`${q.name} to ${p.name}: hit at ${H.x | 0},${H.y | 0},${H.z | 0}`); } if (g.auto.end === 'there') there++; expect(H.hurt).toBe(0); expect(H.broken).toBe(false); } expect(there).toBe(24); });
   it('sent by dispatch, stays clear of buildings on the way there and home', () => { for (const seed of [3, 8, 14]) { const g = new Game(newCareer(seed), 1), H = g.heli, c = g.tr.cars.find((q) => !q.police)!; g.startChase(c, 'Go'); g.sky(); for (let n = 0; n < 60 * 90; n++) { g.tick(1 / 60, still); g.talk = null; if (H.mode === 'help' || (H.mode === 'home' && Math.hypot(H.x - H.pad.x, H.z - H.pad.z) > 15)) for (const b of g.city.tall) if (H.y < b.top && H.y + 3 > b.lo && Math.abs(H.x - b.x) < b.w / 2 + 3 && Math.abs(H.z - b.z) < b.d / 2 + 3) throw new Error(`hit at ${H.x | 0},${H.y | 0},${H.z | 0}`); } } });
+});
+
+describe('the dogs, as they are drawn', () => {
+  const calm: Doing = { v: 0, turn: 0, nod: 0, sit: 0, wag: 0.3, pant: 0, look: 0, lookUp: 0, wind: 0 }, load = (n: string) => { const z = gunzipSync(readFileSync(`public/harbor/dogs/${n}.bin`)), L = z.readUInt32LE(0), hd = JSON.parse(z.subarray(4, 4 + L).toString()) as Frame & { v: number; i: number }, N = hd.v, at = 4 + L, p = new Float32Array(N * 3), J = new Uint8Array(N * 4), W = new Uint8Array(N * 4); for (let i = 0; i < N; i++) { const o = at + i * 28; for (let c = 0; c < 3; c++) p[i * 3 + c] = z.readInt16LE(o + c * 2) / 25000; for (let c = 0; c < 4; c++) { J[i * 4 + c] = z[o + 16 + c]; W[i * 4 + c] = z[o + 20 + c]; } } return { hd, p, J, W, left: z.length - at - N * 28 - hd.i * 2 }; };
+  for (const d of DOGS) { const name = d.name.toLowerCase();
+    it(`${d.name}: every file is there and whole, and the maker is credited`, () => { for (const f of ['.bin', '.webp', '-small.webp', '-face.webp']) expect(existsSync(`public/harbor/dogs/${name}${f}`)).toBe(true); expect(readFileSync('public/harbor/dogs/credits.txt', 'utf8')).toContain('PusztaiAndras'); const { hd, J, W, left } = load(name); expect(left).toBe(0); expect(hd.v).toBeLessThan(65536); for (let i = 0; i < hd.v; i++) { let s = 0; for (let c = 0; c < 4; c++) { s += W[i * 4 + c]; expect(J[i * 4 + c]).toBeLessThan(hd.names.length); } if (Math.abs(s - 255) > 2) throw new Error(`point ${i} adds up to ${s}`); } });
+    it(`${d.name}: paws on the ground stay where they are, at a walk, a trot and a run`, () => { const { hd } = load(name); for (const v of [0.8, 1.5, 3, 5, d.speed]) { const h = new Hound(hd), dt = 1 / 120; for (let n = 0; n < 240; n++) h.step(dt, { ...calm, v }); let down = 0, worst = 0; for (let n = 0; n < 600; n++) { const was = h.paws.map((p) => ({ ...p })); h.step(dt, { ...calm, v }); h.paws.forEach((p, k) => { if (p.down && was[k].down && p.z < was[k].z) { down++; worst = Math.max(worst, Math.abs(p.z - was[k].z + v * dt)); expect(Math.abs(p.y)).toBeLessThan(0.002); } }); } expect(down).toBeGreaterThan(100); expect(worst).toBeLessThan(v * dt * 0.08 + 0.001); } });
+    it(`${d.name}: never sinks into the street or comes apart, whatever it is doing`, () => { const { hd, p, J, W } = load(name), h = new Hound(hd), pos = new Float32Array(p.length), out = new Float32Array(p.length), low = (): [number, number, number] => { bend(h.out, p, p, J, W, pos, out); let a = 9, b = -9, r = 0; for (let i = 0; i < pos.length; i += 3) { if (!Number.isFinite(pos[i] + pos[i + 1] + pos[i + 2])) throw new Error('not a number'); a = Math.min(a, pos[i + 1]); b = Math.max(b, pos[i + 1]); r = Math.max(r, Math.hypot(pos[i], pos[i + 2])); } return [a, b, r]; }; for (const o of [calm, { ...calm, sit: 1, pant: 1 }, { ...calm, nod: 1 }, { ...calm, v: 1.5, nod: 0.8 }, { ...calm, v: 4 }, { ...calm, v: d.speed, turn: 3 }, { ...calm, wind: 1, look: -0.9 }]) { for (let n = 0; n < 90; n++) { h.step(1 / 60, o); if (n % 9 === 0) { const [a, b, r] = low(); expect(a).toBeGreaterThan(-0.06); expect(b).toBeLessThan(1.15); expect(r).toBeLessThan(0.95); } } } });
+  }
 });
