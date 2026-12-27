@@ -47,13 +47,13 @@ export class Stage {
   private pace(dt: number): void { if (!this.auto || document.hidden || dt > 0.4 || dt <= 0) return; this.samples.push(dt); if (this.samples.length < 90) return; const m = [...this.samples].sort((a, b) => a - b)[45]; this.samples.length = 0; if (m > 0.031 && this.time > 4) { if (++this.slow >= 2 && this.quality !== 'low') { this.slow = 0; this.setQuality(this.quality === 'high' ? 'medium' : 'low'); this.onQuality(this.quality); } } else this.slow = 0; }
 }
 
-export interface Patch { head?: string; vert?: string; fhead?: string; color?: string; glow?: string; bump?: boolean; key: string }
+export interface Patch { head?: string; vert?: string; fhead?: string; color?: string; glow?: string; bump?: boolean; key: string; /** Runs in the vertex shader once everything is placed. */ last?: string; }
 /** Adds our own touches to a three.js material: the owner's colors, lit windows, wear, and whatever a game passes in. `gBump` tilts the surface, `gGlow` lights it. */
 export function patch<T extends THREE.MeshStandardMaterial>(mat: T, shared: Shared, p: Patch): T {
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, shared);
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vW; varying vec3 vO; uniform float uTime;\n${p.head ?? ''}`).replace('#include <begin_vertex>', `#include <begin_vertex>\nvO = position;\n${p.vert ?? ''}`)
-      .replace('#include <project_vertex>', '#include <project_vertex>\n{ vec4 w4 = vec4(transformed, 1.0);\n#ifdef USE_INSTANCING\n w4 = instanceMatrix * w4;\n#endif\n vW = (modelMatrix * w4).xyz; }');
+      .replace('#include <project_vertex>', '#include <project_vertex>\n{ vec4 w4 = vec4(transformed, 1.0);\n#ifdef USE_INSTANCING\n w4 = instanceMatrix * w4;\n#endif\n vW = (modelMatrix * w4).xyz; }\n' + (p.last ?? ''));
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform sampler2D uNoise, uSlope; uniform float uTime; varying vec3 vW; varying vec3 vO; vec3 gBump = vec3(0.0), gGlow = vec3(0.0); float gRough = -1.0, gMetal = -1.0;\n${(p.head ?? '').replace(/attribute[^;]*;/g, '')}\n${p.fhead ?? ''}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${p.color ?? ''}`).replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nif (gRough >= 0.0) roughnessFactor = gRough;').replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nif (gMetal >= 0.0) metalnessFactor = gMetal;')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${p.bump ? 'normal = normalize(normal - (viewMatrix * vec4(gBump, 0.0)).xyz);' : ''}`).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${p.glow ?? ''}\ntotalEmissiveRadiance += gGlow;`);

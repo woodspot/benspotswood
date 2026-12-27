@@ -1,3 +1,4 @@
+import { existsSync, statSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { dice } from '../gfx/noise';
 import { Bot } from './bot';
@@ -10,6 +11,7 @@ import { room } from './shops';
 import { people } from './folk';
 import { Game, newCareer, rankOf, type Talk } from './game';
 import { Pilot, type Help } from './pilot';
+import { lady, MODELS, OFFICER, role } from './roles';
 import { monthsOff, Stop } from './stop';
 import type { Inputs } from './traffic';
 import { LAMP } from './words';
@@ -113,6 +115,16 @@ describe('the dog', () => {
     const g = crew(40, 0), m = g.tr.me, w = g.tr.walkers.find((q) => q.doing === 'walk' && !q.turn && g.city.edge(q.a, q.b)!.len - q.s > 40)!; expect(w).toBeDefined(); w.keep = true; m.x = w.x + Math.sin(w.h) * 7; m.z = w.z + Math.cos(w.h) * 7; m.h = w.h; m.v = 0; let near = 99, step = 0, x = w.x, z = w.z; for (let n = 0; n < 60 * 12; n++) { g.talk = null; g.tick(1 / 60, still); expect(inside(w, m)).toBe(false); near = Math.min(near, Math.hypot(w.x - m.x, w.z - m.z)); step = Math.max(step, Math.hypot(w.x - x, w.z - z)); x = w.x; z = w.z; } expect(near).toBeLessThan(2); expect(step).toBeLessThan(0.25);
   });
   it('follows a scent to something that never clears the culprit', () => { for (let s = 1; s < 9; s++) { const g = crew(s, s % 3), c = g.c.cases[0], p = g.city.places[c.place], m = g.tr.me; for (const k of c.clues) k.found = k.firm; m.x = p.x; m.z = p.z; g.tr.out(); m.fx = p.x; m.fz = p.z; run(g, 0.5); while (g.talk) g.choose(0); (g as unknown as { track(c: unknown): void }).track(c); let n = 0; while (c.trail !== 2 && n++ < 60 * 200) { m.fx = g.dog!.x; m.fz = g.dog!.z; g.tick(1 / 60, still); while (g.talk && (g.talk as Talk).clue !== 'dog') g.choose(0); } expect(c.trail).toBe(2); expect(c.cleared!.length).toBe(s % 3 === 1 ? 2 : 1); expect(c.cleared).not.toContain(c.culprit); } });
+});
+describe('the people in the street', () => {
+  const file = (m: string, k: string) => `public/harbor/people/${m}${k}`;
+  it('has every picture and shape it asks for', () => { for (const m of MODELS) for (const k of ['.bin', '-big.webp', '-small.webp', '-n.webp', '-m.webp']) { expect(existsSync(file(m, k)), m + k).toBe(true); expect(statSync(file(m, k)).size).toBeGreaterThan(100); } for (const m of ['move-m.bin', 'move-f.bin', 'license.txt']) expect(existsSync(file(m, ''))).toBe(true); });
+  it('gives everybody somebody to play them, with hair the notebook would agree with', () => {
+    // The hair each one really has: 0 black, 1 brown, 2 blond, 3 red, 4 gray.
+    const own: Record<string, number> = { 'business-female-01': 0, 'female-adult-05': 0, 'female-adult-11': 0, 'female-adult-09': 1, 'female-adult-14': 1, 'female-adult-15': 1, 'female-adult-01': 2, 'female-adult-04': 2, 'business-female-02': 2, 'business-male-05': 0, 'male-adult-04': 0, 'male-adult-10': 0, 'male-adult-12': 0, 'medical-male-01': 0, 'male-adult-07': 0, 'business-male-01': 1, 'male-adult-02': 1, 'male-adult-06': 1, 'male-adult-20': 1, 'construction-male-06': 1, 'male-adult-03': 4 }, used = new Set<string>();
+    for (let seed = 1; seed < 12; seed++) for (const p of people(new City(), seed)) { const r = role(p); expect(MODELS).toContain(r.model); expect(r.model).not.toBe(OFFICER); expect(r.model.includes('female')).toBe(lady(p)); if (!r.dyed) expect(own[r.model], `${p.name} ${r.model}`).toBe(p.face.hair); used.add(r.model); }
+    expect(used.size).toBe(MODELS.length - 1);
+  });
 });
 describe('the helicopter', () => {
   it('can be flown, and lands only where there is room', () => { const g = new Game(newCareer(6), 1), H = g.heli, m = g.tr.me; g.c.merit = 400; g.tr.out(); g.takeOff(); const fly = (s: number, gas: number, lift: number) => { for (let k = 0; k < s * 60; k++) { g.tick(1 / 60, { ...still, gas, lift }); g.talk = null; } }; fly(6, 0, 1); expect(H.y).toBeGreaterThan(40); expect(m.air).toBe(true); H.x = 812; H.z = 100; g.land(); expect(m.air).toBe(true); H.x = 1103; H.z = 0; fly(1, 0, 0); g.land(); fly(40, 0, 0); expect(m.air).toBe(false); expect(m.foot).toBe(true); expect(H.mode).toBe('ground'); expect(g.tr.far(H)).toBeLessThan(6); g.toCar(); run(g, 4); expect(m.air).toBe(true); });

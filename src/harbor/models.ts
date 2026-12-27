@@ -42,9 +42,19 @@ export const SCREEN = Object.fromEntries((Object.keys(SHAPES) as CarId[]).map((i
 /** Where the front side window is: how far along the car it runs, and the spot on its sill where a driver leans. */
 const pane = (id: CarId): [number, number] => { const g = SHAPES[id].g; return [Math.max((g[1] + g[2]) / 2 - 0.01, g[2] - 0.95), g[2] + 0.12]; };
 export const SILL = Object.fromEntries((Object.keys(SHAPES) as CarId[]).map((id) => { const s = SHAPES[id], p = pane(id), gap = s.roof - s.belt; return [id, { x: s.wide * 0.385 + 0.01, y: s.belt + Math.max(0, gap - 0.52) * 0.35, z: (p[0] + p[1]) / 2, size: Math.min(1, Math.max(0.86, gap / 0.54)) }]; })) as Record<CarId, { x: number; y: number; z: number; size: number }>;
+/** The front side window's opening, for seeing who is inside: where it ends at the back, at the front along the sill and along the roof, its sill and top, how far out it is, and how much it leans in. */
+export const WINDOW = Object.fromEntries((Object.keys(SHAPES) as CarId[]).map((id) => { const s = SHAPES[id], g = s.g, W = s.wide / 2, top = s.roof - 0.075; return [id, { back: Math.max((g[1] + g[2]) / 2 - 0.005, g[2] - 1.03), low: g[3] - 0.07, high: g[2] - 0.01, sill: s.belt + 0.02, top, x: W * 0.872, lean: (W * 0.095) / (s.roof - s.belt), seat: g[2] - 0.38, roof: s.roof }]; })) as Record<CarId, { back: number; low: number; high: number; sill: number; top: number; x: number; lean: number; seat: number; roof: number }>;
 /** A side window wound down: the dark inside of the car, with the edge of the door below it. */
 function open(m: Maker, id: CarId, from: number, to: number): void { const s = SHAPES[id], x = s.wide * 0.385; m.box(x + 0.012, s.belt - 0.03, (from + to) / 2, 0.03, 0.035, to - from, DARK); }
 export const CAR_MODELS: Record<string, (m: Maker) => void> = { wiper: (m) => { m.rod([0, 0, 0.012], [0, 0.55, 0.022], 0.009, BLACK, 5); m.box(0, 0.36, 0.012, 0.012, 0.62, 0.02, BLACK); }, ...Object.fromEntries((Object.keys(SHAPES) as CarId[]).map((id) => [`${id}-open`, (m: Maker) => open(m, id, ...pane(id))])), 'police-open': (m) => open(m, 'sedan', -0.9, -0.33), ...Object.fromEntries((Object.keys(SHAPES) as CarId[]).map((id) => [id, (m: Maker) => car(m, id)])), police: (m) => car(m, 'sedan', true) };
+
+/** What people hold. The wrist is at 0, 0, 0 and the fingers point along x. */
+export const HELD: Record<string, (m: Maker) => void> = {
+  cell(m) { m.box(0, -0.075, 0, 0.074, 0.15, 0.009, BLACK); m.box(0, -0.068, 0.005, 0.066, 0.136, 0.002, k(0x9fc4e8, 0.2, 0, { glow: 0.5 })); },
+  pad(m) { m.box(0, 0, 0, 0.1, 0.012, 0.15, k(0x22252b, 0.7)); m.box(0, 0.012, 0, 0.094, 0.005, 0.142, k(0xf2eedf, 0.9)); for (let n = 0; n < 6; n++) m.box(0, 0.0172, -0.05 + n * 0.017, 0.07, 0.0006, 0.0022, k(0x3a4458, 0.9)); },
+  pen(m) { m.rod([0, -0.05, 0], [0, 0.08, 0], 0.0045, BLACK, 6); },
+  brolly(m) { const R = 0.62, up = (s: number, l: Look, y: number) => { const g = new THREE.SphereGeometry(1, 8, 5, 0, Math.PI * 2, 0, 1.05); g.scale(s * R / Math.sin(1.05), R / Math.sin(1.05) * 0.72, R / Math.sin(1.05)); m.add(g, l, 0, y, 0); }; up(1, k(0xffffff, 0.8, 0, { a: 1 }), 0.33); up(-1, k(0x707070, 0.9, 0, { a: 1 }), 0.325); m.rod([0, -0.1, 0], [0, 0.96, 0], 0.008, k(0x9aa0a6, 0.3, 0.8), 6); m.rod([0, -0.14, 0], [0, -0.02, 0], 0.015, BLACK, 7); },
+};
 
 // ── Things in the street ─────────────────────────────────────────
 const leaf = (o: Partial<Look> = {}): Look => k(0xffffff, 0.95, 0, { b: 1, ...o });
