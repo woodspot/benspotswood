@@ -56,6 +56,8 @@ export class Scene {
   private saved(): Quality { try { const q = localStorage.getItem('harbor.look'); if (q === 'low' || q === 'medium' || q === 'high') { this.stage.auto = false; return q; } } catch { /* private mode */ } return matchMedia('(pointer: coarse)').matches ? 'medium' : 'high'; }
   setQuality(q: Quality): void { this.stage.auto = false; try { localStorage.setItem('harbor.look', q); } catch { /* private mode */ } this.stage.setQuality(q); this.last.x = 1e9; }
   private cast!: Cast; private held: Record<string, Flock> = {}; private grip = new THREE.Matrix4();
+  /** How the people are being drawn, for the settings page. */
+  get people(): string { const c = this.cast; return c.state === 'wait' ? 'Still loading' : c.state === 'bad' ? `Simple figures: this device cannot show the detailed ones (code ${c.tries}-${c.seen})` : c.tries ? `Detailed (code ${c.tries}-${c.seen})` : 'Detailed'; }
   /** A photograph of somebody, once their model has loaded. */
   portrait = (p: Person, mood = ''): string | null => { const r = role(p); return this.cast.portrait(`${p.id} ${p.name} ${p.face.coat} ${p.face.hair}`, r.model, hex(COATS[p.face.coat][1]), DYE[p.face.hair], r.dyed, mood); };
   /** What a real person does with themselves, from what the game says they are up to. */
@@ -109,7 +111,7 @@ export class Scene {
 
   // ── Every frame ────────────────────────────────────────────────
   draw(dt: number): void {
-    const g = this.g, t = g.tr, st = this.stage; this.weather(dt); this.camera(dt); this.scenery(); this.movers(dt); this.partners(dt); this.lights(); this.bits(dt); this.smoke.step(dt, st.px); this.glow.step(dt, st.px); this.reflect(); const L = st.lens.uniforms, wetLens = g.sh.weather === 'rain' && this.view !== 'title' && !CALMER ? (g.talk ? 0.35 : 1) : 0; L.uDrops.value += (wetLens - L.uDrops.value) * Math.min(1, dt * 1.5); st.draw(dt); void t;
+    const g = this.g, t = g.tr, st = this.stage; this.weather(dt); this.camera(dt); this.scenery(); this.movers(dt); this.partners(dt); this.lights(); this.bits(dt); this.smoke.step(dt, st.px); this.glow.step(dt, st.px); this.reflect(); const L = st.lens.uniforms, wetLens = g.sh.weather === 'rain' && this.view !== 'title' && !CALMER ? (g.talk ? 0.35 : 1) : 0; L.uDrops.value += (wetLens - L.uDrops.value) * Math.min(1, dt * 1.5); st.draw(dt); this.cast.check(st.scene, st.quality === 'high' ? 4 : st.quality === 'medium' ? 2 : 0); void t;
   }
   private weather(dt: number): void {
     const g = this.g, st = this.stage, h = this.view === 'title' ? 21.3 : g.hour, wx = this.view === 'title' ? 'rain' : g.sh.weather, f = clamp((h > 12 ? 19.6 - h : h - 5.6) / 1.9, -0.25, 1), day = smooth(-0.2, 0.75, f), dusk = smooth(-0.25, 0.1, f) * smooth(0.95, 0.2, f), dull = wx === 'clear' ? 0 : wx === 'cloud' ? 0.6 : 1; this.night = 1 - smooth(-0.1, 0.55, f - dull * 0.12); this.wet += ((wx === 'rain' ? 1 : wx === 'fog' ? 0.35 : 0) - this.wet) * (this.fresh ? Math.min(1, dt * 0.4) : 1);
