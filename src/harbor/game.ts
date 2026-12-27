@@ -9,6 +9,8 @@ import { Stop, type Papers } from './stop';
 import { Dog, scent } from './dog';
 import { Chauffeur, type Wheel } from './chauffeur';
 import { Heli } from './heli';
+import { Rescue } from './rescue';
+import type { RescueCareer } from './aid';
 import { PAD as PADDOCK } from './outskirts';
 import { STEP, Traffic, type Car, type Inputs, type Walker } from './traffic';
 import { CASES, HEADLINES, LAMP, TIPS } from './words';
@@ -17,38 +19,40 @@ import { WEAK } from './wreck';
 export interface Opt { label: string; note: string; off?: string; kind?: 'good' | 'bad' | 'go'; tick?: boolean; go: () => Talk | null }
 export interface Talk { who?: Person; title: string; /** What the conversation concerns, such as a case. */ about?: string; text: string; papers?: Papers; facts?: string[]; clue?: string; opts: Opt[] }
 export interface Item { x: number; z: number; kind: string; name: string; tag: string; look: () => Talk | null; done: boolean; a: number }
-export interface Mark { x: number; z: number; kind: 'call' | 'case' | 'person' | 'lamp' | 'way' | 'car' | 'search' | 'base'; name: string; r?: number }
+export interface Mark { x: number; z: number; kind: 'call' | 'case' | 'person' | 'lamp' | 'way' | 'car' | 'search' | 'base' | 'water'; name: string; r?: number }
 export interface Bolo { plate: string; car: string; why: string; who: number; until: number }
-export interface Career { v: 1; seed: number; merit: number; trust: number[]; day: number; perks: PerkId[]; owed: number; cases: Case[]; lamp: Lamp; patch: Record<number, unknown[]>; stats: { stops: number; tickets: number; arrests: number; chases: number; caught: number; calls: number; solved: number; wrong: number }; next: number; bolos: Bolo[]; slipped: number; rank: number; /** Which dog, and how well you know each other. */ dog?: { kind: number; bond: number } }
+export interface Career { v: 1; seed: number; merit: number; trust: number[]; day: number; perks: PerkId[]; owed: number; cases: Case[]; lamp: Lamp; patch: Record<number, unknown[]>; stats: { stops: number; tickets: number; arrests: number; chases: number; caught: number; calls: number; solved: number; wrong: number }; next: number; bolos: Bolo[]; slipped: number; rank: number; /** Which dog, and how well you know each other. */ dog?: { kind: number; bond: number }; /** The other job, once it has been tried. */ rescue?: RescueCareer }
 export interface Shift { kind: number; weather: Weather; mins: number; log: { text: string; n: number }[]; missed: string[]; merit: number; over: boolean; nextCall: number; nextTip: number }
 export interface Chase { car: Car | null; runner: Walker | null; danger: number; t: number; blocks: number; units: number; told: boolean; lost: number; /** Calls for air support left, and seconds the light or the dog has held them. */ sky: number; held: number }
 export interface Prompt { label: string; note: string; off: string; go: () => void }
 export interface Report { lines: { text: string; n: number }[]; missed: string[]; court: string[]; merit: number; rank: string; up: boolean; head: string; trust: number[]; perk: boolean }
 
 export function newCareer(seed: number): Career { return { v: 1, seed, merit: 0, trust: DISTRICTS.map(() => 50), day: 1, perks: [], owed: 0, cases: [], lamp: makeLamp(dice(seed ^ 0x5bd1)), patch: {}, stats: { stops: 0, tickets: 0, arrests: 0, chases: 0, caught: 0, calls: 0, solved: 0, wrong: 0 }, next: 1, bolos: [], slipped: -1, rank: 0 }; }
+export type JobId = 'police' | 'fire';
 export const rankOf = (m: number) => RANKS.reduce((b, [, n], k) => (m >= n ? k : b), 0);
 const TOWN = new City();
 
 export class Game {
   city = TOWN.fresh(); r: Rand; folk: Person[]; tr!: Traffic; sh: Shift; talk: Talk | null = null; radio: { text: string; kind: string; t: number }[] = []; target: Car | null = null; stop: Stop | null = null; calls: Call[] = []; items: Item[] = []; chase: Chase | null = null; way: { x: number; z: number; name: string } | null = null; fx: string[] = []; now = 0; private owe = 0; private every = 0; private walkT = 0; private walkD = 1e9; private tried = 0; pops: { text: string; n: number }[] = [];
   dog: Dog | null = null; heli: Heli; /** A car being watched from the air until a unit reaches it. */ guided: { c: Car; t: number; done: number } | null = null; private still = 0;
-  auto: Chauffeur; /** Pulling a car over also drives in behind it. */ park = false; /** On helicopter patrol: getting back in means the helicopter. */ wing = false; private ask: { x: number; z: number; name: string; t: number } | null = null;
-  constructor(public c: Career, kind = 0, r?: Rand) {
-    while (c.trust.length < DISTRICTS.length) c.trust.push(50); this.r = r ?? dice((c.seed ^ (c.day * 7919 + kind * 131)) >>> 0); this.folk = people(this.city, c.seed); for (const k in c.patch) this.unpack(+k, c.patch[k]);
-    const wr = this.r(), weather: Weather = wr < 0.42 ? 'clear' : wr < 0.6 ? 'cloud' : wr < 0.88 ? 'rain' : 'fog'; this.sh = { kind, weather: c.day === 1 ? 'clear' : weather, mins: 0, log: [], missed: [], merit: 0, over: false, nextCall: 0.7 * 60, nextTip: 200 };
-    this.tr = new Traffic(this.city, this.r); this.tr.weather = this.sh.weather; this.gear(); this.auto = new Chauffeur(this.tr); this.heli = new Heli(this.city, this.tr); if (c.dog) this.dog = new Dog(c.dog.kind, this.tr, c.dog); for (const q of c.cases) if (q.trail === 1) q.trail = 0; for (const p of this.folk) if (p.jailed && p.jailed <= c.day) p.jailed = 0;
+  auto: Chauffeur; /** Pulling a car over also drives in behind it. */ park = false; /** On helicopter patrol: getting back in means the helicopter. */ wing = false; private ask: { x: number; z: number; name: string; t: number } | null = null; /** Fire & Rescue, when that is the job for this shift. */ rescue: Rescue | null = null;
+  constructor(public c: Career, kind = 0, r?: Rand, job: JobId = 'police') {
+    const fire = job === 'fire', day = fire ? c.rescue?.day ?? 1 : c.day;
+    while (c.trust.length < DISTRICTS.length) c.trust.push(50); this.r = r ?? dice((c.seed ^ (day * 7919 + kind * 131 + (fire ? 50021 : 0))) >>> 0); this.folk = people(this.city, c.seed); for (const k in c.patch) this.unpack(+k, c.patch[k]);
+    const wr = this.r(), weather: Weather = wr < 0.42 ? 'clear' : wr < 0.6 ? 'cloud' : wr < 0.88 ? 'rain' : 'fog'; this.sh = { kind, weather: day === 1 ? 'clear' : weather, mins: 0, log: [], missed: [], merit: 0, over: false, nextCall: 0.7 * 60, nextTip: 200 };
+    this.tr = new Traffic(this.city, this.r); this.tr.weather = this.sh.weather; this.gear(); this.auto = new Chauffeur(this.tr); this.heli = new Heli(this.city, this.tr); if (fire) { this.rescue = new Rescue(this); for (let k = 0; k < 40; k++) this.populate(true); this.say('Dispatch: "Engine Nine, you are in service. Stay close to the radio."'); return; } if (c.dog) this.dog = new Dog(c.dog.kind, this.tr, c.dog); for (const q of c.cases) if (q.trail === 1) q.trail = 0; for (const p of this.folk) if (p.jailed && p.jailed <= c.day) p.jailed = 0;
     c.bolos = c.bolos.filter((b) => b.until >= c.day); c.cases = c.cases.filter((q) => q.state === 'open' || q.day > c.day - 8); for (const q of c.cases) if (q.state === 'open' && q.day < c.day - 6) q.state = 'cold';
     if (c.slipped >= 0 && !this.folk[c.slipped].jailed) { this.newCase(c.slipped, 'burglary'); c.slipped = -1; } if (c.cases.filter((q) => q.state === 'open').length < (c.merit >= RANKS[5][1] ? 3 : 2) && (c.day > 1 || !c.cases.length)) this.newCase(); if (c.day > 1 && c.bolos.length < 2) this.theft(); for (let k = 0; k < 40; k++) this.populate(true); this.setItems();
     this.say(`Dispatch: "${SHIFTS[kind].name} on the air. ${c.cases.some((q) => q.state === 'open' && !q.seen) ? 'There is a scene waiting for you on the map.' : 'Quiet so far.'} Drive safely out there."`);
   }
   get hour(): number { return (SHIFTS[this.sh.kind].from + this.sh.mins / 60) % 24; }
   has(p: PerkId): boolean { return this.c.perks.includes(p); }
-  gear(): void { const t = this.tr; t.quick = this.has('engine') ? 1.22 : 1; t.grip = this.has('tires') ? 1 : 0; t.bar = this.has('bumper') ? 0.5 : 1; t.legs = this.has('boots') ? 1.6 : 1; }
+  gear(): void { if (this.rescue) return; const t = this.tr; t.quick = this.has('engine') ? 1.22 : 1; t.grip = this.has('tires') ? 1 : 0; t.bar = this.has('bumper') ? 0.5 : 1; t.legs = this.has('boots') ? 1.6 : 1; }
   minutes(n: number): void { this.sh.mins += n; }
   say(text: string, kind = ''): void { this.radio.unshift({ text, kind, t: this.now }); if (this.radio.length > 40) this.radio.pop(); }
   /** One scrape counts once, and a shift of clumsy driving can only cost so much. */
   private bumped = 0; private broke = 0; private dents = 0; /** Counts down after the car has been driving itself. Whatever it hits is not held against the player. */ private grace = 0;
-  award(n: number, text: string): void { n = Math.round(n); this.c.merit = Math.max(0, this.c.merit + n); this.sh.merit += n; this.sh.log.push({ text, n }); this.pops.push({ text, n }); this.fx.push(n > 0 ? 'good' : 'bad'); }
+  award(n: number, text: string): void { n = Math.round(n); const c = this.rescue?.c ?? this.c; c.merit = Math.max(0, c.merit + n); this.sh.merit += n; this.sh.log.push({ text, n }); this.pops.push({ text, n }); this.fx.push(n > 0 ? 'good' : 'bad'); }
   trust(n: number, at?: { x: number; z: number }): void { const p = at ?? this.tr.here, d = this.city.district(p.x, p.z); this.c.trust[d] = clamp(this.c.trust[d] + n * (n > 0 && this.has('friends') ? 1.6 : 1), 0, 100); }
   complain(text: string, n: number): void { this.award(-n, text); this.trust(-2); }
   miss(text: string): void { this.sh.missed.push(text); }
@@ -74,10 +78,10 @@ export class Game {
   // ── One frame ──────────────────────────────────────────────────
   tick(dt: number, i: Inputs): void {
     this.grace = this.auto.on ? 2.5 : Math.max(0, this.grace - dt); this.tr.easy = this.grace > 0;
-    if (this.talk) this.dog?.tick(dt); if (this.talk || this.sh.over) return; this.owe = Math.min(this.owe + dt, 0.1); while (this.owe >= STEP) { this.owe -= STEP; this.now += STEP; this.tr.hour = this.hour; this.tr.step(STEP, i); this.sh.mins += STEP / MINUTE; this.wings(STEP, i); this.dog?.tick(STEP); this.watch(STEP); if (this.talk) break; } this.bangs();
-    if ((this.every -= dt) <= 0) { this.every = 0.4; this.populate(); this.actors(); this.pace(); } for (const c of [...this.calls]) callTick(this, c, dt);
+    if (this.talk) this.dog?.tick(dt); if (this.talk || this.sh.over) return; this.owe = Math.min(this.owe + dt, 0.1); while (this.owe >= STEP) { this.owe -= STEP; this.now += STEP; this.tr.hour = this.hour; this.tr.step(STEP, i); this.sh.mins += STEP / MINUTE; this.wings(STEP, i); this.dog?.tick(STEP); if (this.rescue) this.rescue.tick(STEP, i); else this.watch(STEP); if (this.talk) break; } this.bangs();
+    if ((this.every -= dt) <= 0) { this.every = 0.4; this.populate(); if (!this.rescue) { this.actors(); this.pace(); } } for (const c of [...this.calls]) callTick(this, c, dt);
     const m = this.tr.me; this.ride(dt, i); this.still = m.foot && m.fv < 0.2 ? this.still + dt : 0; if (this.dog && this.dog.mode === 'trail' && this.dog.far > 5) { this.dog.heel(); this.say(`${this.dog.name} has lost the trail, and comes back looking offended.`); } if (this.dog?.mode !== 'trail') for (const c of this.c.cases) if (c.trail === 1) c.trail = 0; if (m.walkTo) { const w = m.walkTo, d = Math.hypot(w.x - m.fx, w.z - m.fz); if (d < this.walkD - 0.25) { this.walkD = d; this.walkT = 0; } else this.walkT += dt; if (this.walkT > (d < 5 ? 1.2 : 4)) { m.walkTo = null; this.walkT = 0; this.walkD = 1e9; if (d < 40) { if (d > 5) { const o = { x: w.x, z: w.z }; this.city.bump(o, 0.4); this.tr.clear(o, 0.42); m.fx = o.x; m.fz = o.z; } m.fv = 0; w.then(); } } } else { this.walkT = 0; this.walkD = 1e9; }
-    const late = this.sh.mins - SHIFT_HOURS * 60; if (late >= 0 && !this.talk && ((!this.chase && !this.stop) || late > 60)) this.sh.over = true;
+    const late = this.sh.mins - SHIFT_HOURS * 60; if (late >= 0 && !this.talk && ((!this.chase && !this.stop && !this.rescue?.busy) || late > 60)) this.sh.over = true;
   }
   /** Notice things about the car in front, and follow stops and chases. */
   private watch(dt: number): void {
@@ -97,7 +101,7 @@ export class Game {
   private lose(text: string): void { const h = this.chase!; this.say(text, 'bad'); const p = h.car?.who ?? h.runner?.who; if (h.car) { h.car.doing = 'go'; h.car.keep = false; h.car.ran = -1; h.car.goal = 0; h.car.path = []; h.car.lane = 2; h.car.tag = ''; } if (p && h.runner?.kind !== 'goat') { p.wanted = p.wanted || 'running from the police'; if (h.car && !this.c.bolos.some((b) => b.plate === h.car!.ride.plate)) this.c.bolos.push({ plate: h.car.ride.plate, car: carName(h.car.ride), why: h.car.stolen ? 'stolen' : p.wanted, who: p.id, until: this.c.day + 3 }); } this.endChase(); for (const k of this.calls) if (k.state === 'there' && (k.type === 'prowler' || k.type === 'getaway')) k.state = 'failed'; }
   private bangs(): void {
     const t = this.tr; for (const b of t.bangs) { this.fx.push(b.what === 'walker' ? 'yell' : b.what === 'spikes' ? 'spikes' : b.hard > 6 ? 'crash' : 'bump'); if (b.what === 'other' || b.what === 'air') continue; if (b.what === 'spikes') this.say('The spikes got them. All four tires!', 'hot'); if (this.grace > 0 && !this.chase) continue; if (b.what === 'walker') { if (this.chase) this.chase.danger += 11; this.award(-4, 'Nearly hit somebody'); this.trust(-2, b); } else if (b.what === 'car' && b.hard > 3) { if (this.chase) this.chase.danger += b.hard * 1.8; else if (b.fault !== false && this.sh.mins > this.bumped) { this.bumped = this.sh.mins + 3; const n = Math.min(12, 2 + Math.round(b.hard * 0.7), 40 - this.dents); if (n > 0) { this.dents += n; this.award(-n, 'Hit another car'); this.trust(-1.5, b); } } } else if (b.what === 'prop') { const W = WEAK[b.kind ?? '']; if (this.chase) this.chase.danger += 1.5; else if (W?.cost && this.dents < 40 && this.now > this.broke) { this.broke = this.now + 2.5; this.dents += W.cost; this.award(-W.cost, `Knocked over ${W.name}`); if (b.kind === 'hydrant') this.say('Dispatch: "We are getting calls about a fountain."'); } } else if (b.what === 'wall' && b.hard > 5) { if (this.chase) this.chase.danger += b.hard * 0.4; } } t.bangs.length = 0;
-    if (t.me.hurt >= 1) { t.me.hurt = 0.25; this.minutes(25); this.award(-10, 'Wrecked the patrol car'); this.say('Dispatch: "That is coming out of the coffee fund." The tow truck takes a while.', 'bad'); if (this.chase?.car) this.lose('By the time you have a car again, they are long gone.'); }
+    if (t.me.hurt >= 1) { t.me.hurt = 0.25; this.minutes(25); this.award(-10, `Wrecked the ${this.rescue ? (this.rescue.rig === 'engine' ? 'fire engine' : 'ambulance') : 'patrol car'}`); this.say('Dispatch: "That is coming out of the coffee fund." The tow truck takes a while.', 'bad'); if (this.chase?.car) this.lose('By the time you have a car again, they are long gone.'); }
   }
   startChase(c: Car, text: string): void { this.auto.stop(); this.ask = null; this.endStop(true); this.tr.run(c); c.tag = c.tag || ''; this.c.stats.chases++; this.chase = { car: c, runner: null, danger: 0, t: 0, blocks: this.has('spikes') ? 2 : 1, units: 1, told: false, lost: 0, sky: 1, held: 0 }; this.say(text, 'hot'); this.tr.me.lights = this.tr.me.siren = !this.tr.me.foot && !this.tr.me.air; if (this.tr.me.air) this.backup(); this.fx.push('chase'); }
   footChase(w: Walker, text: string): void { this.auto.stop(); this.ask = null; this.tr.bolt(w); if (w.kind !== 'goat') this.c.stats.chases++; this.chase = { car: null, runner: w, danger: 0, t: 0, blocks: 0, units: 0, told: true, lost: 0, sky: 1, held: 0 }; this.say(text, 'hot'); this.fx.push('run'); }
@@ -130,7 +134,7 @@ export class Game {
   sky(): boolean { const h = this.chase; if (!h || h.sky < 1 || this.tr.me.air || this.heli.mode === 'help') return false; if (this.heli.broken) { this.say('Dispatch: "Air One is still in the shop."'); return false; } h.sky--; this.heli.help(); this.say('Dispatch: "Air One is on its way. We will keep a light on them."', 'hot'); this.fx.push('radio'); return true; }
   /** The helicopter has come down in pieces, with the officer in one. */
   private down(): void { this.auto.stop(); this.ask = null; this.wing = false; this.award(-15, 'Crashed the helicopter'); this.trust(-2); this.say('You climb out of what is left of Air One, in one piece. A unit drops your car off. The helicopter will be in the shop for a while.', 'bad'); if (this.chase) this.lose('By the time you are on your feet, they are long gone.'); if (this.guided) this.leave(); if (this.dog) this.dog.mode = 'car'; this.minutes(10); this.curbside(); const m = this.tr.me, H = this.heli, s = Math.sin(m.h), k = Math.cos(m.h); for (const d of [12, -12, 18, -18]) { if (Math.hypot(m.x - H.x, m.z - H.z) > 10 && Math.hypot(m.x - m.fx, m.z - m.fz) > 4) break; m.x += s * d; m.z += k * d; } }
-  canFly(): boolean { return this.c.merit >= RANKS[1][1] || this.c.rank > 0; }
+  canFly(): boolean { return !this.rescue && ( this.c.merit >= RANKS[1][1] || this.c.rank > 0); }
   takeOff(): void { this.wing = true; if (this.stop) this.endStop(); this.dog?.heel(); this.heli.take(); this.fx.push('door'); this.say('"Air One, you are clear. Mind the cranes."'); }
   land(): void { const why = this.heli.mode === 'mine' ? this.heli.land() : ''; if (why) this.say(why, 'bad'); }
   private wings(dt: number, i: Inputs): void {
@@ -153,24 +157,24 @@ export class Game {
 
   // ── Being driven ───────────────────────────────────────────────
   /** Take the officer to a place: by car, or through the air on helicopter patrol. On foot, they get in first. */
-  drive(x: number, z: number, name: string): boolean { if (this.chase || this.talk) return false; if (this.stop && !this.stop.done) { this.say('Finish this stop first.'); return false; } if (this.tr.me.foot) { this.ask = { x, z, name, t: 0 }; if (!this.tr.me.walkTo) this.toCar(); } else this.auto.to(x, z, name); return true; }
+  drive(x: number, z: number, name: string): boolean { if (this.chase || this.talk || this.rescue?.task) return false; this.rescue?.ready(x, z); if (this.stop && !this.stop.done) { this.say('Finish this stop first.'); return false; } if (this.tr.me.foot) { this.ask = { x, z, name, t: 0 }; if (!this.tr.me.walkTo) this.toCar(); } else this.auto.to(x, z, name, this.rescue?.short(x, z)); return true; }
   private ride(dt: number, i: Inputs): void {
-    const a = this.ask, m = this.tr.me; if (!a) return; if (m.foot && Math.hypot(i.mx, i.mz) > 0.35) { this.ask = null; return; } if (!m.foot) { this.ask = null; this.auto.to(a.x, a.z, a.name); } else if (!m.walkTo && (a.t += dt) > 0.6) { a.t = 0; this.toCar(); }
+    const a = this.ask, m = this.tr.me; if (!a) return; if (m.foot && Math.hypot(i.mx, i.mz) > 0.35) { this.ask = null; return; } if (!m.foot) { this.ask = null; this.auto.to(a.x, a.z, a.name, this.rescue?.short(a.x, a.z)); } else if (!m.walkTo && (a.t += dt) > 0.6) { a.t = 0; this.toCar(); }
   }
   /** What the car should do now if it is driving itself, or nothing if the player has the wheel. */
   steer(hand: number, gas: number, dt: number): Wheel | null {
     const a = this.auto, m = this.tr.me; if (!a.on) return null; if (m.foot || this.chase) { a.stop(); return null; } const name = a.name, lead = a.following; let w: Wheel | null = null; if (!a.taken(hand, gas, dt)) w = m.air ? a.fly(this.heli) : a.tick(dt);
-    if (!a.on) { if (a.end === 'there') { if (!lead && !m.air) m.siren = m.lights = false; this.say(lead ? 'You stop behind them. Get out and walk up to the window.' : `You have arrived: ${name}.`); } else if (a.end === 'stuck') this.say('There is no way through from here. You have the wheel.', 'bad'); else if (a.end === 'you') this.say('You have the wheel.'); } return w;
+    if (!a.on) { if (a.end === 'there') { if (!lead && !m.air) { m.siren = false; m.lights = !!this.rescue?.job; } this.say(lead ? 'You stop behind them. Get out and walk up to the window.' : `You have arrived: ${name}.`); } else if (a.end === 'stuck') this.say('There is no way through from here. You have the wheel.', 'bad'); else if (a.end === 'you') this.say('You have the wheel.'); } return w;
   }
   /** Change between the patrol car and the helicopter in the middle of a shift. */
-  swap(): void { if (this.chase || this.guided || (this.stop && !this.stop.done)) return; this.auto.stop(); this.ask = null; const m = this.tr.me; if (this.heli.mode === 'crash') return; if (!m.air && !this.wing) { if (!this.canFly()) return; if (this.heli.broken) { this.say('Dispatch: "Air One is still in the shop. Give them a few minutes."', 'bad'); return; } if (!m.foot) this.tr.out(); this.lift(); return; } if (m.air) { m.fx = m.ax; m.fz = m.az; m.air = false; m.foot = true; this.heli.mode = 'home'; } else if (this.heli.mode === 'ground') this.heli.mode = 'home'; this.wing = false; this.curbside(); m.foot = false; m.walkTo = null; this.minutes(6); this.say('Air One sets you down beside your car.'); this.fx.push('door'); }
+  swap(): void { if (this.rescue) { this.auto.stop(); this.rescue.swap(); return; } if (this.chase || this.guided || (this.stop && !this.stop.done)) return; this.auto.stop(); this.ask = null; const m = this.tr.me; if (this.heli.mode === 'crash') return; if (!m.air && !this.wing) { if (!this.canFly()) return; if (this.heli.broken) { this.say('Dispatch: "Air One is still in the shop. Give them a few minutes."', 'bad'); return; } if (!m.foot) this.tr.out(); this.lift(); return; } if (m.air) { m.fx = m.ax; m.fz = m.az; m.air = false; m.foot = true; this.heli.mode = 'home'; } else if (this.heli.mode === 'ground') this.heli.mode = 'home'; this.wing = false; this.curbside(); m.foot = false; m.walkTo = null; this.minutes(6); this.say('Air One sets you down beside your car.'); this.fx.push('door'); }
   /** The helicopter comes to wherever the officer is, and they climb in. */
   private lift(): void { const H = this.heli, m = this.tr.me; if (H.mode !== 'pad' || this.tr.far(this.city.places[0]) > 60) { H.x = m.fx; H.z = m.fz; H.y = Math.max(16, H.roof(m.fx, m.fz) + 8); H.h = m.fh; H.spin = 1; this.minutes(4); } this.takeOff(); }
   /** Walk over to something, getting out of the car first if need be. */
   walkTo(x: number, z: number, then: () => void): void { const m = this.tr.me; if (!m.foot) this.tr.out(); this.walkT = 0; this.walkD = 1e9; m.walkTo = { x, z, then }; }
   toCar(): void { const m = this.tr.me; if (m.air) { this.land(); return; } if (!m.foot) { if (Math.abs(m.v) < 4) { this.tr.out(); this.fx.push('door'); } return; } if (this.tr.in()) { this.wing = false; this.fx.push('door'); return; } const H = this.heli; if (this.wing) { if (H.mode === 'ground' && this.tr.far(H) < 90) this.walkTo(H.x + Math.cos(H.h) * 2.6, H.z - Math.sin(H.h) * 2.6, () => this.takeOff()); else this.lift(); return; } if (Math.hypot(m.x - m.fx, m.z - m.fz) < 90) { const w = this.tr.window(m); this.walkTo(w.x, w.z, () => { this.tr.in(); this.fx.push('door'); }); } else this.fetch(); }
   /** Bring the patrol car round, when it has been left far away. */
-  fetch(): void { const m = this.tr.me; if (!m.foot || Math.hypot(m.x - m.fx, m.z - m.fz) < 60) return; this.curbside(); this.minutes(6); this.say('A passing unit brings your car round.'); }
+  fetch(): void { const m = this.tr.me; if (!m.foot || Math.hypot(m.x - m.fx, m.z - m.fz) < 60) return; this.curbside(); this.minutes(this.rescue ? 2 : 6); this.say(this.rescue ? `Your crew brings the ${this.rescue.rig === 'engine' ? 'engine' : 'ambulance'} round.` : 'A passing unit brings your car round.'); }
   /** Put the patrol car at the nearest curb. */
   private curbside(): void { const m = this.tr.me, c = this.city.curb(m.fx, m.fz), A = this.city.nodes[c.a], B = this.city.nodes[c.b], dx = Math.sign(B.x - A.x), dz = Math.sign(B.z - A.z), s = clamp(c.s, 14, Math.max(14, this.city.edge(c.a, c.b)!.len - 14)); m.x = A.x + dx * s - dz * 2; m.z = A.z + dz * s + dx * 2; m.h = Math.atan2(dx, dz); m.v = m.vx = m.vz = 0; }
   /** Somewhere on a street within reach, looking farther out if it is crowded. */
@@ -179,6 +183,7 @@ export class Game {
   choose(k: number): void { const o = this.talk?.opts[k]; if (!o || o.off) return; this.talk = null; const t = o.go(); if (t) this.talk = t; }
   close(): void { this.talk = null; }
   prompt(): Prompt | null {
+    if (this.rescue) return this.rescue.prompt();
     const D = this.dog, H = this.heli; if (this.tr.me.air) { const p = this.tr.here; return H.mode === 'mine' && !this.chase && !this.guided && this.marks().some((k) => k.kind !== 'way' && k.kind !== 'person' && Math.hypot(k.x - p.x, k.z - p.z) < 45) ? { label: 'Land here', note: '', off: '', go: () => this.land() } : null; }
     const t = this.tr, m = t.me, h = t.here, slow = m.foot || Math.abs(m.v) < 3.2, off = slow ? '' : 'Stop the car first', l: { d: number; p: Prompt }[] = [], add = (x: number, z: number, max: number, label: string, note: string, go: () => void, near = 0) => { const d = Math.hypot(x - h.x, z - h.z); if (d < max) l.push({ d: d - near, p: { label, note, off, go } }); };
     const s = this.stop; if (s && !s.done && s.c.doing === 'halt') { const w = t.window(s.c); add(w.x, w.z, 34, 'Walk up to the window', carName(s.c.ride), () => this.walkTo(w.x, w.z, () => { m.fh = s.c.h - Math.PI / 2; if (!s.done) this.open(s.open()); }), 40); }
@@ -204,6 +209,7 @@ export class Game {
   // ── Cases in the street ────────────────────────────────────────
   private front(p: { x: number; z: number; front: number }, along: number, out = 0): { x: number; z: number } { const o = [[0, -1], [1, 0], [0, 1], [-1, 0]][p.front]; return { x: p.x + o[0] * out + (o[0] ? 0 : along), z: p.z + o[1] * out + (o[1] ? 0 : along) }; }
   setItems(): void {
+    if (this.rescue) return;
     this.items = this.items.filter((i) => i.tag.startsWith('call')); for (const c of this.c.cases) if (c.state === 'open') { const p = this.city.places[c.place]; c.clues.filter((k) => k.firm).forEach((k, n) => { if (k.found) return; const q = this.front(p, (n - 2) * 3.4 + (n > 2 ? 1 : 0), n % 2 ? 0.9 : -0.8); this.items.push({ ...q, kind: k.key, name: k.from, tag: `case:${c.id}`, a: [Math.PI, Math.PI / 2, 0, -Math.PI / 2][p.front], done: false, look: () => this.lookAt(c, k) }); }); }
     const l = this.c.lamp; if (!l.done && l.strikes > l.found.length) { const n = l.found.length, q = this.lampSpot(n); this.items.push({ ...q, kind: 'lamp', name: 'the brass lamp', tag: 'lamp', a: Math.PI, done: false, look: () => this.lampScene(n) }); }
   }
@@ -249,6 +255,7 @@ export class Game {
     if (s.mins > s.nextCall && busy < 2 && !this.chase && !this.stop && s.mins < SHIFT_HOURS * 60 - 30) { s.nextCall = s.mins + 44 + this.r() * 30; const l = this.c.lamp; if (!l.done && l.strikes < 5 && l.strikes === l.found.length && this.c.day >= l.next && !this.tried) { this.tried = 1; l.strikes++; l.next = this.c.day + 1; this.setItems(); const q = LAMP.strikes[l.strikes - 1]; this.say(`Dispatch: "You will want to see this one yourself. ${l.strikes === 5 ? 'Somebody has lit the old lighthouse.' : `Somebody has left a lamp at ${lampPlace(l.strikes - 1, this.city).name}.`}"`, 'lamp'); this.fx.push('lamp'); if (!q) return; return; } const k = makeCall(this); if (k) { this.calls.push(k); this.say(`Dispatch: "${k.radio}"`, 'call'); this.fx.push('call'); } }
   }
   marks(): Mark[] {
+    if (this.rescue) return this.rescue.marks();
     const o: Mark[] = []; for (const k of this.calls) if (k.state === 'new' || k.state === 'there') o.push({ x: k.mx ?? k.x, z: k.mz ?? k.z, kind: k.mr ? 'search' : 'call', name: k.title, r: k.mr }); for (const c of this.c.cases) if (c.state === 'open') { const p = this.city.places[c.place]; if (c.clues.some((k) => !k.found)) o.push({ x: p.x, z: p.z, kind: 'case', name: caseName(c, this.city) }); if (c.seen) for (const s of c.suspects) if (!s.out && !this.folk[s.id].jailed) { const q = whereabouts(this.folk[s.id], this.city, this.hour); o.push({ x: q.x, z: q.z, kind: 'person', name: this.folk[s.id].name }); } }
     const l = this.c.lamp; if (!l.done && l.strikes > l.found.length) o.push({ ...this.lampSpot(l.found.length), kind: 'lamp', name: LAMP.strikes[l.found.length].title }); if (this.chase?.car) o.push({ x: this.chase.car.x, z: this.chase.car.z, kind: 'car', name: 'The fleeing car' }); if (this.chase?.runner) o.push({ x: this.chase.runner.x, z: this.chase.runner.z, kind: 'car', name: 'The runner' }); if (this.way) o.push({ x: this.way.x, z: this.way.z, kind: 'way', name: this.way.name }); return o;
   }
@@ -260,6 +267,7 @@ export class Game {
 
   // ── The end of the shift ───────────────────────────────────────
   report(): Report {
+    if (this.rescue) return this.rescue.report();
     const c = this.c, court: string[] = []; let closed = -1; for (const q of c.cases) if (q.state === 'court') { const p = this.folk[q.named], n = caseName(q, this.city); if (q.named === q.culprit) { q.state = 'solved'; closed = q.kind; c.stats.solved++; this.award(120, `Solved: ${n}`); this.jail(p, 9); c.trust[this.city.places[q.place].district] = clamp(c.trust[this.city.places[q.place].district] + 8, 0, 100); court.push(`${n}: ${p.name} was found guilty. "${CASES[q.kind].end}"`); } else { q.state = 'wrong'; c.stats.wrong++; p.jailed = 0; this.award(-50, `Wrong arrest: ${n}`); c.trust[this.city.places[q.place].district] = clamp(c.trust[this.city.places[q.place].district] - 10, 0, 100); court.push(`${n}: the court threw it out. ${p.name} did not do it. Whoever did has not finished.`); c.slipped = q.culprit; } }
     const was = c.rank, now = rankOf(c.merit), up = now > was; if (up) { c.owed += now - was; c.rank = now; } const t = this.sh.merit, head = closed >= 0 ? `${CASES[closed].name.replace('{p}', '').replace(/ (at|from|outside) $/, '').toUpperCase()} CASE CLOSED` : pick(this.r, t > 90 ? HEADLINES.good : t < 0 ? HEADLINES.bad : HEADLINES.flat); c.day++; this.pack(); return { lines: this.sh.log, missed: this.sh.missed, court, merit: this.sh.merit, rank: RANKS[now][0], up, head, trust: c.trust, perk: c.owed > 0 && c.perks.length < Object.keys(PERKS).length };
   }

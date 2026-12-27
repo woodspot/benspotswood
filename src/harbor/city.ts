@@ -29,8 +29,8 @@ const CELL = 24;
 export class City {
   nodes: Node[] = []; edges = new Map<string, Edge>(); blocks: Block[] = []; buildings: Building[] = []; places: Place[] = []; props: Prop[] = []; parked: { x: number; z: number; a: number; v: number }[] = []; private solid = new Map<number, Box[]>(); private weak = new Map<number, number[]>(); /** Everything a helicopter could fly into, from lo up to top. */ tall: { x: number; z: number; w: number; d: number; lo: number; top: number }[] = []; /** Street things and parked cars that have been knocked away. */ broken = new Set<number>(); private r = dice(4711);
   /** How many buildings the first six districts have. People from before the newer ones live only in these. */
-  first = 0;
-  constructor() { this.roads(); this.fill(); this.name(); this.dress(this.edges.values()); this.seafront(); this.first = this.buildings.length; const old = new Set(this.edges.values()); this.r = dice(8123); grow(this, this.r); this.dress([...this.edges.values()].filter((e) => !old.has(e))); this.posts(); this.index(); }
+  first = 0; /** Engine Nine: the building, which way its doors face, and the spot in front of them. */ firehouse = { x: 0, z: 0, b: -1, front: 2 };
+  constructor() { this.roads(); this.fill(); this.name(); this.dress(this.edges.values()); this.seafront(); this.first = this.buildings.length; const old = new Set(this.edges.values()); this.r = dice(8123); grow(this, this.r); this.dress([...this.edges.values()].filter((e) => !old.has(e))); this.posts(); this.index(); const b = this.buildings.reduce((p, q) => (q.place < 0 && q.look === 'low' && !q.base && !q.home && Math.hypot(q.x - 617, q.z - 425) < Math.hypot(p.x - 617, p.z - 425) ? q : p), this.buildings.find((q) => q.look === 'low' && q.place < 0)!), [dx, dz] = OUT[b.front]; this.firehouse = { x: b.x + dx * (b.w / 2 + 3), z: b.z + dz * (b.d / 2 + 3), b: b.id, front: b.front }; }
   edge(a: number, b: number): Edge | undefined { return this.edges.get(a < b ? `${a},${b}` : `${b},${a}`); }
   place(kind: PlaceKind): Place { return this.places.find((p) => p.kind === kind)!; }
 
