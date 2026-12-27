@@ -4,11 +4,11 @@ import { SHOPS } from './shops';
 import { KIT_COLOR, KIT_HEAD, KIT_VERT, type Patch } from '../gfx/stage';
 
 /** The lamp map covers this square. */
-export const FROM = -48, FROMZ = -420, SPAN = 1300, BEAMS = 10, COPS = 4;
+export const FROM = -48, FROMZ = -420, SPAN = 1300, BEAMS = 10, COPS = 4, OUTS = 6;
 const WORLD = /* glsl */`
-uniform sampler2D uLit; uniform float uNight, uWet, uHour, uSnowy; uniform vec4 uCar[${BEAMS}]; uniform vec4 uCop[${COPS}]; uniform vec4 uTorch, uSpot;
+uniform sampler2D uLit; uniform float uNight, uWet, uHour, uSnowy; uniform vec4 uCar[${BEAMS}]; uniform vec4 uCop[${COPS}]; uniform vec4 uTorch, uSpot; uniform vec4 uOut[${OUTS}];
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
-vec3 lampAt(vec3 w) { vec2 p = w.xz; vec3 l = texture2D(uLit, (p - vec2(${FROM}.0, ${FROMZ}.0)) / ${SPAN}.0).rgb; l = l * l * 1.5 * uNight * smoothstep(17.0, 2.0, w.y);
+vec3 lampAt(vec3 w) { vec2 p = w.xz; vec3 l = texture2D(uLit, (p - vec2(${FROM}.0, ${FROMZ}.0)) / ${SPAN}.0).rgb; for (int i = 0; i < ${OUTS}; i++) { vec4 c = uOut[i]; if (c.w > 0.0) l *= 1.0 - 0.88 * smoothstep(c.z, c.z * 0.35, length(p - c.xy)); } l = l * l * 1.5 * uNight * smoothstep(17.0, 2.0, w.y);
   for (int i = 0; i < ${BEAMS}; i++) { vec4 c = uCar[i]; if (c.z == 0.0 && c.w == 0.0) continue; vec2 d = p - c.xy; float f = dot(d, c.zw), s = abs(d.x * c.w - d.y * c.z); if (f > 0.0 && f < 42.0) l += vec3(1.0, 0.93, 0.78) * smoothstep(0.9 + f * 0.42, 0.2 + f * 0.14, s) * smoothstep(0.0, 3.0, f) * smoothstep(42.0, 6.0, f) * smoothstep(3.6, 0.6, w.y) * 1.05 * max(uNight, 0.12); }
   for (int i = 0; i < ${COPS}; i++) { vec4 c = uCop[i]; if (c.w > 0.0) { vec2 d = p - c.xy; float a = 1.0 / (1.0 + dot(d, d) * 0.012), t = fract(uTime * 1.9 + c.z), r = smoothstep(0.0, 0.05, t) * smoothstep(0.42, 0.2, t), b = smoothstep(0.5, 0.55, t) * smoothstep(0.92, 0.7, t); l += (vec3(1.9, 0.07, 0.04) * r + vec3(0.06, 0.2, 2.3) * b) * a * a * smoothstep(20.0, 1.0, w.y) * (0.22 + 0.78 * uNight); float an = uTime * 5.2 + c.z * 6.28, q = dot(d / max(length(d), 0.1), vec2(cos(an), sin(an))); l += (vec3(2.6, 0.08, 0.05) * pow(max(0.0, q), 16.0) + vec3(0.06, 0.26, 3.2) * pow(max(0.0, -q), 16.0)) * a * smoothstep(24.0, 2.0, w.y) * (0.1 + 0.9 * uNight) * 0.75; } }
   if (uTorch.w > 0.0) { vec2 d = p - uTorch.xy; float f = length(d), q = dot(d / max(f, 0.01), vec2(sin(uTorch.z), cos(uTorch.z))); l += vec3(1.0, 0.95, 0.85) * smoothstep(0.8, 0.97, q) * smoothstep(13.0, 1.0, f) * uNight * 0.9; } l = l / (1.0 + 0.42 * max(l.r, max(l.g, l.b))); if (uSpot.w > 0.0) { float d = length(p - uSpot.xy); l += vec3(0.9, 0.96, 1.0) * uSpot.w * smoothstep(uSpot.z, uSpot.z * 0.82, d) * (0.8 + 0.35 * smoothstep(uSpot.z * 0.5, 0.0, d)) * max(uNight, 0.12) * 1.45; } return l; }

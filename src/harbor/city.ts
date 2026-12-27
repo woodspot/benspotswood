@@ -1,6 +1,7 @@
 // The city: streets, blocks, buildings and named places. It is the same city every time, so it can be learned.
 import { dice } from '../gfx/noise';
 import { LAKE, grow, outer, YARDS } from './outskirts';
+import { PARK, WEAK } from './wreck';
 import { BEACH, DOCKS, DOWN, EASTB, FOUND, HILL, OLD, PINE, PLACES, type PlaceKind } from './data';
 
 export const XS = [0, 92, 176, 262, 346, 436, 530, 640, 750], ZS = [0, 100, 192, 276, 360, 448, 536, 620];
@@ -17,6 +18,8 @@ export interface Building { id: number; x: number; z: number; w: number; d: numb
 export interface Block { x0: number; z0: number; x1: number; z1: number; ground: number; district: number }
 export interface Place { id: number; name: string; kind: PlaceKind; district: number; open: number; close: number; color: string; b: number; x: number; z: number; front: number }
 export interface Prop { kind: string; x: number; z: number; a: number; s: number; v: number }
+/** Something solid: its corners, whether it is thin, and its number if it can be knocked away. */
+type Box = [number, number, number, number, number, number];
 /** What the ground is made of. */
 export const PAVED = 0, GRASS = 1, LOT = 2, SAND = 3, TARMAC = 4, PADDED = 5;
 /** Which way each front faces: north, east, south, west. */
@@ -24,7 +27,7 @@ export const OUT = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 const CELL = 24;
 
 export class City {
-  nodes: Node[] = []; edges = new Map<string, Edge>(); blocks: Block[] = []; buildings: Building[] = []; places: Place[] = []; props: Prop[] = []; parked: { x: number; z: number; a: number; v: number }[] = []; private solid = new Map<number, [number, number, number, number, number][]>(); private r = dice(4711);
+  nodes: Node[] = []; edges = new Map<string, Edge>(); blocks: Block[] = []; buildings: Building[] = []; places: Place[] = []; props: Prop[] = []; parked: { x: number; z: number; a: number; v: number }[] = []; private solid = new Map<number, Box[]>(); private weak = new Map<number, number[]>(); /** Everything a helicopter could fly into, from lo up to top. */ tall: { x: number; z: number; w: number; d: number; lo: number; top: number }[] = []; /** Street things and parked cars that have been knocked away. */ broken = new Set<number>(); private r = dice(4711);
   /** How many buildings the first six districts have. People from before the newer ones live only in these. */
   first = 0;
   constructor() { this.roads(); this.fill(); this.name(); this.dress(this.edges.values()); this.seafront(); this.first = this.buildings.length; const old = new Set(this.edges.values()); this.r = dice(8123); grow(this, this.r); this.dress([...this.edges.values()].filter((e) => !old.has(e))); this.posts(); this.index(); }
@@ -112,16 +115,23 @@ export class City {
     for (const n of this.nodes) if (n.to.length > 1) for (const t of n.to) { const m = this.nodes[t], dx = Math.sign(n.x - m.x), dz = Math.sign(n.z - m.z), rx = -dz, rz = dx, h = dx ? n.hz : n.hx, back = (dx ? n.hx : n.hz) + 0.9; const far = n.signal ? 1 : -1; this.props.push({ kind: n.signal ? 'signal' : 'stop', x: n.x + far * dx * back + rx * (h + 0.9), z: n.z + far * dz * back + rz * (h + 0.9), a: Math.atan2(-dx, -dz), s: dx ? 1 : 0, v: n.id }); }
   }
 
+  /** The same town with nothing broken in it. Everything but the damage is shared. */
+  fresh(): City { const c = Object.create(this) as City; c.broken = new Set(); return c; }
   // ── Bumping into things ────────────────────────────────────────
   private index(): void {
-    const add = (x: number, z: number, w: number, d: number, soft = 0) => { const b: [number, number, number, number, number] = [x - w / 2, z - d / 2, x + w / 2, z + d / 2, soft]; for (let j = Math.floor(b[1] / CELL); j <= Math.floor(b[3] / CELL); j++) for (let i = Math.floor(b[0] / CELL); i <= Math.floor(b[2] / CELL); i++) { const k = (j + 40) * 200 + i + 40; let l = this.solid.get(k); if (!l) this.solid.set(k, l = []); l.push(b); } };
+    const add = (x: number, z: number, w: number, d: number, soft = 0, id = -1) => { const b: Box = [x - w / 2, z - d / 2, x + w / 2, z + d / 2, soft, id]; for (let j = Math.floor(b[1] / CELL); j <= Math.floor(b[3] / CELL); j++) for (let i = Math.floor(b[0] / CELL); i <= Math.floor(b[2] / CELL); i++) { const k = (j + 40) * 200 + i + 40; let l = this.solid.get(k); if (!l) this.solid.set(k, l = []); l.push(b); } };
     for (const b of this.buildings) if (!b.base) add(b.x, b.z, b.w, b.d); for (const [x, z, w, d] of [[LAKE.x, LAKE.z, LAKE.w * 1.5, LAKE.d * 1.5], [LAKE.x, LAKE.z, LAKE.w * 1.9, LAKE.d * 0.9], [LAKE.x, LAKE.z, LAKE.w * 0.9, LAKE.d * 1.9], [966, 192, 9, 9]]) add(x, z, w, d); const size: Record<string, number> = { tree: 0.7, pine: 0.7, palm: 0.6, streettree: 0.5, lamp: 0.35, lamp2: 0.3, signal: 0.35, chimney: 4, silo: 7, light: 9, stand: 8, mast: 1.5, flag: 0.4, bin: 2, tower: 5, campfire: 1.6, tent: 2.4, stall: 2.6, plane: 3, windsock: 0.4 };
-    for (const p of this.props) if (size[p.kind]) add(p.x, p.z, size[p.kind], size[p.kind], size[p.kind] < 0.6 ? 1 : 0); for (const p of this.parked) { const s = Math.abs(Math.sin(p.a)) > 0.7; add(p.x, p.z, s ? 4.4 : 1.8, s ? 1.8 : 4.4); }
+    const note = (x: number, z: number, id: number) => { const k = (Math.floor(z / CELL) + 40) * 200 + Math.floor(x / CELL) + 40, l = this.weak.get(k); if (l) l.push(id); else this.weak.set(k, [id]); };
+    this.props.forEach((p, n) => { if (size[p.kind]) add(p.x, p.z, size[p.kind], size[p.kind], size[p.kind] < 0.6 ? 1 : 0, WEAK[p.kind] ? n : -1); if (WEAK[p.kind]) note(p.x, p.z, n); }); this.parked.forEach((p, n) => { const s = Math.abs(Math.sin(p.a)) > 0.7; add(p.x, p.z, s ? 4.4 : 1.8, s ? 1.8 : 4.4, 0, PARK + n); note(p.x, p.z, PARK + n); });
+    const up = (x: number, z: number, w: number, d: number, top: number, lo = 0) => this.tall.push({ x, z, w, d, lo, top }); for (const b of this.buildings) up(b.x, b.z, b.w, b.d, b.base + b.h); const high: Record<string, [number, number]> = { mast: [2, 24.5], chimney: [3, 26.5], silo: [7, 10.7], light: [6, 25], tower: [11, 27], dome: [15.5, 18.5] };
+    for (const p of this.props) { const q = high[p.kind]; if (q) up(p.x, p.z, q[0], q[0], q[1]); else if (p.kind === 'crane') { up(p.x, p.z, 8, 7, 25); const s = Math.sin(p.a), c = Math.cos(p.a); up(p.x + s * 11, p.z + c * 11, 3 + Math.abs(s) * 32, 3 + Math.abs(c) * 32, 28, 21); } else if (p.kind === 'bridge') for (const x of [-26, 26]) up(p.x + x, p.z, 3, 20, 26.5); }
   }
+  /** Things that could be knocked over close to a spot. */
+  loose(x: number, z: number): number[] { const i = Math.floor(x / CELL), j = Math.floor(z / CELL), o: number[] = []; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) for (const id of this.weak.get((j + b + 40) * 200 + i + a + 40) ?? []) if (!this.broken.has(id)) o.push(id); return o; }
   /** Push a round thing out of whatever it is in. Gives the way it was pushed, or null. */
   bump(o: { x: number; z: number }, r: number): { nx: number; nz: number; deep: number } | null {
     let hit: { nx: number; nz: number; deep: number } | null = null; const seen = this.solid.get((Math.floor(o.z / CELL) + 40) * 200 + Math.floor(o.x / CELL) + 40);
-    const test = (b: [number, number, number, number, number]) => { const cx = Math.max(b[0], Math.min(b[2], o.x)), cz = Math.max(b[1], Math.min(b[3], o.z)), dx = o.x - cx, dz = o.z - cz, d = Math.hypot(dx, dz); if (d >= r) return; let nx = dx / (d || 1), nz = dz / (d || 1), deep = r - d; if (d < 1e-4) { const e = [o.x - b[0], b[2] - o.x, o.z - b[1], b[3] - o.z], k = e.indexOf(Math.min(...e)); nx = [-1, 1, 0, 0][k]; nz = [0, 0, -1, 1][k]; deep = e[k] + r; } o.x += nx * deep; o.z += nz * deep; hit = { nx, nz, deep }; };
+    const gone = this.broken, test = (b: Box) => { if (b[5] >= 0 && gone.size && gone.has(b[5])) return; const cx = Math.max(b[0], Math.min(b[2], o.x)), cz = Math.max(b[1], Math.min(b[3], o.z)), dx = o.x - cx, dz = o.z - cz, d = Math.hypot(dx, dz); if (d >= r) return; let nx = dx / (d || 1), nz = dz / (d || 1), deep = r - d; if (d < 1e-4) { const e = [o.x - b[0], b[2] - o.x, o.z - b[1], b[3] - o.z], k = e.indexOf(Math.min(...e)); nx = [-1, 1, 0, 0][k]; nz = [0, 0, -1, 1][k]; deep = e[k] + r; } o.x += nx * deep; o.z += nz * deep; hit = { nx, nz, deep }; };
     if (seen) for (const b of seen) test(b); const i = Math.floor(o.x / CELL), j = Math.floor(o.z / CELL); for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) if (a || b) { const fx = o.x - i * CELL, fz = o.z - j * CELL; if ((a < 0 && fx > r) || (a > 0 && fx < CELL - r) || (b < 0 && fz > r) || (b > 0 && fz < CELL - r)) continue; for (const q of this.solid.get((j + b + 40) * 200 + i + a + 40) ?? []) test(q); }
     // Off the edge of the land: back to the nearest part of it.
     let near = 1e9, X = o.x, Z = o.z; for (const y of YARDS) { const cx = Math.max(y[0] + r, Math.min(y[2] - r, o.x)), cz = Math.max(y[1] + r, Math.min(y[3] - r, o.z)), d = Math.hypot(o.x - cx, o.z - cz); if (d < near) { near = d; X = cx; Z = cz; if (!d) break; } }
