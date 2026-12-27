@@ -1,4 +1,5 @@
 // Synthesized sounds: the engine, wind over the airframe, the stall horn and a crash.
+import { speaker } from '../gfx/speaker';
 let ctx: AudioContext | null = null;
 let engGain: GainNode, engOsc: OscillatorNode, engOsc2: OscillatorNode, engFilter: BiquadFilterNode;
 let windGain: GainNode, windFilter: BiquadFilterNode;
@@ -24,7 +25,7 @@ function noiseBuffer(c: AudioContext) {
 /** Starts audio; call from a click or key press. */
 export function unlock() {
   if (ctx) { void ctx.resume(); return; }
-  ctx = new AudioContext();
+  ctx = speaker();
   master = ctx.createGain();
   master.gain.value = muted ? 0 : 0.6;
   master.connect(ctx.destination);

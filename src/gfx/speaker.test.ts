@@ -1,0 +1,9 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+class Fake { state = 'suspended'; currentTime = 0; asked = 0; stops = 0; resume() { this.asked++; this.state = 'running'; return Promise.resolve(); } suspend() { this.stops++; this.state = 'suspended'; return Promise.resolve(); } }
+async function phone() { vi.resetModules(); const on: Record<string, () => void> = {}, nav = { audioSession: { type: 'auto' } }, doc = { hidden: false, addEventListener: (e: string, f: () => void) => { on[e] = f; } }; vi.stubGlobal('window', { AudioContext: Fake }); vi.stubGlobal('navigator', nav); vi.stubGlobal('document', doc); vi.stubGlobal('addEventListener', (e: string, f: () => void) => { on[e] = f; }); const m = await import('./speaker'); return { on, nav, doc, m, c: m.speaker() as unknown as Fake }; }
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+describe('sound on phones', () => {
+  it('plays with the phone on silent', async () => { const { nav, c, m } = await phone(); expect(nav.audioSession.type).toBe('playback'); expect(c.state).toBe('running'); expect(m.speaking()).toContain('silent'); });
+  it('comes back after a call, at the next tap or when the page is seen again', async () => { const { on, c, m } = await phone(); for (const e of ['touchend', 'click', 'visibilitychange']) { c.state = 'interrupted'; expect(m.speaking()).toContain('stopped'); on[e](); expect(c.state).toBe('running'); } });
+  it('is started again when time stands still, and left alone when it does not', async () => { vi.useFakeTimers(); const { on, c } = await phone(); on.touchend(); c.currentTime = 1; await vi.advanceTimersByTimeAsync(700); expect(c.stops).toBe(0); vi.advanceTimersByTime(4000); on.touchend(); await vi.advanceTimersByTimeAsync(700); expect(c.stops).toBe(1); expect(c.state).toBe('running'); });
+});

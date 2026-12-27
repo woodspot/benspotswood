@@ -4,6 +4,7 @@
 // quiet atmosphere plays: wind, the engine drone, creaking rigging, and thunder in stormy weather.
 // Each effect falls back to a small synthesized sound until its file has loaded.
 
+import { speaker } from '../gfx/speaker';
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null; // → compressor → speakers
 let fxBus: GainNode | null = null; // effects volume
@@ -29,7 +30,7 @@ function audio(): AudioContext | null {
   if (muted) return null;
   if (!ctx) {
     try {
-      ctx = new AudioContext();
+      ctx = speaker();
       const comp = ctx.createDynamicsCompressor();
       comp.threshold.value = -16;
       comp.ratio.value = 4;

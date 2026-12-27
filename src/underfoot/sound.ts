@@ -1,11 +1,12 @@
 // Every sound is made here with Web Audio: wind, birds, crickets and rain, a slow wooden tune, and small noises for small animals.
+import { speaker } from '../gfx/speaker';
 let ctx: AudioContext | null = null, out: GainNode, wet: GainNode, noise: AudioBuffer, wind: GainNode, rain: GainNode, low: GainNode, next = 0, step = 0, chirp = 0, tense = 0;
 const get = (k: string, d: number) => { try { const v = localStorage.getItem('underfoot.' + k); return v === null ? d : +v; } catch { return d; } }, put = (k: string, v: number) => { try { localStorage.setItem('underfoot.' + k, String(v)); } catch { /* private mode */ } };
 export const levels = { sound: get('sound', 0.8), music: get('music', 0.6) };
 export function setLevel(k: 'sound' | 'music', v: number): void { levels[k] = v; put(k, v); }
 export function unlock(): void {
   if (ctx) { if (ctx.state === 'suspended') void ctx.resume(); return; }
-  try { ctx = new AudioContext(); } catch { return; }
+  try { ctx = speaker(); } catch { return; }
   const c = ctx, comp = c.createDynamicsCompressor(); out = c.createGain(); out.gain.value = 1.25; out.connect(comp).connect(c.destination); noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate); const d = noise.getChannelData(0); for (let k = 0; k < d.length; k++) d[k] = Math.random() * 2 - 1;
   const echo = c.createDelay(1), back = c.createGain(), soft = c.createBiquadFilter(); echo.delayTime.value = 0.31; back.gain.value = 0.36; soft.type = 'lowpass'; soft.frequency.value = 1900; wet = c.createGain(); wet.gain.value = 0.35; wet.connect(echo); echo.connect(soft); soft.connect(back); back.connect(echo); soft.connect(out);
   const bed = (type: BiquadFilterType, f: number, q: number) => { const s = c.createBufferSource(), b = c.createBiquadFilter(), g = c.createGain(); s.buffer = noise; s.loop = true; b.type = type; b.frequency.value = f; b.Q.value = q; g.gain.value = 0; s.connect(b).connect(g).connect(out); s.start(); return g; }; wind = bed('lowpass', 420, 0.4); rain = bed('highpass', 2400, 0.3); low = bed('lowpass', 110, 1.5);

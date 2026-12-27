@@ -1,4 +1,5 @@
 // Gridhaven sounds and music, all made here with Web Audio. The music is a slow, wandering tune that never repeats exactly.
+import { speaker } from '../gfx/speaker';
 let ctx: AudioContext | null = null, out: GainNode | null = null, next = 0, note = 4;
 let muted = localStorage.getItem('gridhaven.muted') === '1';
 let music = localStorage.getItem('gridhaven.music') !== '0';
@@ -8,7 +9,7 @@ export function setMuted(m: boolean): void { muted = m; localStorage.setItem('gr
 export function setMusic(m: boolean): void { music = m; localStorage.setItem('gridhaven.music', m ? '1' : '0'); }
 /** Browsers only allow sound after a tap or click. */
 export function unlock(): void {
-  if (!ctx) { ctx = new AudioContext(); out = ctx.createGain(); out.gain.value = muted ? 0 : 0.5; out.connect(ctx.destination); }
+  if (!ctx) { ctx = speaker(); out = ctx.createGain(); out.gain.value = muted ? 0 : 0.5; out.connect(ctx.destination); }
   if (ctx.state === 'suspended') void ctx.resume();
 }
 function tone(f: number, dur: number, vol: number, type: OscillatorType = 'sine', at = 0, to = f): void {

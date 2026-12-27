@@ -1,4 +1,5 @@
 // Nova Frontier sounds, all made with Web Audio (no files).
+import { speaker } from '../gfx/speaker';
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
 let noiseBuf: AudioBuffer | null = null;
@@ -13,9 +14,7 @@ export function setMuted(m: boolean): void {
 
 export function unlock(): void {
   if (!ctx) {
-    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AC) return;
-    ctx = new AC();
+    ctx = speaker();
     master = ctx.createGain();
     master.gain.value = muted ? 0 : 0.55;
     master.connect(ctx.destination);

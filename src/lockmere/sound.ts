@@ -1,11 +1,12 @@
 // Lockmere sounds and music, all made here with Web Audio: a low, patient pulse that quickens when there is trouble.
+import { speaker } from '../gfx/speaker';
 let ctx: AudioContext | null = null, out: GainNode | null = null, next = 0, beat = 0;
 const get = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
 let muted = get('lockmere.muted') === '1', music = get('lockmere.music') !== '0';
 export const isMuted = () => muted, hasMusic = () => music;
 export function setMuted(m: boolean): void { muted = m; set('lockmere.muted', m ? '1' : '0'); if (out) out.gain.value = m ? 0 : 0.5; }
 export function setMusic(m: boolean): void { music = m; set('lockmere.music', m ? '1' : '0'); }
-export function unlock(): void { if (!ctx) { ctx = new AudioContext(); out = ctx.createGain(); out.gain.value = muted ? 0 : 0.5; out.connect(ctx.destination); } if (ctx.state === 'suspended') void ctx.resume(); }
+export function unlock(): void { if (!ctx) { ctx = speaker(); out = ctx.createGain(); out.gain.value = muted ? 0 : 0.5; out.connect(ctx.destination); } if (ctx.state === 'suspended') void ctx.resume(); }
 function tone(f: number, dur: number, vol: number, type: OscillatorType = 'sine', at = 0, to = f): void {
   if (!ctx || !out || muted) return; const t = ctx.currentTime + at, o = ctx.createOscillator(), g = ctx.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(to, t + dur);
   g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + Math.min(0.02, dur / 4)); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); o.connect(g).connect(out); o.start(t); o.stop(t + dur + 0.05);
