@@ -63,8 +63,8 @@ export const PLANE_MODELS: Record<string, (m: Maker) => void> = {
     for (const s of [-1, 1]) { m.slab([[4.0, s * 0.4], [1.2, s * 1.35], [0.4, s * 1.5], [0.4, s * 0.4]], 2.06, 0.07, PAINT); m.fin([[-5.3, 1.5], [-3.9, 1.5], [-4.4, 0.92], [-5.2, 0.92]], s * 0.5, 0.06, PALE, s * -0.25); m.pipe(-1.7, 2.02, s * 4.85, 0.075, 0.075, 2.8, RAIL, 10); m.pipe(-0.2, 2.02, s * 4.85, 0.075, 0.005, 0.3, DARK, 10); m.slab([[-2.6, s * 4.55], [-3.05, s * 4.5], [-3.05, s * 5.2], [-2.8, s * 5.2]], 2.03, 0.03, RAIL); star(m, -2.9, 2.05, s * 0.93, 0.26, CREAM); m.ball(-0.8, 2.12, s * 4.8, 0.07, s > 0 ? GREEN : RED, 1, 1, 1, 8); }
     m.pipe(-6.55, 2.0, 0, 0.5, 0.6, 0.6, STEEL, 24); m.pipe(-6.84, 2.0, 0, 0.42, 0.42, 0.06, BLACK, 20); m.ring(-6.85, 2.0, 0, 0.44, 0.045, k(0x5a4a40, 0.4, 0.7), 0, 24, Math.PI / 2); m.at();
   },
-  /** What comes out of the back of it at full power, pointing backward from its root. */
-  flame(m) { m.add(new THREE.ConeGeometry(0.36, 4.6, 18, 1, true), k(0xff9a58, 0.4, 0, { glow: 5 }), 0, 0, -2.3, -Math.PI / 2); for (let n = 0; n < 4; n++) m.ball(0, 0, -0.9 - n * 0.85, 0.27 - n * 0.045, k(0xd8e4ff, 0.4, 0, { glow: 9 }), 1, 1, 1.5, 12); },
+  /** The inside of the nozzle, glowing hot at full power. The fire itself is in burner.ts. */
+  throat(m) { m.add(new THREE.CircleGeometry(0.41, 24), k(0xff8a3c, 0.4, 0, { glow: 4 }), 0, 0, -0.04, 0, Math.PI); m.add(new THREE.TorusGeometry(0.44, 0.035, 8, 24), k(0xff5a1c, 0.4, 0, { glow: 1.6 }), 0, 0, -0.02); },
   /** A torn piece of a plane. */
   scrap(m) { m.box(0, 0, 0, 1.5, 0.07, 0.9, k(0x2a2826, 0.9, 0.3)); m.add(new THREE.BoxGeometry(0.8, 0.06, 0.8), PAINT, 0.95, 0.2, 0.05, 0, 0.2, 0.6); m.rod([-0.7, 0, -0.3], [-1.3, 0.35, 0.2], 0.05, DARK, 6); m.rod([-0.6, 0, 0.35], [0.5, 0.25, 0.5], 0.04, STEEL, 6); },
   /** One leg with a wheel, hanging down one meter from its hinge. */
