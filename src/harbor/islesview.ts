@@ -3,21 +3,23 @@ import * as THREE from 'three';
 import { Flock } from '../gfx/flock';
 import { dice } from '../gfx/noise';
 import type { Patch, Quality } from '../gfx/stage';
-import type { Air } from './air';
+import { BALLOONS, type Air } from './air';
 import { ISLES, PORTS, WET, along, from, land, stuff, type Port, type PortId } from './isles';
 import { ISLE_MODELS, PROPS, model } from './models';
 import { Plane } from './plane';
+import { PLANE_MODELS } from './planes';
+import { STAGE } from './trips';
 import { BLOCK, ISLE, SEA, WALLS } from './surfaces';
 
 type Mat = (p: Patch, o?: THREE.MeshStandardMaterialParameters) => THREE.MeshStandardMaterial;
-const hex = (n: number) => new THREE.Color(n), WHITE = hex(0xffffff), DARK = hex(0x4a4038), RINGS = 6, ROOF = [0x7a3c30, 0x4a5058, 0x5e4636, 0x3e5a58].map(hex), TREES: Record<string, number> = { pine: 0x1d3a22, snow: 0x5a7076, palm: 0x3a6a2a, round: 0x33591f };
+const hex = (n: number) => new THREE.Color(n), WHITE = hex(0xffffff), DARK = hex(0x4a4038), RINGS = 6, PARTY = [0xf04a4a, 0xffc040, 0x4ad07a, 0x4a9af0, 0xe070d0].map((n) => new THREE.Color(n)), ROOF = [0x7a3c30, 0x4a5058, 0x5e4636, 0x3e5a58].map(hex), TREES: Record<string, number> = { pine: 0x1d3a22, snow: 0x5a7076, palm: 0x3a6a2a, round: 0x33591f };
 interface Land { id: PortId; x: number; z: number; r: number; all: THREE.Group; small: THREE.Group }
 export class IslesView {
-  group = new THREE.Group(); private lands: Land[] = []; private rings: THREE.Mesh[] = []; private lamps: THREE.Points[] = []; private clouds: THREE.Mesh; private boat: Flock; private crate: Flock; private chute: Flock; private m = new THREE.Matrix4(); private q = new THREE.Quaternion(); private p = new THREE.Vector3(); private s = new THREE.Vector3(); private e = new THREE.Euler(); private tint = { uSun: { value: hex(0xffffff) }, uShade: { value: hex(0x8899aa) }, uFar: { value: 5000 }, uThick: { value: 0.5 } };
+  group = new THREE.Group(); private lands: Land[] = []; private rings: THREE.Mesh[] = []; private lamps: THREE.Points[] = []; private clouds: THREE.Mesh; private boat: Flock; private crate: Flock; private chute: Flock; private balloon: Flock; private m = new THREE.Matrix4(); private q = new THREE.Quaternion(); private p = new THREE.Vector3(); private s = new THREE.Vector3(); private e = new THREE.Euler(); private tint = { uSun: { value: hex(0xffffff) }, uShade: { value: hex(0x8899aa) }, uFar: { value: 5000 }, uThick: { value: 0.5 } };
   constructor(parent: THREE.Object3D, mat: Mat, kitM: THREE.Material, noise: THREE.Texture, private quality: Quality) {
     parent.add(this.group); const sea = new THREE.Mesh(new THREE.PlaneGeometry(17000, 17000, 8, 8).rotateX(-Math.PI / 2).translate(1100, WET - 0.35, -900), mat(SEA, { envMapIntensity: 1.2 })); this.group.add(sea); const ground = mat(ISLE), walls = mat(WALLS), slabs = mat(BLOCK, { envMapIntensity: 0.36 }); for (const i of ISLES) this.build(i.id, ground, walls, slabs, kitM); this.lamp(PORTS[0], this.group, []);
     for (let k = 0; k < RINGS; k++) { const r = new THREE.Mesh(new THREE.TorusGeometry(1, 0.035, 8, 48), new THREE.MeshBasicMaterial({ color: 0xffb03a, transparent: true, opacity: 0.8, fog: false, depthWrite: false })); r.visible = false; this.rings.push(r); this.group.add(r); }
-    this.boat = new Flock(model(PROPS, 'boat'), kitM, this.group, true, 1); this.crate = new Flock(model(ISLE_MODELS, 'crate'), kitM, this.group, true, 2); this.chute = new Flock(model(ISLE_MODELS, 'chute'), kitM, this.group, true, 2); this.clouds = this.sky(noise); this.group.add(this.clouds);
+    this.boat = new Flock(model(PROPS, 'boat'), kitM, this.group, true, 1); this.crate = new Flock(model(ISLE_MODELS, 'crate'), kitM, this.group, true, 2); this.chute = new Flock(model(ISLE_MODELS, 'chute'), kitM, this.group, true, 2); this.balloon = new Flock(model(PLANE_MODELS, 'balloon'), kitM, this.group, true, 26); this.clouds = this.sky(noise); this.group.add(this.clouds);
   }
   private at(x: number, y: number, z: number, a = 0, sx = 1, sy = sx, sz = sx): THREE.Matrix4 { return this.m.compose(this.p.set(x, y, z), this.q.setFromEuler(this.e.set(0, a, 0)), this.s.set(sx, sy, sz)); }
   private build(id: PortId, ground: THREE.Material, walls: THREE.Material, slabs: THREE.Material, kitM: THREE.Material): void {
@@ -47,6 +49,8 @@ export class IslesView {
   tick(A: Air, cam: THREE.Vector3, time: number, dpr: number): void {
     for (const l of this.lands) { const d = Math.hypot(cam.x - l.x, cam.z - l.z) - l.r; l.all.visible = d < 6200; l.small.visible = d < (this.quality === 'low' ? 900 : this.quality === 'medium' ? 1500 : 2600); } for (const l of this.lamps) (l.material as THREE.PointsMaterial).size = 2.6 * dpr;
     const G = A.guide, S = A.slope(), show = !!G && !A.plane.low && !!S; this.rings.forEach((r, k) => { const back = 260 + k * 230; r.visible = show && back < S!.back - 12; if (!r.visible || !G) return; const p = G.port, q = from(p, -G.way * (p.len / 2 - 90 + back), 0), next = k === 0 || S!.back - 12 <= 260 + (k + 1) * 230; r.position.set(q.x, Plane.path(p, back) + 1.5, q.z); r.rotation.set(0, p.a, 0); const size = 15 + k * 1.6; r.scale.setScalar(size * (next ? 1 + Math.sin(time * 4) * 0.02 : 1)); const m = r.material as THREE.MeshBasicMaterial; m.opacity = next ? 0.95 : 0.4; m.color.setHex(next ? 0xffc04a : 0xff8a2a); });
-    this.boat.begin(); const b = A.job?.boat ?? A.falling[0]?.boat; if (b) this.boat.put(this.at(b.x, WET + 0.1 + Math.sin(time * 1.1) * 0.15, b.z, 0.8 + Math.sin(time * 0.4) * 0.06, 2.2), WHITE, WHITE, 0, 1, 0, 0); this.boat.end(); this.crate.begin(); this.chute.begin(); for (const c of A.falling) { this.crate.put(this.at(c.x, c.y, c.z, time * 0.4, 1.3), WHITE, WHITE, 0, 0, 0, 0); if (!c.wet) this.chute.put(this.at(c.x, c.y + 1.4, c.z, 0, 1.3), WHITE, WHITE, 0, 0, 0, 0); } this.crate.end(); this.chute.end();
+    const T = A.trip; if (T?.kind === 'race') this.rings.forEach((r, k) => { const q = T.gates[T.at + k]; r.visible = !!q && k < 4; if (!r.visible) return; r.position.set(q.x, q.y, q.z); r.rotation.set(0, q.a, 0); r.scale.setScalar(T.wide * (k ? 1 : 1 + Math.sin(time * 5) * 0.03)); const m = r.material as THREE.MeshBasicMaterial; m.opacity = [1, 0.6, 0.35, 0.2][k]; m.color.setHex(k ? 0x58b7f0 : T.at ? 0x5cf08a : 0xffc04a); });
+    this.balloon.begin(); BALLOONS.forEach((q, k) => { if (!A.c.found?.includes(k)) this.balloon.put(this.at(q.x, q.y + Math.sin(time * 0.8 + k) * 1.2, q.z, time * 0.3 + k), PARTY[k % PARTY.length], WHITE, 0, 1, 0, 0); }); this.balloon.end();
+    this.boat.begin(); if (T?.kind === 'show') for (let k = 0; k < 9; k++) { const a = k * 0.698, d = 60 + (k % 3) * 34; this.boat.put(this.at(STAGE.x + Math.sin(a) * d, WET + 0.1 + Math.sin(time * 1.1 + k) * 0.15, STAGE.z + Math.cos(a) * d * 0.6, a * 2, 2), WHITE, WHITE, 0, 1, 0, 0); } const b = A.job?.boat ?? T?.boat ?? A.falling[0]?.boat; if (b) this.boat.put(this.at(b.x, WET + 0.1 + Math.sin(time * 1.1) * 0.15, b.z, 0.8 + Math.sin(time * 0.4) * 0.06, 2.2), WHITE, WHITE, 0, 1, 0, 0); this.boat.end(); this.crate.begin(); this.chute.begin(); for (const c of A.falling) { this.crate.put(this.at(c.x, c.y, c.z, time * 0.4, 1.3), WHITE, WHITE, 0, 0, 0, 0); if (!c.wet) this.chute.put(this.at(c.x, c.y + 1.4, c.z, 0, 1.3), WHITE, WHITE, 0, 0, 0, 0); } this.crate.end(); this.chute.end();
   }
 }

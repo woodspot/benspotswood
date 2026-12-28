@@ -1,4 +1,5 @@
 // The other two jobs and the merit shop, as plain facts: ranks, rewards, prices, and what everybody says. No rules here.
+import type { PlaneId } from './hangar';
 
 export const rankIn = (l: [string, number][], m: number): number => l.reduce((b, [, n], k) => (m >= n ? k : b), 0);
 const steps = (names: string[]): [string, number][] => names.map((n, k) => [n, [0, 150, 420, 850, 1500, 2600, 4200, 6500][k]]);
@@ -86,5 +87,5 @@ export const AIR_PERKS: Record<AirId, [string, string]> = {
   engines: ['Bigger engines', 'The plane flies a sixth faster, and leaves the ground sooner'], seats: ['Soft seats', 'Passengers only mind half as much'], straps: ['Proper straps', 'Cargo only suffers half as much'],
   tires: ['Big soft tires', 'Every landing feels gentler than it was'], tips: ['Known on every island', 'Every job is worth a fifth more'], otto: ["Otto's license", 'You get full merit when Otto lands for you'],
 };
-export interface AirCareer { merit: number; rank: number; day: number; owed: number; perks: AirId[]; stats: { flights: number; people: number; cargo: number; butter: number } }
+export interface AirCareer { merit: number; rank: number; day: number; owed: number; perks: AirId[]; stats: { flights: number; people: number; cargo: number; butter: number; trips?: number; tricks?: number }; /** The plane last flown, the balloons found, and the best times and scores. */ plane?: PlaneId; found?: number[]; best?: Record<string, number> }
 export const newAir = (): AirCareer => ({ merit: 0, rank: 0, day: 1, owed: 0, perks: [], stats: { flights: 0, people: 0, cargo: 0, butter: 0 } });
