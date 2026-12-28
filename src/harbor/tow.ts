@@ -33,7 +33,7 @@ export class Tow implements Duty {
   /** The right-hand lane beside a spot. */
   private side(o: { x: number; z: number }, off = 2.1): { x: number; z: number; h: number; a: number; b: number; s: number; half: number } { const C = this.g.city, at = C.curb(o.x, o.z), A = C.nodes[at.a], B = C.nodes[at.b], e = C.edge(at.a, at.b)!, dx = Math.sign(B.x - A.x), dz = Math.sign(B.z - A.z), s = clamp(at.s, 15, Math.max(15, e.len - 15)); return { x: A.x + dx * s - dz * off, z: A.z + dz * s + dx * off, h: Math.atan2(dx, dz), a: at.a, b: at.b, s, half: e.half }; }
   /** Where this one has to go. */
-  yard(j: Haul): { x: number; z: number; name: string } { const p = this.g.city.place(j.kind === 'wreck' ? 'garage' : 'dock'), s = this.side(p); return { x: s.x, z: s.z, name: j.kind === 'wreck' ? p.name : 'The impound yard' }; }
+  yard(j: Haul): { x: number; z: number; name: string } { const p = this.g.city.closest(j.kind === 'wreck' ? 'garage' : 'dock', j), s = this.side(p); return { x: s.x, z: s.z, name: j.kind === 'wreck' ? p.name : 'The impound yard' }; }
 
   // ── Finding work ───────────────────────────────────────────────
   private free(): Person { const g = this.g, out = new Set(g.tr.cars.map((c) => c.who.id)); for (const j of this.jobs) out.add(j.who.id); return pick(g.r, g.folk.filter((p) => !p.jailed && !out.has(p.id))); }

@@ -16,11 +16,11 @@ const PRIORS = ['one night in a cell for singing', 'shoplifting, twice', 'an unp
 export const plate = (r: Rand) => { const L = 'ABCDEFGHJKLMNPRSTUVWXYZ'; return `${pick(r, [...L])}${pick(r, [...L])}${pick(r, [...L])} ${100 + Math.floor(r() * 900)}`; };
 const TYPES: CarId[] = ['sedan', 'sedan', 'hatch', 'hatch', 'wagon', 'suv', 'suv', 'van', 'pickup', 'sports'];
 /** The first residents, and how many moved in with the newer districts. */
-export const COUNT = 150, MORE = 60;
+export const COUNT = 150, MORE = 60, MANY = 110;
 
 export function people(city: City, seed: number): Person[] {
   // The first residents know only the first six districts, so a career from before the others were built keeps everybody just as they were.
-  const names = new Set<string>(), l: Person[] = []; live(city, dice(seed), l, names, city.buildings.slice(0, city.first), city.places.slice(0, 43), JOBS, COUNT); live(city, dice(seed ^ 0x3c6e), l, names, city.buildings.slice(city.first), city.places, [...JOBS, ...JOBS2, ...JOBS2], MORE); return l;
+  const names = new Set<string>(), l: Person[] = []; live(city, dice(seed), l, names, city.buildings.slice(0, city.first), city.places.slice(0, 43), JOBS, COUNT); live(city, dice(seed ^ 0x3c6e), l, names, city.buildings.slice(city.first, city.second), city.places.slice(0, 64), [...JOBS, ...JOBS2, ...JOBS2], MORE); live(city, dice(seed ^ 0x71b3), l, names, city.buildings.slice(city.second), city.places.slice(64), [...JOBS, ...JOBS2], MANY); return l;
 }
 function live(city: City, r: Rand, l: Person[], names: Set<string>, buildings: Building[], places: Place[], jobs: typeof JOBS, more: number): void {
   const homes = shuffle(r, buildings.filter((b) => b.home)), haunts = places.filter((p) => p.kind === 'bar' || p.kind === 'cafe' || p.kind === 'diner' || p.kind === 'arcade');

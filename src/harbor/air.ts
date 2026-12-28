@@ -2,6 +2,7 @@
 import { MINUTE, clamp, pick, type Weather } from './data';
 import type { Duty, Meters } from './duty';
 import type { Game, Mark, Prompt, Report, Talk } from './game';
+import { inTown } from './boroughs';
 import { ISLES, PORTS, WET, along, floor, highest, land, near, port, type Port, type PortId } from './isles';
 import { CRAFT, PLANES, type PlaneId, type Trick } from './hangar';
 import { HELLO, LANDED, LOADS, type Load } from './loads';
@@ -96,7 +97,7 @@ export class Air implements Duty {
   water(): void {
     const P = this.plane, g = this.g, no = (s: string) => g.say(`Otto: "${s}"`); if (!P.C.float || P.parked || P.mode !== 'mine') return; if (P.skim) { P.skim = ''; return; }
     if (this.tank >= 0.2) { if (P.low) { no('We are sitting in it already. Take off first.'); return; } const at = splash(this), load = this.tank; this.tank = 0; this.rain = { ...at, y: P.y, fx: P.x, fz: P.z, vx: P.vx, vz: P.vz, t: 0, load }; g.fx.push('whoosh'); if (this.trip?.kind === 'fire') { pour(this, this.trip, at, load); return; }
-      const town = at.x > -80 && at.x < 1240 && at.z > -320 && at.z < 700, p = near(at.x, at.z), [u, v] = along(p, at.x, at.z); g.say(floor(at.x, at.z) < WET ? pick(g.r, ['The sea gets its water back.', 'A fish looks up, surprised.', 'Otto: "It was fine where it was."']) : Math.abs(v) < 60 && Math.abs(u) < p.len / 2 ? 'That is the cleanest runway in the islands.' : town ? 'Downtown gets a shower. One person opens an umbrella, too late.' : pick(g.r, ['A very wet hillside. The flowers are delighted.', 'Somebody\'s picnic is over.', 'A small rainbow, and then a lot of mud.'])); return; }
+      const town = inTown(at.x, at.z), p = near(at.x, at.z), [u, v] = along(p, at.x, at.z); g.say(floor(at.x, at.z) < WET ? pick(g.r, ['The sea gets its water back.', 'A fish looks up, surprised.', 'Otto: "It was fine where it was."']) : Math.abs(v) < 60 && Math.abs(u) < p.len / 2 ? 'That is the cleanest runway in the islands.' : town ? 'Downtown gets a shower. One person opens an umbrella, too late.' : pick(g.r, ['A very wet hillside. The flowers are delighted.', 'Somebody\'s picnic is over.', 'A small rainbow, and then a lot of mud.'])); return; }
     if (P.afloat) { no('Drive faster across the water, and it comes in by itself.'); return; } if (floor(P.x, P.z) >= WET || highest(P.x, P.z, P.h, P.v * 9) > 0.5) { no('We need open sea in front of us. It is the blue part.'); return; } if (P.y > 160) { no('Too high to scoop. Come down below 500 feet.'); return; }
     if (g.auto.on) { g.auto.stop(); this.auto = false; } P.otto = null; P.wheels = false; P.skim = 'down'; g.say('Otto helps to hold it just above the waves. You steer.');
   }

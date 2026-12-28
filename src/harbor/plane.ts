@@ -3,6 +3,7 @@ import type { City } from './city';
 import { clamp } from './data';
 import { CRAFT, type Craft, type PlaneId, type Trick } from './hangar';
 import { Heli } from './heli';
+import { inTown } from './boroughs';
 import { WET, along, floor, highest, near, place, roofAt, runway, stand, type Port } from './isles';
 import type { Inputs, Traffic } from './traffic';
 
@@ -43,7 +44,7 @@ export class Plane extends Heli {
   override get up(): boolean { return !this.low; }
   override get speed(): number { return this.v; }
   /** Buildings in the city and on the islands. */
-  override roof(x: number, z: number, r = 6): number { return Math.max(super.roof(x, z, r), x < -80 || x > 1240 || z < -460 || z > 900 ? roofAt(x, z, r * 0.4) : 0); }
+  override roof(x: number, z: number, r = 6): number { return Math.max(super.roof(x, z, r), !inTown(x, z) ? roofAt(x, z, r * 0.4) : 0); }
   private show(): void { const m = this.t2.me; m.ax = this.x; m.az = this.z; }
   /** Beside the terminal. */
   park(p: Port): void { const s = stand(p), m = this.t2.me; m.air = true; m.foot = false; m.walkTo = null; m.v = m.vx = m.vz = 0; m.lights = m.siren = false; this.x = s.x; this.z = s.z; this.h = s.h; this.y = p.id === 'skerry' ? 0.24 : p.y + 0.06; this.v = this.want = this.vx = this.vy = this.vz = this.power = this.pitch = this.roll = this.bank = this.hurt = this.nose = this.path = this.p = this.q = this.slip = this.hx = this.hy = 0; this.low = this.parked = true; this.wheels = true; this.gear = 1; this.belly = false; this.trick = this.did = null; this.smoke = 0; this.stalling = this.warn = false; this.mode = 'mine'; this.why = ''; this.touch = null; this.otto = null; this.t = 0; this.show(); }

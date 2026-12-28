@@ -3,6 +3,7 @@ import { dice } from '../gfx/noise';
 import type { Air } from './air';
 import { clamp, pick } from './data';
 import { CRAFT, type PlaneId, type Trick } from './hangar';
+import { skyline } from './boroughs';
 import { ISLES, PORTS, WET, along, floor, land, roofAt, stuff, type Port } from './isles';
 
 /** How big a ring is, to the middle of its edge. */
@@ -32,7 +33,7 @@ export function course(p: Port, n: number, id: PlaneId = 'kite'): Gate[] {
   for (let k = 0; k < N; k++) { if (r() < 0.35) bend = -bend; const out = Math.hypot(x - 1100, z + 900) > 4400 - step * 1.4, home = Math.atan2(p.x - x, p.z - z), want = out ? Math.atan2(1100 - x, -900 - z) : k > N * 0.55 ? home : h + bend * 0.75; g.push({ x, z, a: h, y: 45 + r() * 65 }); /* One bend runs into the next, with no sudden zigzags. */ /* The fastest planes go round in one wide circuit, since the map has no room for more. */ const w = step > 700 ? round * (k < 2 && n === 2 ? -0.3 : 0.33 + r() * 0.09) : clamp(wrap(want - h), -0.46, 0.46) * (out || k > N * 0.55 ? 1 : 0.5 + r() * 0.5); lean += clamp(w - lean, -0.34, 0.34); h += lean; x += Math.sin(h) * step; z += Math.cos(h) * step; }
   /* The map pushes planes back at its edge, so a course that reaches it slides in as a whole. */
   for (let n = 0; n < 8; n++) { const w = g.reduce((a, q) => (Math.hypot(q.x - 1100, q.z + 900) > Math.hypot(a.x - 1100, a.z + 900) ? q : a)), d = Math.hypot(w.x - 1100, w.z + 900); if (d <= 5800) break; const u = (d - 5750) / d, sx = (1100 - w.x) * u, sz = (-900 - w.z) * u; for (const q of g) { q.x += sx; q.z += sz; } }
-  const top = (X: number, Z: number) => { let t = WET; for (const [a, b] of [[0, 0], [45, 0], [-45, 0], [0, 45], [0, -45]]) t = Math.max(t, land(X + a, Z + b), roofAt(X + a, Z + b, 20)); return X > -80 && X < 1240 && Z > -320 && Z < 700 ? Math.max(t, 95) : t; };
+  const top = (X: number, Z: number) => { let t = WET; for (const [a, b] of [[0, 0], [45, 0], [-45, 0], [0, 45], [0, -45]]) t = Math.max(t, land(X + a, Z + b), roofAt(X + a, Z + b, 20)); return Math.max(t, skyline(X, Z)); };
   g.forEach((q, k) => { let t = top(q.x, q.z); for (const s of [g[k - 1], g[k + 1]]) if (s) for (let u = 0.05; u < 1; u += 0.05) t = Math.max(t, top(q.x + (s.x - q.x) * u, q.z + (s.z - q.z) * u) - 15); q.y += Math.max(0, t); const a = g[k - 1] ?? q, b = g[k + 1] ?? q; q.a = Math.atan2(b.x - a.x, b.z - a.z); });
   for (let k = N - 2; k >= 0; k--) g[k].y = Math.max(g[k].y, g[k + 1].y - step * 0.15); for (let k = 1; k < N; k++) g[k].y = Math.max(g[k].y, g[k - 1].y - step * 0.17); return g;
 }

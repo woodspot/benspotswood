@@ -2,19 +2,20 @@
 // They are laid out after the first six, with dice of their own, so nobody in an older career moves house.
 import type { City, Edge, Node, Place } from './city';
 import { EASTB, FIELD, PINE, PLACES, type Rand } from './data';
+import { borough } from './boroughs';
 
 /** The river runs north to south between these. */
 export const RIVER = { x0: 776, x1: 848 };
 /** Everything lies inside this. */
-export const BOUNDS = { x0: -26, z0: -400, x1: 1186, z1: 640.4 };
+export const BOUNDS = { x0: -976, z0: -400, x1: 1856, z1: 640.4 };
 export const PAD = { x: 1072, z: -35 }, RUNWAY = { x0: 1086, x1: 1120, z0: -386, z1: 236 }, LAKE = { x: 322, z: -57, w: 62, d: 32 }, DOME = { x: 306, z: -184 };
 /** Ground that can be walked and driven on: the west, the east, the pier and three bridges. */
-export const YARDS: [number, number, number, number][] = [[-26, -262, 776, 640.4], [848, -400, 1186, 640.4], [566, 620, 590, 733], [750, 264.4, 874, 287.6], [750, 608.4, 874, 631.6], [750, -124.1, 874, -105.9]];
+export const YARDS: [number, number, number, number][] = [[-976, -262, 776, 640.4], [848, -400, 1856, 640.4], [566, 620, 590, 733], [750, 264.4, 874, 287.6], [750, 608.4, 874, 631.6], [750, -124.1, 874, -105.9]];
 const BRIDGES: [number, number][] = [[276, 8], [620, 8], [-115, 5.5]];
 /** Ground beyond the blocks: edges, what it is made of, how deep its walls go, and how far it is lifted. */
 export const RIMS: [number, number, number, number, number, number, number][] = [
-  [-86, -322, -5.5, 642, 1, 0.5, 0], [-5.5, -322, 776, -240.5, 1, 5, 0], [755.5, -229.5, 776, -120.5, 1, 5, 0], [755.5, -109.5, 776, 268, 1, 5, 0], [755.5, 284, 776, 612, 1, 5, 0], [-5.5, 628, 776, 642, 1, 5, 0], [750, -240.5, 776, -229.5, 1, 5, 0],
-  [848, -460, 1246, -120.5, 1, 5, 0], [848, -109.5, 868.5, 268, 1, 5, 0], [848, 284, 868.5, 612, 1, 5, 0], [1015.5, -120.5, 1246, 268, 1, 0.5, 0], [879.5, 65.5, 1015.5, 268, 1, 0.5, 0], [1161.5, 268, 1246, 642, 1, 0.5, 0], [848, 628, 1161.5, 642, 1, 5, 0],
+  [-1036, -322, -955.5, 642, 1, 0.5, 0], [-955.5, -322, -5.5, -240.5, 1, 5, 0], [-955.5, 628, -575.5, 642, 3, 5, 0], [-575.5, 628, -5.5, 642, 1, 5, 0], [1248.5, -460, 1835.5, -259.5, 1, 5, 0], [1161.5, 628, 1835.5, 642, 1, 5, 0], [1835.5, -460, 1912, 642, 1, 0.5, 0], [-5.5, -322, 776, -240.5, 1, 5, 0], [755.5, -229.5, 776, -120.5, 1, 5, 0], [755.5, -109.5, 776, 268, 1, 5, 0], [755.5, 284, 776, 612, 1, 5, 0], [-5.5, 628, 776, 642, 1, 5, 0], [750, -240.5, 776, -229.5, 1, 5, 0],
+  [848, -460, 1248.5, -120.5, 1, 5, 0], [848, -109.5, 868.5, 268, 1, 5, 0], [848, 284, 868.5, 612, 1, 5, 0], [1015.5, -120.5, 1248.5, 268, 1, 0.5, 0], [879.5, 65.5, 1015.5, 268, 1, 0.5, 0], [848, 628, 1161.5, 642, 1, 5, 0],
   [RUNWAY.x0, RUNWAY.z0, RUNWAY.x1, RUNWAY.z1, 4, 0.4, 0.04], [1019, -112, 1062, 58, 2, 0.4, 0.04], [1062, -60, 1086, 58, 2, 0.4, 0.04], [884, 74, 1010, 150, 2, 0.4, 0.04], [PAD.x - 10, PAD.z - 10, PAD.x + 10, PAD.z + 10, 5, 0.5, 0.1],
   ...BRIDGES.flatMap(([z, h]): [number, number, number, number, number, number, number][] => [[776, z - h - 3.9, 848, z - h, 0, 0.9, 0], [776, z + h, 848, z + h + 3.9, 0, 0.9, 0]]),
 ];
@@ -56,18 +57,18 @@ export function grow(c: City, r: Rand): void {
     const m = block(ex[i], ez[j], ex[i + 1], ez[j + 1], 0, EASTB); if (j === 2 && i === 1) { c.put((m[0] + m[2]) / 2, m[1] + 22, m[2] - m[0] - 6, 42, 15, 'civic', 3, EASTB); c.put((m[0] + m[2]) / 2, m[3] - 7, m[2] - m[0] - 4, 13, 8, 'brick', 2, EASTB, 0, true); c.prop('marquee', m[0] + 3.2, m[1] + 22, -Math.PI / 2, 1); }
     else if ((i + j * 2) % 4 === 3) c.towers(...m, EASTB); else if (j === 3) c.strip(...m, EASTB); else c.rows(...m, EASTB);
   }
-  names(c); return;
+  names(c, 43, 64, c.first); return;
 }
 /** Give the newer named places a building with a front on the street. */
-function names(c: City): void {
-  PLACES.slice(43).forEach(([name, kind, district, open, close, color], n) => {
-    const at = SPOT[name], used = new Set(c.places.map((p) => p.b)), l = c.buildings.slice(c.first).filter((b) => !used.has(b.id) && !b.base && b.district === district && b.w > 6.5 && (at || kind === 'theater' ? true : kind === 'hotel' || kind === 'bank' ? b.look === 'tower' : b.look === 'brick' || b.look === 'low')), near = (b: { x: number; z: number }, x: number, z: number) => Math.hypot(b.x - x, b.z - z), spread = (b: { x: number; z: number }) => Math.min(90, ...c.places.filter((p) => p.district === district).map((p) => near(p, b.x, b.z)));
+export function names(c: City, from: number, to: number, since: number): void {
+  PLACES.slice(from, to).forEach(([name, kind, district, open, close, color], n) => {
+    const at = SPOT[name], used = new Set(c.places.map((p) => p.b)), l = c.buildings.slice(since).filter((b) => !used.has(b.id) && !b.base && b.district === district && b.w > 6.5 && (at || kind === 'theater' ? true : kind === 'hospital' || kind === 'school' ? b.look === 'civic' : kind === 'works' || kind === 'timber' ? b.look === 'plant' : kind === 'dock' && since > c.first ? b.look === 'shed' || b.look === 'low' : kind === 'office' ? b.look === 'tower' : kind === 'hotel' || kind === 'bank' ? b.look === 'tower' : b.look === 'brick' || b.look === 'low')), near = (b: { x: number; z: number }, x: number, z: number) => Math.hypot(b.x - x, b.z - z), spread = (b: { x: number; z: number }) => Math.min(90, ...c.places.filter((p) => p.district === district).map((p) => near(p, b.x, b.z)));
     const b = kind === 'theater' ? l.find((q) => q.look === 'civic')! : at ? l.sort((p, q) => near(p, ...at) - near(q, ...at))[0] : l.sort((p, q) => spread(q) + q.seed * 0.03 - spread(p) - p.seed * 0.03)[0]; if (!b) throw new Error(`Nowhere to put ${name}`);
-    const o = [[0, -1], [1, 0], [0, 1], [-1, 0]][b.front], k = c.blocks.find((q) => b.x > q.x0 && b.x < q.x1 && b.z > q.z0 && b.z < q.z1), id = 43 + n; b.place = id; b.home = false; const x = o[0] ? (k ? (o[0] > 0 ? k.x1 - 1.9 : k.x0 + 1.9) : 1017.4) : b.x, z = o[1] ? (k ? (o[1] > 0 ? k.z1 - 1.9 : k.z0 + 1.9) : b.z + o[1] * (b.d / 2 + 2)) : b.z; c.places.push({ id, name, kind, district, open, close, color, b: b.id, front: b.front, x, z } satisfies Place);
+    const o = [[0, -1], [1, 0], [0, 1], [-1, 0]][b.front], k = c.blocks.find((q) => b.x > q.x0 && b.x < q.x1 && b.z > q.z0 && b.z < q.z1), id = from + n; b.place = id; b.home = false; const x = o[0] ? (k ? (o[0] > 0 ? k.x1 - 1.9 : k.x0 + 1.9) : 1017.4) : b.x, z = o[1] ? (k ? (o[1] > 0 ? k.z1 - 1.9 : k.z0 + 1.9) : b.z + o[1] * (b.d / 2 + 2)) : b.z; c.places.push({ id, name, kind, district, open, close, color, b: b.id, front: b.front, x, z } satisfies Place);
   });
 }
 /** Which of the newer districts a spot is in, or -1. */
-export function outer(x: number, z: number): number { return x > (RIVER.x0 + RIVER.x1) / 2 ? (z < 268 ? FIELD : EASTB) : z < -6 ? PINE : -1; }
+export function outer(x: number, z: number): number { const far = borough(x, z); if (far >= 0) return far; return x > (RIVER.x0 + RIVER.x1) / 2 ? (z < 268 ? FIELD : EASTB) : z < -6 ? PINE : -1; }
 /** Hard ground away from the streets, where a car runs freely. */
 export const paved = (x: number, z: number): boolean => (x > RUNWAY.x0 && x < RUNWAY.x1 && z > RUNWAY.z0 && z < RUNWAY.z1) || (x > 1019 && x < 1086 && z > -112 && z < 58) || (x > 884 && x < 1010 && z > 74 && z < 150);
 export const isBridge = (e: Edge | null | undefined): boolean => !!e?.bridge;

@@ -23,7 +23,7 @@ const other = (r: Rand, all: string[], not: string) => pick(r, all.filter((v) =>
 
 export function makeCase(city: City, folk: Person[], r: Rand, id: number, day: number, hour: number, who = -1, kindId = ''): Case {
   const free = folk.filter((p) => !p.jailed && p.wanted === ''); for (let tries = 0; ; tries++) {
-    const k = kindId ? CASES.findIndex((c) => c.id === kindId) : Math.floor(r() * CASES.length), kind = CASES[k], spots = city.places.filter((p) => kind.at.includes(p.kind)), place = pick(r, spots), culprit = who >= 0 ? folk[who] : pick(r, free), others = shuffle(r, free.filter((p) => p !== culprit)).slice(0, 5), T = (p: Person, q: Key) => trait(p, q, city);
+    const k = kindId ? CASES.findIndex((c) => c.id === kindId) : Math.floor(r() * CASES.length), kind = CASES[k], spots = city.places.filter((p) => kind.at.includes(p.kind)), place = pick(r, spots), /* Suspects live near the scene, so a case is not a tour of the whole city. */ local = free.filter((p) => Math.hypot(p.home.x - place.x, p.home.z - place.z) < 800), pool = local.length > 24 && tries < 40 ? local : free, culprit = who >= 0 ? folk[who] : pick(r, pool), others = shuffle(r, pool.filter((p) => p !== culprit)).slice(0, 5), T = (p: Person, q: Key) => trait(p, q, city);
     const firm = shuffle(r, ['shoe', 'tire', 'paint', 'trace', 'haunt'] as Key[]).slice(0, 4), left = others.filter((o) => firm.every((q) => T(o, q) === T(culprit, q))); if (left.length) continue;
     // A good puzzle: nobody is ruled out by everything, and no one clue settles it.
     if (tries < 400 && (firm.some((q) => others.every((o) => T(o, q) !== T(culprit, q))) && r() < 0.8 || others.filter((o) => firm.some((q) => T(o, q) === T(culprit, q))).length < 3)) continue;
