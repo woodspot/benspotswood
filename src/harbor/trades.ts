@@ -63,8 +63,8 @@ export const BEATS: Record<Beat, { title: string; tips: string[]; pay: number; m
 };
 
 // ── The merit shop ───────────────────────────────────────────────
-export type RigId = 'police' | 'engine' | 'ambulance' | 'tow' | 'heli' | 'sky';
-export const RIGS: Record<RigId, [string, number]> = { police: ['Patrol car', 0xffffff], engine: ['Fire engine', 0xb3150f], ambulance: ['Ambulance', 0xffffff], tow: ['Tow truck', 0xd8781c], heli: ['Police helicopter', 0x16264a], sky: ['News helicopter', 0xf0f0ee] };
+export type RigId = 'police' | 'engine' | 'ambulance' | 'tow' | 'heli' | 'sky' | 'plane';
+export const RIGS: Record<RigId, [string, number]> = { police: ['Patrol car', 0xffffff], engine: ['Fire engine', 0xb3150f], ambulance: ['Ambulance', 0xffffff], tow: ['Tow truck', 0xd8781c], heli: ['Police helicopter', 0x16264a], sky: ['News helicopter', 0xf0f0ee], plane: ['Cargo plane', 0xe9b23a] };
 export const COATS: Record<string, [string, number, number]> = { black: ['Midnight black', 0x17191d, 120], teal: ['Harbor teal', 0x137c80, 120], blue: ['Deep sea blue', 0x1c3f9a, 120], orange: ['Sunset orange', 0xe0601a, 120], lime: ['Lime', 0x86c226, 160], pink: ['Bubblegum pink', 0xf07ab0, 200], purple: ['Purple reign', 0x5c2a9c, 200], gold: ['Solid gold', 0xe0a82a, 500] };
 export type GoodId = 'priya' | 'moses' | 'dale' | 'ines' | 'cinder' | 'nut' | 'coffee' | 'bunks' | 'goat';
 export const GOODS: Record<GoodId, { name: string; group: 'Crew' | 'Station dogs' | 'The station'; about: string; cost: number }> = {
@@ -78,3 +78,13 @@ export const GOODS: Record<GoodId, { name: string; group: 'Crew' | 'Station dogs
   bunks: { name: 'Better mattresses', group: 'The station', about: 'You start every shift rested, and run a third longer before you are out of breath.', cost: 220 },
   goat: { name: 'A golden statue of the goat', group: 'The station', about: 'Stands outside Harbor Police for everybody to see. The goat has visited it twice.', cost: 700 },
 };
+
+// ── Flying ───────────────────────────────────────────────────────
+export const AIR_RANKS = steps(['Plane Washer', 'Junior Pilot', 'Island Hopper', 'Bush Pilot', 'First Officer', 'Captain', 'Senior Captain', 'Legend of the Bay']);
+export type AirId = 'engines' | 'seats' | 'straps' | 'tires' | 'tips' | 'otto';
+export const AIR_PERKS: Record<AirId, [string, string]> = {
+  engines: ['Bigger engines', 'The plane flies a sixth faster, and leaves the ground sooner'], seats: ['Soft seats', 'Passengers only mind half as much'], straps: ['Proper straps', 'Cargo only suffers half as much'],
+  tires: ['Big soft tires', 'Every landing feels gentler than it was'], tips: ['Known on every island', 'Every job is worth a fifth more'], otto: ["Otto's license", 'You get full merit when Otto lands for you'],
+};
+export interface AirCareer { merit: number; rank: number; day: number; owed: number; perks: AirId[]; stats: { flights: number; people: number; cargo: number; butter: number } }
+export const newAir = (): AirCareer => ({ merit: 0, rank: 0, day: 1, owed: 0, perks: [], stats: { flights: 0, people: 0, cargo: 0, butter: 0 } });

@@ -1,0 +1,78 @@
+// The world beyond the city: four islands, their airports, and how high the ground is anywhere.
+// Units are meters. A heading of 0 points along +z, which is south on the map.
+import { dice } from '../gfx/noise';
+import { SHORE } from './city';
+import { clamp } from './data';
+import { RUNWAY } from './outskirts';
+
+export const WET = -1.2;
+const smooth = (a: number, b: number, x: number): number => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+export type PortId = 'skerry' | 'gull' | 'cinder' | 'brine' | 'frost';
+export interface Port { id: PortId; name: string; /** The middle of the runway. */ x: number; z: number; /** Which way the runway points. */ a: number; len: number; wide: number; y: number; grass?: boolean; /** The side the terminal is on: 1 is left, looking along the runway. */ side: 1 | -1; /** Planes only come in one way here. */ way?: 1 | -1; about: string }
+export const PORTS: Port[] = [
+  { id: 'skerry', name: 'Skerry Field', x: (RUNWAY.x0 + RUNWAY.x1) / 2, z: (RUNWAY.z0 + RUNWAY.z1) / 2, a: 0, len: RUNWAY.z1 - RUNWAY.z0, wide: RUNWAY.x1 - RUNWAY.x0, y: 0.18, side: -1, way: 1, about: 'Home. The coffee is free, and you can taste why.' },
+  { id: 'gull', name: 'Gull Rock', x: 2700, z: 1720, a: 1.05, len: 430, wide: 30, y: 6, grass: true, side: 1, about: 'A short grass strip, a lighthouse, and more gulls than people. The gulls hold meetings.' },
+  { id: 'cinder', name: 'Cinder Key', x: -1740, z: 2730, a: 2.226, len: 640, wide: 34, y: 7, side: 1, about: 'A warm island with a volcano on it. The volcano is asleep. It snores.' },
+  { id: 'brine', name: 'Saint Brine', x: 4120, z: -480, a: 0.35, len: 900, wide: 42, y: 8, side: 1, about: 'The big city across the water. Everybody there is late for something.' },
+  { id: 'frost', name: 'Frostholm', x: 800, z: -4200, a: 1.72, len: 720, wide: 34, y: 42, side: 1, about: 'Snow, mountains, and a runway between them. Soup is a currency here.' },
+];
+export const port = (id: PortId): Port => PORTS.find((p) => p.id === id)!;
+interface Isle { id: PortId; x: number; z: number; r: number; seed: number; base: number; /** x, z, how wide, how high, and whether it has a hole in the top. */ peaks: [number, number, number, number, number?][]; /** Flat ground for a town: x, z, how far, how high. */ flat?: [number, number, number, number] }
+export const ISLES: Isle[] = [
+  { id: 'gull', x: 2690, z: 1740, r: 430, seed: 1.3, base: 7, peaks: [[2880, 1950, 130, 26]], flat: [2560, 1880, 60, 8] },
+  { id: 'cinder', x: -1960, z: 2440, r: 960, seed: 4.1, base: 10, peaks: [[-2200, 2180, 610, 360, 1], [-1560, 2080, 240, 70]], flat: [-1700, 2440, 110, 12] },
+  { id: 'brine', x: 4380, z: -380, r: 1180, seed: 2.2, base: 11, peaks: [[5100, 150, 420, 150], [4950, -950, 380, 120], [3900, 330, 260, 60]], flat: [4600, -330, 330, 10] },
+  { id: 'frost', x: 820, z: -4260, r: 1330, seed: 5.6, base: 34, peaks: [[420, -4860, 560, 420], [1080, -4960, 600, 510], [1640, -4700, 420, 260], [900, -3560, 460, 230], [260, -3640, 340, 170]], flat: [980, -4010, 130, 43] },
+];
+/** Where a spot is, seen from a runway: how far along it, and how far to the left. */
+export const along = (p: Port, x: number, z: number): [number, number] => { const s = Math.sin(p.a), c = Math.cos(p.a), dx = x - p.x, dz = z - p.z; return [dx * s + dz * c, dx * c - dz * s]; };
+export const from = (p: Port, u: number, v: number): { x: number; z: number } => { const s = Math.sin(p.a), c = Math.cos(p.a); return { x: p.x + s * u + c * v, z: p.z + c * u - s * v }; };
+/** Where a plane is loaded: beside the runway, looking at it. */
+export const stand = (p: Port): { x: number; z: number; h: number } => (p.id === 'skerry' ? { x: 1072, z: -35, h: Math.PI / 2 } : { ...from(p, 0, p.side * (p.wide / 2 + 30)), h: p.a - p.side * Math.PI / 2 });
+/** Level ground round a runway, and a clear way in and out at both ends. */
+function level(p: Port, h: number, x: number, z: number): number { const [u, v] = along(p, x, z), end = Math.abs(u) - p.len / 2 - 50, e = Math.hypot(Math.max(0, end), Math.max(0, Math.abs(v) - 78)), n = p.y + (h - p.y) * smooth(0, 120, e), du = Math.max(0, end); return Math.min(n, p.y + du * 0.025 + Math.max(0, Math.abs(v) - 78 - du * 0.1) * 0.75); }
+const wave = (x: number, z: number, s: number): number => Math.sin(x * 0.013 + z * 0.009 + s) + Math.sin(z * 0.017 - x * 0.008 + s * 2) + 0.6 * Math.sin(x * 0.037 + s) * Math.sin(z * 0.033) + 0.3 * Math.sin(x * 0.083 - z * 0.07 + s);
+function isle(i: Isle, x: number, z: number): number {
+  const dx = x - i.x, dz = z - i.z, d = Math.hypot(dx, dz); if (d > i.r * 1.35) return -8; const t = Math.atan2(dx, dz), r = d / i.r * (1 + 0.1 * Math.sin(t * 3 + i.seed) + 0.06 * Math.sin(t * 5 + i.seed * 2) + 0.03 * Math.sin(t * 11 + i.seed)), n = wave(x, z, i.seed), inner = smooth(1.02, 0.84, r), up = smooth(0.94, 0.62, r); let h = -8 + inner * 8.6 + up * i.base * (1 + n * 0.16);
+  for (const [px, pz, w, high, hole] of i.peaks) { const q = Math.hypot(x - px, z - pz), a = Math.atan2(x - px, z - pz), k = clamp(1 - q / w * (1 + 0.09 * Math.sin(a * 5 + i.seed) + 0.05 * Math.sin(a * 9 + 1)), 0, 1); if (!k) continue; let u = hole ? k ** 1.7 : k * k * (1.55 - 0.55 * k); if (!hole) u *= 1 + n * 0.13 * (1 - k * 0.5); u *= high; if (hole) { const rim = high * 0.79; if (u > rim) u = rim - (u - rim) * 1.1; } h += u * inner; }
+  if (i.flat) { const [fx, fz, w, y] = i.flat; h += (y - h) * smooth(w * 1.5, w, Math.hypot(x - fx, z - fz)); } return level(PORTS.find((p) => p.id === i.id)!, h, x, z);
+}
+/** The land the city stands on, with the hills behind it and the far side of the bay. It runs out into the sea all round. */
+export function mainland(x: number, z: number): number {
+  const n = Math.sin(x * 0.011 + z * 0.007) + Math.sin(z * 0.013 - x * 0.006 + 2) + 0.5 * Math.sin(x * 0.031 + 1) * Math.sin(z * 0.027), gapTo = (x0: number, z0: number, x1: number) => Math.hypot(Math.max(x0 - x, x - x1, 0), Math.max(z0 - z, 0)), out = Math.min(gapTo(-76, -312, 790), gapTo(834, -450, 1236)), river = smooth(92, 30, Math.abs(x - 812)), far = Math.max(0, z - 1020), side = z > SHORE ? smooth(0, 160, z - SHORE) : 0;
+  let h = Math.abs(x - 812) < 34 && z < SHORE + 40 ? -7 : z > SHORE - 24 ? Math.max(-7, -7 * Math.min(1, side * 2 + 0.6) + smooth(0, 240, far) * (34 + n * 15) + smooth(100, 420, out) * (1 - side * 0.7) * (30 + n * 12)) : out > 0 ? smooth(0, 330, out) * (62 + n * 24) * (1 - river) - 0.4 : -0.4;
+  const rim = Math.min(x + 1060, 2140 - x, z + 1220, 1580 - z) + n * 22; if (rim < 330) h = -8 + (h + 8) * smooth(20, 330, rim); if (z < RUNWAY.z0) { const du = RUNWAY.z0 - z; h = Math.min(h, du * 0.025 + Math.max(0, Math.abs(x - PORTS[0].x) - 70 - du * 0.1) * 0.75); } return h;
+}
+const inside = (x: number, z: number): boolean => x > -1060 && x < 2140 && z > -1220 && z < 1580;
+/** The height of the land or the sea bed. */
+export function land(x: number, z: number): number { let h = inside(x, z) ? mainland(x, z) : -8; for (const i of ISLES) if (Math.abs(x - i.x) < i.r * 1.4 && Math.abs(z - i.z) < i.r * 1.4) h = Math.max(h, isle(i, x, z)); return h; }
+/** What a wheel would touch. Below WET it is water. */
+export function floor(x: number, z: number): number { if (x > -76 && x < 1236 && z > -312 && z < SHORE && (x < 776 || x > 848)) return x > RUNWAY.x0 && x < RUNWAY.x1 && z < RUNWAY.z1 ? 0.18 : 0.14; const p = near(x, z), [u, v] = along(p, x, z); if (Math.abs(u) <= p.len / 2 + 0.01 && Math.abs(v) <= p.wide / 2 + 0.01) return p.y; return Math.max(land(x, z), WET - 0.01); }
+export const wet = (x: number, z: number): boolean => floor(x, z) < WET;
+export const near = (x: number, z: number): Port => PORTS.reduce((a, b) => (Math.hypot(b.x - x, b.z - z) < Math.hypot(a.x - x, a.z - z) ? b : a));
+/** On a runway, and which one. */
+export function runway(x: number, z: number): Port | null { const p = near(x, z), [u, v] = along(p, x, z); return Math.abs(u) < p.len / 2 + 4 && Math.abs(v) < p.wide / 2 + 3 ? p : null; }
+/** Whose land this is, or nobody's out at sea. */
+export function place(x: number, z: number): string { for (const i of ISLES) if (Math.hypot(x - i.x, z - i.z) < i.r * 1.05) return port(i.id).name; return inside(x, z) && land(x, z) > WET ? 'Night Harbor' : 'Open water'; }
+
+// ── What stands on the islands ───────────────────────────────────
+export interface Block { kind: 'house' | 'tower' | 'terminal' | 'hangar' | 'light' | 'church' | 'cabin'; x: number; y: number; z: number; a: number; w: number; d: number; h: number; tint: number }
+export interface Tree { kind: 'pine' | 'snow' | 'palm' | 'round'; x: number; y: number; z: number; s: number; a: number }
+export interface Stuff { blocks: Block[]; trees: Tree[] }
+const HOUSE = [0xd8cdb8, 0xb8c6cc, 0xd0a890, 0xc8b070, 0x9fb09a, 0xe4ded2], TALL = [0x9aa4ac, 0xb4a890, 0x7f929c, 0xa89a88, 0x8c8f94], WARMS = [0xe8c8a0, 0xe0a890, 0xf0e6d0, 0x9fc4c0, 0xe8d088];
+const made = new Map<PortId, Stuff>();
+export function stuff(id: PortId): Stuff {
+  const had = made.get(id); if (had) return had; const o: Stuff = { blocks: [], trees: [] }, i = ISLES.find((q) => q.id === id), p = port(id); made.set(id, o); if (!i) return o; const r = dice(Math.round(i.seed * 1000)), clear = (x: number, z: number, m: number) => { const [u, v] = along(p, x, z); return Math.abs(v) > p.wide / 2 + m && !(Math.abs(u) > p.len / 2 && Math.abs(v) < 95 + (Math.abs(u) - p.len / 2) * 0.1); };
+  const put = (kind: Block['kind'], x: number, z: number, a: number, w: number, d: number, h: number, tint: number) => { o.blocks.push({ kind, x, y: land(x, z), z, a, w, d, h, tint }); }, side = (u: number, v: number) => from(p, u, p.side * (p.wide / 2 + v)), face = p.a - p.side * Math.PI / 2, wide = id === 'gull' ? 0.6 : id === 'brine' ? 1.7 : 1;
+  { const t = side(0, 64), q = side(-62 * Math.max(1, wide), 58); put('terminal', t.x, t.z, face, 44 * wide, 15, id === 'brine' ? 12 : 7, id === 'frost' ? 0x9a5a3c : 0xe4e0d6); if (id !== 'gull') put('hangar', q.x, q.z, face, 30, 26, 11, 0x8a98a0); }
+  const [fx, fz, fw] = i.flat!, taken = (x: number, z: number, m: number) => o.blocks.some((b) => Math.hypot(b.x - x, b.z - z) < (b.w + b.d) / 4 + m);
+  if (id === 'brine') { for (let a = -7; a <= 7; a++) for (let b = -7; b <= 7; b++) { const x = fx + a * 40 + (r() - 0.5) * 4, z = fz + b * 40 + (r() - 0.5) * 4, d = Math.hypot(x - fx, z - fz); if (d > fw * 0.95 || a % 4 === 0 && b % 4 === 0 || !clear(x, z, 105)) continue; const mid = Math.max(0, 1 - d / (fw * 0.6)); if (r() < 0.25 + mid) put('tower', x, z, 0, 18 + r() * 9, 18 + r() * 9, 12 + mid * mid * (40 + r() * 70) + r() * 12, TALL[Math.floor(r() * 5)]); else put('house', x, z, Math.floor(r() * 4) * Math.PI / 2, 11 + r() * 4, 9 + r() * 3, 6, HOUSE[Math.floor(r() * 6)]); } }
+  else { const N = id === 'gull' ? 9 : id === 'cinder' ? 34 : 26; for (let n = 0, k = 0; n < N && k < 400; k++) { const a = r() * 6.283, d = Math.sqrt(r()) * fw, x = fx + Math.sin(a) * d, z = fz + Math.cos(a) * d; if (!clear(x, z, 95) || taken(x, z, 9) || land(x, z) < 2) continue; n++; put(id === 'frost' ? 'cabin' : 'house', x, z, r() * 6.283, 9 + r() * 4, 8 + r() * 2, 5, (id === 'cinder' ? WARMS : id === 'frost' ? [0x7a4a30, 0x8a3a2c, 0x5e4634] : HOUSE)[Math.floor(r() * (id === 'cinder' ? 5 : id === 'frost' ? 3 : 6))]); } if (id !== 'gull') put('church', fx, fz, r() * 6, 9, 15, 9, 0xf0ece0); }
+  if (id === 'gull') put('light', 2880, 1950, 0, 7, 7, 26, 0xf2f0ea); if (id === 'cinder') { let q = 0; for (let k = 0; k < 60; k++) { const a = p.a + Math.PI / 2 + (r() - 0.5) * 2, x = p.x + Math.sin(a) * k * 9, z = p.z + Math.cos(a) * k * 9; if (land(x, z) > 1.5 && land(x, z) < 6) q = k; } const x = i.x + 700, z = i.z - 330; if (q >= 0 && land(x, z) > 0) put('light', x, z, 0, 7, 7, 22, 0xe8b0a0); }
+  const want = { gull: 90, cinder: 520, brine: 420, frost: 700, skerry: 0 }[id]; for (let n = 0, k = 0; n < want && k < want * 14; k++) { const a = r() * 6.283, d = Math.sqrt(r()) * i.r, x = i.x + Math.sin(a) * d, z = i.z + Math.cos(a) * d, h = land(x, z), steep = Math.abs(land(x + 5, z) - h) + Math.abs(land(x, z + 5) - h), beach = h < 5; if (h < 0.6 || h > (id === 'frost' ? 230 : id === 'cinder' ? 150 : 110) || steep > 7 || !clear(x, z, 88) || taken(x, z, 7) || (id !== 'cinder' && beach) || wave(x, z, 9) < -0.5) continue; n++; o.trees.push({ kind: id === 'frost' ? (h > 60 || r() < 0.5 ? 'snow' : 'pine') : id === 'cinder' ? (beach || r() < 0.5 ? 'palm' : 'round') : r() < 0.4 ? 'pine' : 'round', x, y: h - 0.2, z, s: 0.8 + r() * 0.7, a: r() * 6.283 }); }
+  return o;
+}
+/** The top of a building on an island, if there is one right here. */
+export function roofAt(x: number, z: number, m = 0): number { let top = -99; for (const i of ISLES) if (Math.hypot(x - i.x, z - i.z) < i.r) for (const b of stuff(i.id).blocks) if (Math.hypot(x - b.x, z - b.z) < Math.hypot(b.w, b.d) / 2 * 0.86 + m) top = Math.max(top, b.y + b.h); return top; }
+/** The highest thing along a line, for flying over it all. */
+export function highest(x: number, z: number, h: number, far: number): number { let top = 0; for (let d = 0; d <= far; d += 60) for (const o of [-70, 0, 70]) top = Math.max(top, land(x + Math.sin(h) * d + Math.cos(h) * o, z + Math.cos(h) * d - Math.sin(h) * o)); return top; }

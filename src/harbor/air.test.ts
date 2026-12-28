@@ -1,0 +1,34 @@
+// The airline: getting off the ground, down again, and paid.
+import { describe, expect, it } from 'vitest';
+import { dice } from '../gfx/noise';
+import { City } from './city';
+import { Game, newCareer } from './game';
+import { ISLES, PORTS, WET, along, floor, from, land, near, port, stand, stuff } from './isles';
+import { LOADS } from './loads';
+import { Plane } from './plane';
+import { purse } from './shop';
+import { Traffic, type Inputs } from './traffic';
+
+const rest = (): Inputs => ({ steer: 0, gas: 0, hand: false, mx: 0, mz: 0, run: false, lift: 0 });
+const city = new City(), fresh = () => new Plane(city, new Traffic(city, dice(3)));
+/** Let Otto fly until he is down, or something goes wrong. */
+function trip(P: Plane, to: (typeof PORTS)[number], secs = 260): string { P.fly_(to, true); let t = 0; for (; t < secs; t += 1 / 30) { const w = P.hand(), i = rest(); i.steer = w.steer; i.gas = w.gas; i.lift = w.lift; P.tick(1 / 30, i); if (P.mode !== 'mine') return `crash ${P.why} at ${P.x.toFixed(0)},${P.z.toFixed(0)}`; if (P.touch && P.v < 0.6) return `down ${P.touch.port?.id ?? 'nowhere'} sink ${P.touch.sink.toFixed(1)} off ${P.touch.off.toFixed(0)} t ${t.toFixed(0)}`; } return `lost at ${P.x.toFixed(0)},${P.z.toFixed(0)},${P.y.toFixed(0)}`; }
+
+describe('the islands', () => {
+  it('have level runways on dry land, with a clear way in', () => { for (const p of PORTS) { for (let u = -p.len / 2; u <= p.len / 2; u += 20) for (const v of [-p.wide / 2, 0, p.wide / 2]) { const q = from(p, u, v); expect(Math.abs(floor(q.x, q.z) - p.y)).toBeLessThan(0.3); if (p.id !== 'skerry') expect(land(q.x, q.z)).toBeCloseTo(p.y, 1); } for (const w of p.way ? [p.way] : [1, -1]) for (let d = 60; d < 1500; d += 40) { const q = from(p, -w * (p.len / 2 + d), 0); expect(land(q.x, q.z)).toBeLessThan(p.y + 1 + (d + 90) * 0.075 - 3); } } });
+  it('stand apart in the sea', () => { for (const a of ISLES) for (let k = 0; k < 24; k++) expect(land(a.x + Math.sin(k * 0.26) * a.r * 1.3, a.z + Math.cos(k * 0.26) * a.r * 1.3)).toBeLessThan(WET); });
+  it('keep buildings and trees off the runway', () => { for (const i of ISLES) { const p = port(i.id), s = stuff(i.id), here = stand(p); expect(s.blocks.length).toBeGreaterThan(5); for (const b of [...s.blocks, ...s.trees]) { const [u, v] = along(p, b.x, b.z); if (Math.abs(u) < p.len / 2 + 200) expect(Math.abs(v), `${i.id} ${b.kind} ${u} ${v}`).toBeGreaterThan(p.wide / 2 + 14); expect(Math.hypot(b.x - here.x, b.z - here.z)).toBeGreaterThan(18); } } });
+});
+describe('the plane', () => {
+  it('can be flown by Otto between any two airports, and put down softly', () => { const bad: string[] = []; for (const a of PORTS) for (const b of PORTS) { if (a === b) continue; const P = fresh(); P.park(a); P.lineup(a, a.way ?? (along(a, b.x, b.z)[0] > 0 ? 1 : -1)); const s = trip(P, b); if (!s.startsWith(`down ${b.id}`) || P.touch!.sink > 3.4 || P.touch!.off > 9) bad.push(`${a.id} to ${b.id}: ${s}`); } expect(bad).toEqual([]); });
+  it('needs speed before it leaves the ground, and flies level hands off', () => { const P = fresh(), p = port('brine'); P.park(p); P.lineup(p, 1); const i = rest(); i.lift = 1; for (let k = 0; k < 60; k++) P.tick(1 / 30, i); expect(P.low).toBe(true); i.gas = 1; let t = 0; for (; P.low && t < 20; t += 1 / 30) P.tick(1 / 30, i); expect(t).toBeGreaterThan(3); expect(t).toBeLessThan(10); for (let k = 0; k < 240; k++) P.tick(1 / 30, i); const h = P.y; expect(h).toBeGreaterThan(40); const free = rest(); for (let k = 0; k < 90; k++) P.tick(1 / 30, free); const y = P.y; for (let k = 0; k < 150; k++) P.tick(1 / 30, free); expect(Math.abs(P.y - y)).toBeLessThan(2); });
+  it('comes down hard only for those who ask for it', () => { const p = port('brine'), drop = (soft: boolean) => { const P = fresh(); P.park(p); P.lineup(p, 1); P.low = false; P.y = p.y + 60; P.v = P.want = 38; const i = rest(); for (let k = 0; k < 900 && !P.touch; k++) { i.lift = soft && P.y < p.y + 3 ? 0 : -1; i.gas = soft && P.y < p.y + 6 && P.want > 32 ? -1 : 0; P.tick(1 / 30, i); } return P; }; const a = drop(false), b = drop(true); expect(a.mode).toBe('mine'); expect(a.touch!.sink).toBeLessThan(4.2); expect(b.touch!.sink).toBeLessThan(a.touch!.sink); expect(b.touch!.sink).toBeLessThan(1.6); });
+  it('does not survive the sea or a mountain, but the pilot does', () => { const g = new Game(newCareer(4), 0, undefined, 'air'), A = g.air!, P = A.plane; g.talk = null; A.job = A.offers.find((o) => !o.boat) ?? A.offers[0]; P.parked = P.low = false; P.x = 1900; P.z = 2600; P.y = 4; P.v = P.want = 40; const i = rest(); i.lift = -1; for (let k = 0; k < 400 && !g.talk; k++) g.tick(1 / 30, i); expect(P.parked).toBe(true); expect(A.job).toBeNull(); expect(g.talk!.title).toBe('Everybody is fine'); expect(g.tr.me.air).toBe(true); });
+});
+describe('a shift at Cloudbase Air', () => {
+  it('goes from the board to the pay, for every kind of load', () => {
+    for (const kind of ['box', 'folk', 'sick'] as const) { const c = newCareer(9), g = new Game(c, 0, dice(kind.length * 77), 'air'), A = g.air!, P = A.plane, i = rest(); for (let k = 0; k < 90 && !g.talk; k++) g.tick(1 / 30, i); expect(g.talk!.opts.length).toBe(4); const load = LOADS.find((l) => l.kind === kind && !l.from)!, j = A.offers[0]; j.load = load; delete j.boat; j.to = port('gull'); g.choose(0); g.choose(0); expect(P.parked).toBe(false); expect(g.drive(j.to.x, j.to.z, j.to.name)).toBe(true); A.help(); P.fly_(j.to, true); g.auto.to(j.to.x, j.to.z, j.to.name); for (let k = 0; k < 9000 && !(P.touch && P.v < 0.6); k++) { const w = g.steer(0, 0, 1 / 30); if (w) { i.steer = w.steer; i.gas = w.gas; i.lift = w.lift ?? 0; } g.tick(1 / 30, i); } expect(P.mode).toBe('mine'); const q = g.prompt()!; expect(q.label).toMatch(/Unload|Let them off/); q.go(); expect(c.air!.merit).toBeGreaterThan(10); expect(purse(c)).toBe(c.air!.merit); expect(g.report().rank).toBeTruthy(); }
+  });
+  it('drops a crate near a boat', () => { const g = new Game(newCareer(5), 0, undefined, 'air'), A = g.air!, P = A.plane, j = { ...A.offers[0], load: LOADS.find((l) => l.kind === 'drop')!, boat: { x: 2600, z: 3600 }, crates: 3 }; g.talk = null; A.job = j; P.parked = P.low = false; P.x = 2600; P.z = 3480; P.y = 60; P.h = 0; P.v = P.want = 60; const i = rest(); g.tick(1 / 30, i); for (let k = 0; k < 30; k++) g.tick(1 / 30, i); A.drop(); for (let k = 0; k < 260; k++) g.tick(1 / 30, i); expect(A.job).toBeNull(); expect(A.c.merit).toBeGreaterThan(20); });
+  it('always has offers that go somewhere else', () => { const g = new Game(newCareer(6), 1, undefined, 'air'), A = g.air!; for (const p of PORTS) for (let k = 0; k < 20; k++) { A.at = p; (A as unknown as { stock(): void }).stock(); expect(A.offers.length).toBe(3); for (const o of A.offers) if (o.boat) expect(floor(o.boat.x, o.boat.z)).toBeLessThan(WET); else expect(o.to).not.toBe(p); } expect(near(4100, -500).id).toBe('brine'); });
+});

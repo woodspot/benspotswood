@@ -154,6 +154,8 @@ switch ($action) {
             $t = (int) ($entry['t'] ?? 0);
             $v = $entry['v'] ?? null;
             if ($v !== null && (!is_string($v) || strlen($v) > 2 * 1024 * 1024)) continue;
+            // `was`: only if nobody else has changed it since the sender last looked.
+            if (isset($entry['was']) && isset($state[$key]) && (int) $state[$key]['t'] !== (int) $entry['was']) continue;
             if (!isset($state[$key]) || $t >= (int) $state[$key]['t']) $state[$key] = ['v' => $v, 't' => $t];
         }
         writeJson($statePath, stateOut($state));

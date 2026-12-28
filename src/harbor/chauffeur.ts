@@ -7,7 +7,7 @@ import { hullOf, type Hull } from './wreck';
 
 /** A step of the way: a spot, its direction, how fast to take it, and the crossing it leads into if it is a stop line. */
 interface Step { x: number; z: number; h: number; s: number; top: number; bend: boolean; line: number; ew: boolean; off: number }
-export interface Wheel { steer: number; gas: number; hand: boolean }
+export interface Wheel { steer: number; gas: number; hand?: boolean; /** Up or down, in the air. */ lift?: number }
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a)), OUT = 3.6;
 export class Chauffeur {
   /** Somebody is after us, so lights are only advice. */ rush = false;
