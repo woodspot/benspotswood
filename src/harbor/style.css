@@ -70,3 +70,4 @@ body.touch #kit { top: calc(66px + var(--safe-t)); width: 172px; padding: 7px 11
 .jobs button:first-child { grid-column: 1 / -1; }
 [data-c] small { display: block; }
 @media (orientation: portrait) and (max-width: 760px) { body.touch.plane #kit { top: calc(314px + var(--safe-t)); } }
+#lever { width: 130px; height: 8px; border-radius: 4px; margin: 8px 0 0 auto; background: rgba(0, 0, 0, 0.5); overflow: hidden; } #lever u { display: block; height: 100%; background: var(--amber); } body.touch #lever { width: 90px; margin: 4px auto 0; } body.plane #hurt { display: none; } body.touch.plane #p-gas { font-size: 14px; line-height: 1.2; } body.touch.plane #p-brake { width: 84px; height: 84px; font-size: 13px; line-height: 1.2; }
