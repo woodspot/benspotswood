@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { Flock } from '../gfx/flock';
 import { patch, type Quality, type Shared } from '../gfx/stage';
 import { HUMAN, HUMAN_SHADE } from './surfaces';
-import { MODELS, OFFICER } from './roles';
+import { FIREMAN, MODELS, OFFICER, WORKER } from './roles';
 
 const DIR = '/harbor/people/', V1 = '?v=1', ROWS = 96, BONES = 30, BODY = 23;
 /** Bones by number. */
@@ -55,7 +55,7 @@ export class Cast {
   /** Fetch the movements and the officer first, then everybody else a few at a time. Until somebody arrives, the simple figures stand in. */
   private async load(): Promise<void> {
     try { await Promise.all([this.learn('m'), this.learn('f'), this.meet(OFFICER)]); } catch (e) { console.warn('People could not be loaded', e); return; }
-    const rest = MODELS.filter((n) => n !== OFFICER); await Promise.all([0, 1, 2].map(async () => { for (let n = rest.shift(); n; n = rest.shift()) try { await this.meet(n); } catch (e) { console.warn('Could not load', n, e); } }));
+    const rest = [WORKER, ...MODELS.filter((n) => n !== OFFICER && n !== WORKER)]; await Promise.all([0, 1, 2].map(async () => { for (let n = rest.shift(); n; n = rest.shift()) try { await this.meet(n); } catch (e) { console.warn('Could not load', n, e); } }));
   }
   private async learn(g: string): Promise<void> {
     const b = await unzip(`${DIR}move-${g}.bin${V1}`), n = new DataView(b).getUint32(0, true), clips = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n))) as Record<string, Clip>, data = new Int16Array(b.slice(4 + n)); this.moves[g] = { clips, data, tall: data[clips.calm.at / 2 + 1] / 100 };
@@ -67,10 +67,10 @@ export class Cast {
     for (let i = 0; i < N; i++) { const o = i * 20; for (let k = 0; k < 3; k++) pos[i * 3 + k] = D.getInt16(o + k * 2, true) / 15000; let x = D.getInt8(o + 6) / 127, y = D.getInt8(o + 7) / 127; const z = 1 - Math.abs(x) - Math.abs(y); if (z < 0) { const s = x; x = (1 - Math.abs(y)) * (x >= 0 ? 1 : -1); y = (1 - Math.abs(s)) * (y >= 0 ? 1 : -1); } const l = 1 / Math.hypot(x, y, z); nor[i * 3] = x * l; nor[i * 3 + 1] = y * l; nor[i * 3 + 2] = z * l; uv[i * 2] = D.getUint16(o + 8, true) / 65535; uv[i * 2 + 1] = D.getUint16(o + 10, true) / 65535; for (let k = 0; k < 4; k++) { J[i * 4 + k] = D.getUint8(o + 12 + k); Wt[i * 4 + k] = D.getUint8(o + 16 + k); } }
     let from = at + N * 20; const index = hd.l.map((c) => { const a = new Uint16Array(b.slice(from, from + c * 2)); from += c * 2; return new THREE.BufferAttribute(a, 1); }), attrs = { position: new THREE.BufferAttribute(pos, 3), normal: new THREE.BufferAttribute(nor, 3), uv: new THREE.BufferAttribute(uv, 2), aJ: new THREE.BufferAttribute(J, 4, true), aW: new THREE.BufferAttribute(Wt, 4, true) }, geo = (k: number) => { const g = new THREE.BufferGeometry(); for (const [m, a] of Object.entries(attrs)) g.setAttribute(m, a); g.setIndex(index[k]); return g; };
     const rest = new Float32Array(BONES * 7), bind = new Float32Array(BONES * 12), inv = new Float32Array(BONES * 12); hd.rest.forEach((r, k) => { rest.set(r, k * 7); compose(LOCAL, 0, r[0], r[1], r[2], r[3], r[4], r[5], r[6]); if (hd.par[k] < 0) bind.set(LOCAL, k * 12); else times(bind, k * 12, bind, hd.par[k] * 12, LOCAL, 0); undo(inv, k * 12, bind, k * 12); });
-    const mat = patch(new THREE.MeshStandardMaterial({ map, normalMap: this.tries > 2 ? null : bumps, normalScale: new THREE.Vector2(0.8, -0.8), roughness: 0.85, envMapIntensity: 0.7, side: THREE.DoubleSide, alphaTest: this.solid ? 0 : 0.42 }), { ...this.shared, ...this.seat, uBones: this.uBones, uMask: { value: mask }, uHairAt: { value: hd.hair } }, HUMAN);
+    const dress = (suit: number) => patch(new THREE.MeshStandardMaterial({ map, normalMap: this.tries > 2 ? null : bumps, normalScale: new THREE.Vector2(0.8, -0.8), roughness: 0.85, envMapIntensity: 0.7, side: THREE.DoubleSide, alphaTest: this.solid ? 0 : 0.42 }), { ...this.shared, ...this.seat, uBones: this.uBones, uMask: { value: mask }, uHairAt: { value: hd.hair }, uSuit: { value: suit } }, HUMAN);
     const shade = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide }); shade.onBeforeCompile = (s) => { s.uniforms.uBones = this.uBones; s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${HUMAN_SHADE.head}`).replace('#include <begin_vertex>', `#include <begin_vertex>\n${HUMAN_SHADE.vert}`); }; shade.customProgramCacheKey = () => 'nh-human-shade';
     for (const t of [map, bumps, mask]) if (t) { this.gl.initTexture(t); await new Promise((r) => setTimeout(r, 12)); }
-    const g = [geo(0), geo(1), geo(2)]; this.bodies[name] = { name, rest, par: hd.par, inv, bind, mat, geo: g[0], size: hd.size / 100, lady: name.includes('female'), near: new Flock(g[0], mat, this.parent, true, 2, shade), mid: new Flock(g[1], mat, this.parent, true, 4, shade), far: new Flock(g[2], mat, this.parent, false, 4, shade) }; for (const f of [this.bodies[name].near, this.bodies[name].mid, this.bodies[name].far]) f.begin().end();
+    for (const [who, suit] of (name === WORKER ? [[name, 0], [FIREMAN, 1]] : [[name, 0]]) as [string, number][]) { const mat = dress(suit), g = [geo(0), geo(1), geo(2)]; this.bodies[who] = { name: who, rest, par: hd.par, inv, bind, mat, geo: g[0], size: hd.size / 100, lady: name.includes('female'), near: new Flock(g[0], mat, this.parent, true, 2, shade), mid: new Flock(g[1], mat, this.parent, true, 4, shade), far: new Flock(g[2], mat, this.parent, false, 4, shade) }; for (const f of [this.bodies[who].near, this.bodies[who].mid, this.bodies[who].far]) f.begin().end(); }
     for (const k of ['m', 'f']) if (this.moves[k] && !this.moves[k].clips.walk.lead) this.lead(this.moves[k], this.bodies[name]);
   }
   /** Find where in each stride the left foot is furthest forward, so walking can turn into running without a stumble. */

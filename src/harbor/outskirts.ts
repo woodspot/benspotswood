@@ -18,7 +18,7 @@ export const RIMS: [number, number, number, number, number, number, number][] = 
   [RUNWAY.x0, RUNWAY.z0, RUNWAY.x1, RUNWAY.z1, 4, 0.4, 0.04], [1019, -112, 1062, 58, 2, 0.4, 0.04], [1062, -60, 1086, 58, 2, 0.4, 0.04], [884, 74, 1010, 150, 2, 0.4, 0.04], [PAD.x - 10, PAD.z - 10, PAD.x + 10, PAD.z + 10, 5, 0.5, 0.1],
   ...BRIDGES.flatMap(([z, h]): [number, number, number, number, number, number, number][] => [[776, z - h - 3.9, 848, z - h, 0, 0.9, 0], [776, z + h, 848, z + h + 3.9, 0, 0.9, 0]]),
 ];
-const ROW = { lodge: [250, -104], village: [538, -14] };
+const ROW = { lodge: [250, -98], village: [538, -14] };
 /** Where the newer named places stand, by name. */
 const SPOT: Record<string, [number, number]> = { 'Pinewood Lodge': [250, -98], 'Starling Observatory': [DOME.x, -150], 'Mossy Mug': [500, -14], 'Acorn General Store': [560, -14], 'Ranger Station': [695, -20], 'Timberline Bar': [600, -130], 'Skerry Field': [930, 38], 'Police Air Unit': [1036, -35], 'Hangar Nine': [1038, -85], 'Prop Wash Diner': [893, -30], 'Cloudbase Freight': [940, -90] };
 
