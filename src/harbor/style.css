@@ -83,6 +83,7 @@ body.touch.plane #gauge { left: calc(172px + var(--safe-l)); transform: none; te
 #talk .opts { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.3) transparent; }
 /* The flight instrument, in place of the plain numbers */
 #dash { display: none; } body.plane #dash { display: block; position: absolute; right: calc(20px + var(--safe-r)); bottom: calc(18px + var(--safe-b)); width: 300px; height: 190px; border-radius: 14px; } body.plane #gauge, body.touch.plane #gauge { display: none; } body.plane #pc { bottom: calc(220px + var(--safe-b)); } #pc #k-trick.wet { background: rgba(30, 110, 180, 0.8); } body.touch.plane #p-trick.wet { background: rgba(30, 110, 180, 0.6); }
-body.touch.plane #dash { right: auto; left: calc(170px + var(--safe-l)); bottom: calc(12px + var(--safe-b)); width: 180px; height: 114px; border-radius: 9px; opacity: 0.92; }
-@media (max-height: 480px) { body.touch.plane #act { left: 53%; } } @media (max-height: 480px) and (max-width: 740px) { body.touch.plane #dash { left: calc(164px + var(--safe-l)); width: 142px; height: 90px; } body.touch.plane #act { left: 56%; } }
-@media (orientation: portrait) and (max-width: 760px) { body.touch.plane #dash { left: calc(14px + var(--safe-l)); bottom: calc(174px + var(--safe-b)); width: 158px; height: 100px; } body.touch.plane #act { bottom: calc(286px + var(--safe-b)); } }
+/* On a phone it sits under the map, at the edge, out of the view. A tap makes it small. */
+body.touch.plane #dash { right: auto; bottom: auto; left: calc(12px + var(--safe-l)); top: calc(146px + var(--safe-t)); width: 132px; height: 84px; border-radius: 9px; opacity: 0.85; pointer-events: auto; } body.touch.plane.brief #dash { height: 26px; }
+@media (orientation: portrait) and (max-width: 760px) { body.touch.plane #dash { top: calc(188px + var(--safe-t)); } }
+@media (min-height: 481px) and (min-width: 761px) { body.touch.plane #dash { top: calc(200px + var(--safe-t)); width: 180px; height: 114px; } }
