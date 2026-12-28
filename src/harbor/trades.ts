@@ -1,0 +1,80 @@
+// The other two jobs and the merit shop, as plain facts: ranks, rewards, prices, and what everybody says. No rules here.
+
+export const rankIn = (l: [string, number][], m: number): number => l.reduce((b, [, n], k) => (m >= n ? k : b), 0);
+const steps = (names: string[]): [string, number][] => names.map((n, k) => [n, [0, 150, 420, 850, 1500, 2600, 4200, 6500][k]]);
+
+// ── Tow and repo ─────────────────────────────────────────────────
+export const TOW_RANKS = steps(['Trainee', 'Tow Driver', 'Night Hook', 'Repo Agent', 'Senior Repo Agent', 'Shift Boss', 'Yard Boss', 'Legend of the Hook']);
+export type TowId = 'cable' | 'quiet' | 'pull' | 'straps' | 'charm' | 'rates';
+export const TOW_PERKS: Record<TowId, [string, string]> = {
+  cable: ['Longer cable', 'Hook a car up from twice as far away'], quiet: ['Rubber hook', 'You make half as much noise on a repo'], pull: ['Bigger diesel', 'The truck is quicker, and hardly notices what it is towing'],
+  straps: ['Soft straps', 'The car you are towing takes half the damage'], charm: ['Good with people', 'Owners listen when you show them the papers'], rates: ['Better rates', 'Every delivery pays a fifth more'],
+};
+export interface TowCareer { merit: number; rank: number; day: number; owed: number; perks: TowId[]; stats: { wrecks: number; parked: number; repos: number; quiet: number } }
+export const newTow = (): TowCareer => ({ merit: 0, rank: 0, day: 1, owed: 0, perks: [], stats: { wrecks: 0, parked: 0, repos: 0, quiet: 0 } });
+
+/** How each wreck happened, on the radio and then in the driver's own words. */
+export const WRECKS: [string, string][] = [
+  ['Car against a lamp post. The lamp post is winning.', '"The lamp post came out of nowhere," they say. The lamp post has been here since 1961.'],
+  ['Breakdown in the road. The driver says it is making a noise like a duck.', '"It went quack," they say. "Then it went quack again, but sadly."'],
+  ['Somebody put diesel in a gas car, and then drove it as far as it would go.', '"The green handle looked friendlier," they say.'],
+  ['Car stopped dead in the lane. A family of squirrels has moved into the engine.', '"They looked so comfortable," they say. "I did not like to ask them to leave."'],
+  ['Minor crash. The driver was looking at a very handsome dog.', '"You would have looked too," they say. They show you a photo. They are right.'],
+  ['No fuel. The driver says the needle has been on empty for a week, and that it was fine all week.', '"I was going for a personal best," they say.'],
+  ['Steering wheel came off. They still have it.', 'They are holding the steering wheel. Neither of you mentions it for a while.'],
+  ['Car in the road with steam coming out. The driver has been boiling an egg on it.', '"Six more minutes," they say, and nod at the egg.'],
+];
+/** Where it should not be, what the owner says when they come running, and whether that is a good reason. */
+export const PARKED: { radio: string; says: string; fair: boolean }[] = [
+  { radio: 'Car parked across a hydrant, with a note on it that says BACK IN FIVE. The note is from Tuesday.', says: '"It says five!" they shout. "It does not say five what!"', fair: false },
+  { radio: 'Car on a hydrant. The fire department would like a word, and so would the hydrant.', says: 'They come running with an old woman on one arm. "My mother fell on the stairs. I only just got her down." She has a bandage on her knee, and she waves.', fair: true },
+  { radio: 'Somebody has parked on a hydrant and gone in for a haircut.', says: 'Half of their hair is done. "You cannot do this to me," they say. "Look at me. Not now."', fair: false },
+  { radio: 'Hydrant blocked by a car with eleven parking tickets on it.', says: '"I am collecting them," they say. "I need one more for the set."', fair: false },
+  { radio: 'Car left on a hydrant with the door open. Neighbors are complaining.', says: 'They are out of breath and holding a small wet dog. "He went in the canal. I just stopped and jumped." The dog sneezes on you.', fair: true },
+  { radio: 'Car on a hydrant. The windshield has a permit on it, drawn in crayon.', says: '"That is an official permit," they say. "I am an official. Of my own house."', fair: false },
+  { radio: 'Blocked hydrant. The owner says it is art.', says: '"It is an installation," they say. "It is called Traffic." You ask how long it is on for. "Until I finish my lunch."', fair: false },
+  { radio: 'A car on a hydrant, hazard lights going. Been there for ten minutes.', says: '"I drive the school lunches," they say. The trunk is open, and it is full of small sandwiches. "Two minutes. There are forty kids up there."', fair: true },
+];
+/** Why the bank wants it back. */
+export const REPOS = [
+  'Nine payments behind. They sent the bank a drawing of a check instead.', 'Has not paid since March. Told the bank the car had moved to Portugal.', 'Seven payments behind. They have spent the money on a bigger garage for it.',
+  'Paid the first month in coins, and nothing since.', 'Told the bank they were dead. Then renewed their library card.', 'Fourteen payments behind. The bank has stopped being polite.', 'Says the car was a gift. The bank says it was not.', 'They sold the bank its own calendar. Eight payments behind.',
+];
+export const CHASED = ['"That is my car! That is my CAR!" Somebody in a bathrobe is running down the drive.', 'A porch light goes on. A door bangs. Somebody is coming, wearing one boot.', '"I will pay tomorrow!" somebody shouts. They are getting closer.', 'A window flies up. "BARBARA, THEY FOUND IT!"'];
+
+// ── News ─────────────────────────────────────────────────────────
+export const NEWS_RANKS = steps(['Intern', 'Weather Stand-in', 'Traffic Reporter', 'Field Reporter', 'Sky Reporter', 'Star Reporter', 'Prime Time Star', 'Household Name']);
+export type NewsId = 'zoom' | 'steady' | 'tips' | 'jet' | 'anchor' | 'jam';
+export const NEWS_PERKS: Record<NewsId, [string, string]> = {
+  zoom: ['Long lens', 'Good pictures from much farther away'], steady: ['Steady mount', 'Moving fast no longer spoils the picture'], tips: ['Friends on every corner', 'You hear about two stories at once'],
+  jet: ['Newer helicopter', 'Sky Nine flies a quarter faster'], anchor: ['A famous anchor', 'Every story is worth a fifth more'], jam: ['Channel 6 gets lost', 'The other helicopter takes much longer to arrive'],
+};
+export interface NewsCareer { merit: number; rank: number; day: number; owed: number; perks: NewsId[]; stats: { stories: number; firsts: number; best: number } }
+export const newNews = (): NewsCareer => ({ merit: 0, rank: 0, day: 1, owed: 0, perks: [], stats: { stories: 0, firsts: 0, best: 0 } });
+export type Beat = 'fire' | 'chase' | 'crash' | 'goat' | 'crowd' | 'star';
+/** Each kind of story: its title, the tip, what it pays, minutes until the bulletin, and three headlines: the plain truth, the loud one, and the kind one. */
+export const BEATS: Record<Beat, { title: string; tips: string[]; pay: number; mins: number; heads: [string, string, string][] }> = {
+  fire: { title: 'Building on fire', tips: ['There is smoke over the rooftops. Get the camera on it.', 'Big fire. The crew is already there. We need pictures.'], pay: 30, mins: 95, heads: [['FIRE CREW TACKLES BLAZE', 'IS YOUR HOUSE NEXT?', 'NEIGHBORS BRING SOUP TO FIRE CREW'], ['BLAZE UNDER CONTROL', 'INFERNO! INFERNO! INFERNO!', 'EVERYONE OUT SAFE, INCLUDING THE CAT']] },
+  chase: { title: 'Police chase', tips: ['Police are chasing a car all over town. Do not lose it.', 'Car chase, live, right now. This is why we bought a helicopter.'], pay: 38, mins: 90, heads: [['DRIVER FLEES POLICE', 'MADMAN AT THE WHEEL', 'POLICE KEEP CALM, AND KEEP UP'], ['CHASE CROSSES THE CITY', 'WHEELS OF DOOM', 'NOBODY HURT IN LONG CHASE']] },
+  crash: { title: 'Cars in a tangle', tips: ['Two cars have met in the middle of the road. Traffic is stuck behind them.', 'Crash downtown. The drivers are fine, and arguing.'], pay: 24, mins: 95, heads: [['CRASH BLOCKS ROAD', 'CARNAGE! WELL, DENTS!', 'STRANGERS STOP TO HELP'], ['TWO CARS COLLIDE', 'ROADS OF TERROR', 'DRIVERS SWAP NUMBERS, THEN RECIPES']] },
+  goat: { title: 'The goat is out again', tips: ['The goat. It is out. People love the goat. Go.', 'Forget everything else. The goat is walking down the street.'], pay: 34, mins: 85, heads: [['GOAT SEEN IN STREET', 'GOAT DEMANDS CITY', 'GOAT HAS LOVELY DAY OUT'], ['GOAT AT LARGE', 'NO FENCE CAN HOLD IT', 'LOCAL GOAT MAKES NEW FRIENDS']] },
+  crowd: { title: 'Angry crowd', tips: ['A crowd is protesting against pigeons. The pigeons have turned up too.', 'People are out with signs about the price of doughnuts. Feelings are high.', 'Two hundred people were invited to a birthday party by mistake. Some of them came.'], pay: 26, mins: 95, heads: [['CROWD GATHERS PEACEFULLY', 'CITY ON THE BRINK', 'CROWD TIDIES UP AFTER ITSELF'], ['PEOPLE HAVE OPINIONS', 'MOB RULE!', 'PROTEST ENDS WITH GROUP HUG']] },
+  star: { title: 'Somebody famous', tips: ['Movie star seen walking about in a false mustache. Find them.', 'That singer who said they had retired? Out for a walk. Alone. Go.'], pay: 36, mins: 85, heads: [['ACTOR VISITS CITY', 'WHAT IS THE STAR HIDING?', 'STAR STOPS TO PET EVERY DOG'], ['SINGER SEEN OUT WALKING', 'SECRET MUSTACHE SHAME', 'FAMOUS FACE TIPS CAFE GENEROUSLY']] },
+};
+
+// ── The merit shop ───────────────────────────────────────────────
+export type RigId = 'police' | 'engine' | 'ambulance' | 'tow' | 'heli' | 'sky';
+export const RIGS: Record<RigId, [string, number]> = { police: ['Patrol car', 0xffffff], engine: ['Fire engine', 0xb3150f], ambulance: ['Ambulance', 0xffffff], tow: ['Tow truck', 0xd8781c], heli: ['Police helicopter', 0x16264a], sky: ['News helicopter', 0xf0f0ee] };
+export const COATS: Record<string, [string, number, number]> = { black: ['Midnight black', 0x17191d, 120], teal: ['Harbor teal', 0x137c80, 120], blue: ['Deep sea blue', 0x1c3f9a, 120], orange: ['Sunset orange', 0xe0601a, 120], lime: ['Lime', 0x86c226, 160], pink: ['Bubblegum pink', 0xf07ab0, 200], purple: ['Purple reign', 0x5c2a9c, 200], gold: ['Solid gold', 0xe0a82a, 500] };
+export type GoodId = 'priya' | 'moses' | 'dale' | 'ines' | 'cinder' | 'nut' | 'coffee' | 'bunks' | 'goat';
+export const GOODS: Record<GoodId, { name: string; group: 'Crew' | 'Station dogs' | 'The station'; about: string; cost: number }> = {
+  priya: { name: 'Priya Vane, records clerk', group: 'Crew', about: 'Police work pays 15% more merit. Has never lost a file. Has lost three pens, and knows who has them.', cost: 300 },
+  moses: { name: 'Moses Okafor, firefighter', group: 'Crew', about: 'The marker moves slower when you cut, press and lift. Hums while working.', cost: 300 },
+  dale: { name: 'Dale, just Dale', group: 'Crew', about: 'Lines the tow truck up for you in no time, and without a sound. Eats while doing it.', cost: 300 },
+  ines: { name: 'Ines Marlowe, camera operator', group: 'Crew', about: 'Your news camera fills up a quarter faster. Afraid of heights. Does not talk about it.', cost: 300 },
+  cinder: { name: 'Cinder, the firehouse dog', group: 'Station dogs', about: 'Rides on the fire engine and follows you around at the scene. Believes that the siren is singing.', cost: 250 },
+  nut: { name: 'Lug Nut, the yard dog', group: 'Station dogs', about: 'A dachshund who guards the tow yard. Follows you everywhere on tow shifts, and fears nothing.', cost: 250 },
+  coffee: { name: 'A proper coffee machine', group: 'The station', about: 'Everybody works better. 5% more merit in every job.', cost: 400 },
+  bunks: { name: 'Better mattresses', group: 'The station', about: 'You start every shift rested, and run a third longer before you are out of breath.', cost: 220 },
+  goat: { name: 'A golden statue of the goat', group: 'The station', about: 'Stands outside Harbor Police for everybody to see. The goat has visited it twice.', cost: 700 },
+};

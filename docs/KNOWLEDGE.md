@@ -80,7 +80,11 @@ What someone needs to know before changing this site. The [README](../README.md)
 
 ## Night Harbor: things to know before changing it
 
-- **Two jobs.** `Game(career, shift, random, job)` takes `police` or `fire`. In fire mode `game.rescue` is set, and police calls, the notebook, the dog and the helicopter are off. Fire & Rescue keeps its own merit, rank and day in `career.rescue`, which older saves do not have.
+- **Four jobs.** `Game(career, shift, random, job)` takes `police`, `fire`, `tow` or `news`. The last three implement `Duty` (`duty.ts`) and are reached through `game.duty`; only police has none. Each keeps its own merit, rank and day (`career.rescue`, `career.tow`, `career.news`), and older saves have none of them.
+- **Merit shop.** Nothing is ever taken from `merit`, because rank is worked out from it. `career.spent` holds what was used, and `purse()` in `shop.ts` is the difference. Owned things are in `career.owns`, and paint in `career.coats`.
+- **Towing.** The car on the hook is not in `traffic.cars`. It lives in `traffic.tow`, and `render.ts` draws it.
+- **Filming.** While the news camera rolls, `heli.lock` holds the story and steering circles it.
+- **Fire & Rescue mode.** In fire mode `game.rescue` is set, and police calls, the notebook, the dog and the helicopter are off. Fire & Rescue keeps its own merit, rank and day in `career.rescue`, which older saves do not have.
 - **People make no voice sounds.** The mumbling was annoying, so do not bring it back. `speak()` only times the mouth. Dispatch reading calls aloud is off unless it is switched on in the menu.
 - A career is one seed. The city never changes; the 210 residents are made again from the seed each shift, and only what changed about them is saved (`pack()` and `unpack()` in `game.ts`). Anything new a resident remembers must go in both.
 - Changing the order of random draws in `folk.ts` changes who lives in every saved career. The first six districts, 43 named places and 150 residents come first and use the old dice. Everything newer is laid out afterwards in `outskirts.ts` with dice of its own. Add more the same way: at the end, never in the middle.

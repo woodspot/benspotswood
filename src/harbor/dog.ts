@@ -11,9 +11,10 @@ export const DOGS: { name: string; breed: string; about: string; speed: number; 
 export interface Spot { x: number; z: number }
 export class Dog {
   x = 0; z = 0; h = 0; v = 0; step = 0; nod = 0; sit = 0; mode: 'car' | 'heel' | 'run' | 'hold' | 'trail' | 'back' = 'car'; path: Spot[] = []; prey: Walker | null = null; far = 0; petted = -99; private stuck = 0; private t = 0; private then: (() => void) | null = null;
+  /** A name of its own, for a dog that is not one of the three. */ called = '';
   constructor(public kind: number, private tr: Traffic, private pal: { bond: number } = { bond: 0 }) {}
   get info(): typeof DOGS[number] { return DOGS[this.kind]; }
-  get name(): string { return this.info.name; }
+  get name(): string { return this.called || this.info.name; }
   get busy(): boolean { return this.mode === 'run' || this.mode === 'hold' || this.mode === 'trail'; }
   private leap(): void { const m = this.tr.me, s = m.foot && Math.hypot(m.x - m.fx, m.z - m.fz) > 9 ? { x: m.fx - Math.sin(m.fh) * 1.5, z: m.fz - Math.cos(m.fh) * 1.5 } : { x: m.x - Math.cos(m.h) * 1.7 - Math.sin(m.h) * 0.6, z: m.z + Math.sin(m.h) * 1.7 - Math.cos(m.h) * 0.6 }; this.x = s.x; this.z = s.z; this.h = m.h; this.v = 0; }
   /** Go and get them. */

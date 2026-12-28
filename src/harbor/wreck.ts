@@ -6,12 +6,13 @@ import type { Prop } from './city';
 export interface Body { x: number; z: number; vx: number; vz: number; w: number; M: number; I: number }
 /** A car that has been knocked off its line: how it slides and spins, and for how long. */
 export interface Knock { vx: number; vz: number; w: number; t: number; rest: number; turned: number; hard: number; side: number }
-const HEAVY: Record<CarId, number> = { sedan: 1, hatch: 0.82, wagon: 1.06, suv: 1.28, van: 1.45, pickup: 1.3, sports: 0.92, taxi: 1.04, truck: 3, engine: 7, ambulance: 2.2 };
+const HEAVY: Record<CarId, number> = { sedan: 1, hatch: 0.82, wagon: 1.06, suv: 1.28, van: 1.45, pickup: 1.3, sports: 0.92, taxi: 1.04, truck: 3, engine: 7, ambulance: 2.2, tow: 3 };
 /** The size and manners of whatever the player drives. nose: half its length. half: half its width. base: how far apart its axles are, for turning. rows: where its body is felt for walls and cars, as distances along it. */
 export interface Hull { nose: number; half: number; top: number; push: number; base: number; plow: number[]; edge: number; wall: number[]; fat: number; hit: number[]; thick: number; M: number; I: number; door: [number, number]; lane: number; bends: [number, number] }
-export const HULLS: Record<'police' | 'engine' | 'ambulance', Hull> = {
+export const HULLS: Record<'police' | 'engine' | 'ambulance' | 'tow', Hull> = {
   police: { nose: 2.4, half: 0.98, top: 43, push: 8.2, base: 2.9, plow: [1.4, -1.4], edge: 1, wall: [1.35, -1.35], fat: 0.98, hit: [1.4, 0, -1.4], thick: 0.85, M: 1.2, I: 1.2 * 2.6, door: [1.65, 0.35], lane: 2.1, bends: [5.6, 7.4] },
   engine: { nose: 4.3, half: 1.25, top: 35, push: 6.6, base: 3.3, plow: [3.1, 1, -1, -3.1], edge: 1.2, wall: [3.1, -3.1, 1, -1], fat: 1.18, hit: [3.2, 1.1, -1.1, -3.2], thick: 1.1, M: 7, I: 7 * 6.7, door: [1.95, 2.7], lane: 1.85, bends: [4.6, 6.4] },
+  tow: { nose: 3.45, half: 1.1, top: 38, push: 7.2, base: 3.1, plow: [2.4, 0, -2.4], edge: 1.1, wall: [2.4, -2.3, 0], fat: 1.06, hit: [2.4, 0, -2.4], thick: 1, M: 3, I: 3 * 4.2, door: [1.8, 1.2], lane: 2, bends: [5, 6.8] },
   ambulance: { nose: 3.15, half: 1.1, top: 40, push: 7.6, base: 3, plow: [2.1, 0, -2.1], edge: 1.1, wall: [2.1, -2.1, 0], fat: 1.06, hit: [2.1, 0, -2.1], thick: 1, M: 2.2, I: 2.2 * 3.7, door: [1.8, 1.5], lane: 2, bends: [5.2, 7] },
 };
 export const hullOf = (m: { ride?: { type: CarId } }): Hull => HULLS[(m.ride?.type as 'engine') ?? 'police'] ?? HULLS.police;
@@ -51,5 +52,5 @@ export function tumble(f: Fall, dt: number, solid: (o: { x: number; z: number })
 }
 /** Parked cars, numbered after the street things. */
 export const PARK = 1e6;
-const KINDS = (Object.keys(CARS) as CarId[]).filter((n) => !['taxi', 'engine', 'ambulance'].includes(n));
+const KINDS = (Object.keys(CARS) as CarId[]).filter((n) => !['taxi', 'engine', 'ambulance', 'tow'].includes(n));
 export const parkedCar = (v: number): { type: CarId; paint: number } => ({ type: KINDS[Math.floor(v * 7919) % (KINDS.length - 1)], paint: Math.floor(v * 1000) % PAINTS.length });

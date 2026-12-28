@@ -23,7 +23,7 @@ export function face(f: Face, seed = 0, mood = ''): string {
   ${f.cut === 0 ? `<path d="M${49 - wide} 46 Q${46 - wide} 16 50 16 Q${54 + wide} 16 ${51 + wide} 46 Q${46 + wide} 30 50 31 Q${54 - wide} 30 ${49 - wide} 46Z" fill="${h}"/>` : f.cut === 1 ? `<path d="M${49 - wide} 48 Q${44 - wide} 14 46 15 Q${58 + wide} 12 ${51 + wide} 48 Q${48 + wide} 34 58 32 Q40 38 ${54 - wide} 34Z" fill="${h}"/>` : f.cut === 2 ? `<path d="M${49 - wide} 44 Q${50 - wide} 24 50 21 Q${50 + wide} 24 ${51 + wide} 44 Q${48 + wide} 30 50 28 Q${52 - wide} 30 ${49 - wide} 44Z" fill="${h}"/>` : f.cut === 3 ? `<path d="M${48 - wide} 58 Q${42 - wide} 14 50 14 Q${58 + wide} 14 ${52 + wide} 58 Q${48 + wide} 36 50 26 Q${52 - wide} 36 ${48 - wide} 58Z" fill="${h}"/>` : `<path d="M${48 - wide} 60 Q${40 - wide} 12 52 14 Q${58 + wide} 14 ${52 + wide} 60 Q${50 + wide} 40 62 30 Q44 42 ${50 - wide} 42Z" fill="${h}"/>`}
   ${f.glasses ? '<g fill="rgba(200,225,240,.25)" stroke="#23262b" stroke-width="1.8"><circle cx="41" cy="52" r="7.5"/><circle cx="59" cy="52" r="7.5"/><path d="M48.5 51 h3" fill="none"/></g>' : ''}</svg>`;
 }
-const CLUE: Record<string, string> = { shoe: '👣', tire: '🛞', paint: '🎨', trace: '🔬', haunt: '🔥', print: '🔍', tall: '🗣️', hair: '🗣️', lamp: '🏮', dog: '🐾', fire: '🔥', aid: '⛑️' };
+const CLUE: Record<string, string> = { shoe: '👣', tire: '🛞', paint: '🎨', trace: '🔬', haunt: '🔥', print: '🔍', tall: '🗣️', hair: '🗣️', lamp: '🏮', dog: '🐾', fire: '🔥', aid: '⛑️', tape: '📼' };
 
 /** A small portrait of one of the dogs. */
 export const dogFace = (kind: number): string => `<img src="/harbor/dogs/${DOGS[kind].name.toLowerCase()}-face.webp?v=1" width="256" height="256" alt="${DOGS[kind].name}">`;

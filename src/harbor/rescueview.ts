@@ -4,11 +4,15 @@ import type { Beams } from '../gfx/beams';
 import { Flock } from '../gfx/flock';
 import type { Puffs } from '../gfx/puffs';
 import type { Cell } from './blaze';
+import { CARS } from './data';
 import type { Game } from './game';
 import { GEAR, model } from './models';
-import type { Job, Rescue } from './rescue';
+import type { Rescue } from './rescue';
 
-const V = THREE.Vector3, hex = (h: number) => new THREE.Color(h), R = Math.random, WHITE = hex(0xffffff), WATER = hex(0xdcecf4), FOAM = hex(0xffffff), JET = hex(0xa9cbdc), FLAME = hex(0xff7a22), EMBER = hex(0xffa04a), BLACK = hex(0x1d1b19), GRAY = hex(0x57534e), PALE = hex(0xd6dadc), DIRTY = hex(0xa58a3e), HOSE = hex(0xd9c67c), SUPPLY = hex(0xc8a020), BARK = hex(0x4a3626), TAU = Math.PI * 2;
+/** Something burning, whichever job it belongs to. */
+type Lit = Game['fires'][number];
+
+const V = THREE.Vector3, hex = (h: number) => new THREE.Color(h), R = Math.random, WHITE = hex(0xffffff), CABLE = hex(0x3a3c3e), WATER = hex(0xdcecf4), FOAM = hex(0xffffff), JET = hex(0xa9cbdc), FLAME = hex(0xff7a22), EMBER = hex(0xffa04a), BLACK = hex(0x1d1b19), GRAY = hex(0x57534e), PALE = hex(0xd6dadc), DIRTY = hex(0xa58a3e), HOSE = hex(0xd9c67c), SUPPLY = hex(0xc8a020), BARK = hex(0x4a3626), TAU = Math.PI * 2;
 type P3 = { x: number; y: number; z: number };
 /** How fast water leaves the nozzle, and how it drops on the way to where it lands. */
 const throwTo = (a: P3, b: P3) => { const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, T = Math.max(0.12, Math.hypot(dx, dy, dz) / 21); return { T, vx: dx / T, vy: dy / T + 4.9 * T, vz: dz / T }; };
@@ -17,7 +21,7 @@ export class RescueView {
   private gear: Record<string, Flock> = {}; private marks: THREE.InstancedMesh; private info: THREE.InstancedBufferAttribute; private m = new THREE.Matrix4(); private q = new THREE.Quaternion(); private e = new THREE.Euler(); private p = new V(); private s = new V(); private wet = 0; private lad = { h: 0, pitch: 0.02, len: 5.2 }; private turn = 0;
   /** The top of the ladder, for whoever is on it. */ tip = new V(); foot = new V();
   constructor(world: THREE.Object3D, kit: THREE.Material, noise: THREE.Texture, time: { value: number }, private smoke: Puffs, private glow: Puffs, private still: (x: number, z: number) => number) {
-    for (const n of ['ladder', 'basket', 'turret', 'hose', 'cat', 'ledge']) this.gear[n] = new Flock(model(GEAR, n), kit, world, n !== 'hose', 4);
+    for (const n of ['ladder', 'basket', 'turret', 'hose', 'cat', 'ledge', 'statue']) this.gear[n] = new Flock(model(GEAR, n), kit, world, n !== 'hose', 4);
     // Soot and firelight, laid flat over windows and ground.
     const N = 90, g = new THREE.PlaneGeometry(1, 1); this.info = new THREE.InstancedBufferAttribute(new Float32Array(N * 4), 4); this.info.setUsage(THREE.DynamicDrawUsage); g.setAttribute('iS', this.info); this.marks = new THREE.InstancedMesh(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uNoise: { value: noise }, uTime: time },
       vertexShader: 'attribute vec4 iS; varying vec2 vP; varying vec4 vS; void main() { vP = uv - 0.5; vS = iS; gl_Position = projectionMatrix * viewMatrix * instanceMatrix * vec4(position, 1.0); }',
@@ -35,7 +39,7 @@ export class RescueView {
   }
   /** Everything solid, once a frame. */
   draw(g: Game, dt: number): void {
-    const r = g.rescue; for (const n in this.gear) this.gear[n].begin(); if (r) this.solid(g, r, dt); for (const n in this.gear) this.gear[n].end(); this.stains(r);
+    const r = g.rescue; for (const n in this.gear) this.gear[n].begin(); if (r) this.solid(g, r, dt); const T = g.tr.tow; if (T && T.rope > 0.05 && g.tow) { const h = g.tow.hook(), e = CARS[T.c.ride.type].len / 2 * (T.rev ? -1 : 1); this.between('hose', { x: h.x, y: 0.9, z: h.z }, { x: T.c.x + Math.sin(T.c.h) * e, y: 0.5, z: T.c.z + Math.cos(T.c.h) * e }, 1, CABLE, 0.5); } if (g.owns('goat')) { const p = g.city.places[0], b = g.city.buildings[p.b], o = [[0, -1], [1, 0], [0, 1], [-1, 0]][b.front], u = (b.front % 2 ? b.d : b.w) / 2 - 3; this.gear.statue.put(this.at(p.x + Math.abs(o[1]) * u - o[0] * 0.4, 0.14, p.z + Math.abs(o[0]) * u - o[1] * 0.4, Math.atan2(o[0], o[1]) + 0.5, 0, 1, 1, 1), WHITE, WHITE, 0, 1, 0, 0); } for (const n in this.gear) this.gear[n].end(); this.stains(g.fires);
   }
   private solid(g: Game, r: Rescue, dt: number): void {
     const m = g.tr.me, s = Math.sin(m.h), c = Math.cos(m.h), spot = (x: number, y: number, z: number): P3 => ({ x: m.x + c * x + s * z, y, z: m.z - s * x + c * z });
@@ -53,8 +57,8 @@ export class RescueView {
   /** The hand that holds the nozzle. */
   hand(g: Game): P3 { const m = g.tr.me, h = g.rescue!.aim.h; return { x: m.fx + Math.sin(h) * 0.33 - Math.cos(h) * 0.02, y: 1.21 + this.still(m.fx, m.fz), z: m.fz + Math.cos(h) * 0.33 + Math.sin(h) * 0.02 }; }
   /** Soot on the walls and the ground, and the glow in the windows. */
-  private stains(r: Rescue | null): void {
-    let n = 0; if (r) for (const j of r.jobs) if (j.blaze) for (const [k, c] of j.blaze.cells.entries()) { if (n >= 90 || c.on === 'car') continue; const hot = c.burn ? 0.35 + c.h * 0.65 : Math.max(0, c.h - 0.25) * 0.5, char = Math.min(1, c.char * 1.6 + (c.burn ? 0.25 : 0)); if (char < 0.02 && hot < 0.02 && !c.trap) continue; if (c.on === 'wall') this.at(c.x + c.nx * 0.04, c.y + 0.75, c.z + c.nz * 0.04, Math.atan2(c.nx, c.nz), 0, 3.2, 4.6, 1); else this.at(c.x, this.still(c.x, c.z) + 0.025 + n * 0.0004, c.z, k, -Math.PI / 2, 4.4, 4.4, 1); this.m.toArray(this.marks.instanceMatrix.array, n * 16); this.info.setXYZW(n, char, hot, c.on === 'wall' ? (c.trap > 0 ? 2 : 0) : 1, (k * 0.37 + j.id * 0.13) % 1); n++; } this.marks.count = n; this.marks.visible = n > 0; if (n) { this.marks.instanceMatrix.needsUpdate = true; this.info.needsUpdate = true; }
+  private stains(l: Lit[]): void {
+    let n = 0; for (const j of l) if (j.blaze) for (const [k, c] of j.blaze.cells.entries()) { if (n >= 90 || c.on === 'car') continue; const hot = c.burn ? 0.35 + c.h * 0.65 : Math.max(0, c.h - 0.25) * 0.5, char = Math.min(1, c.char * 1.6 + (c.burn ? 0.25 : 0)); if (char < 0.02 && hot < 0.02 && !c.trap) continue; if (c.on === 'wall') this.at(c.x + c.nx * 0.04, c.y + 0.75, c.z + c.nz * 0.04, Math.atan2(c.nx, c.nz), 0, 3.2, 4.6, 1); else this.at(c.x, this.still(c.x, c.z) + 0.025 + n * 0.0004, c.z, k, -Math.PI / 2, 4.4, 4.4, 1); this.m.toArray(this.marks.instanceMatrix.array, n * 16); this.info.setXYZW(n, char, hot, c.on === 'wall' ? (c.trap > 0 ? 2 : 0) : 1, (k * 0.37 + Math.abs(j.x) * 0.13) % 1); n++; } this.marks.count = n; this.marks.visible = n > 0; if (n) { this.marks.instanceMatrix.needsUpdate = true; this.info.needsUpdate = true; }
   }
   /** Water in the air, which has to start afresh every frame. */
   spray(g: Game, B: Beams, dt: number): void {
@@ -65,14 +69,14 @@ export class RescueView {
   }
   /** Where firelight falls: up to three spots, each with how strong it is. */
   light(g: Game, U: THREE.Vector4[]): void {
-    const l: number[][] = []; for (const j of g.rescue?.jobs ?? []) { const b = j.blaze; if (!b || !b.burning) continue; let x = 0, y = 0, z = 0, w = 0; for (const c of b.cells) if (c.burn) { x += (c.x + c.nx * 1.6) * c.h; y += c.y * c.h; z += (c.z + c.nz * 1.6) * c.h; w += c.h; } l.push([x / w, y / w + 0.4, z / w, Math.min(1.5, 0.45 + w * 0.13)]); } U.forEach((u, k) => { const q = l[k]; if (q) u.set(q[0], q[1], q[2], q[3]); else u.set(0, 0, 0, 0); });
+    const l: number[][] = []; for (const j of g.fires) { const b = j.blaze; if (!b || !b.burning) continue; let x = 0, y = 0, z = 0, w = 0; for (const c of b.cells) if (c.burn) { x += (c.x + c.nx * 1.6) * c.h; y += c.y * c.h; z += (c.z + c.nz * 1.6) * c.h; w += c.h; } l.push([x / w, y / w + 0.4, z / w, Math.min(1.5, 0.45 + w * 0.13)]); } U.forEach((u, k) => { const q = l[k]; if (q) u.set(q[0], q[1], q[2], q[3]); else u.set(0, 0, 0, 0); });
   }
   /** Flames, smoke and steam, about twenty times a second. `some` is below 1 on slower devices. */
   puffs(g: Game, cam: THREE.Vector3, some: number, shake: (x: number, z: number, n: number) => void): void {
-    const r = g.rescue; if (!r) return; this.turn++; for (const b of r.bursts.splice(0)) this.burst(b, shake); for (const j of r.jobs) if (j.blaze) this.blaze(j, cam, some, g.sh.weather === 'rain');
-    const J = r.jet; if (J.on && J.cell && (J.cell.burn || J.cell.h > 0.3)) this.smoke.add({ x: J.x, y: J.y, z: J.z, vx: (R() - 0.5) * 1.6 + J.cell.nx, vy: 1.6 + R(), vz: (R() - 0.5) * 1.6 + J.cell.nz, life: 1.5, size: 1, grow: 2.2, c: PALE, alpha: 0.42, drag: 0.7, spin: R() - 0.5 }); if (r.task?.kind === 'cut' && r.task.flash > 0.4) { const m = g.tr.me; for (let k = 0; k < 4; k++) this.glow.add({ x: m.fx + Math.sin(m.fh) * 0.7, y: 1, z: m.fz + Math.cos(m.fh) * 0.7, vx: (R() - 0.5) * 6, vy: 1 + R() * 3, vz: (R() - 0.5) * 6, life: 0.4, size: 0.15, c: EMBER, drop: 9 }); }
+    const r = g.rescue; this.turn++; for (const j of g.fires) if (j.blaze) this.blaze(j, cam, some, g.sh.weather === 'rain');
+    if (!r) return; for (const b of r.bursts.splice(0)) this.burst(b, shake); const J = r.jet; if (J.on && J.cell && (J.cell.burn || J.cell.h > 0.3)) this.smoke.add({ x: J.x, y: J.y, z: J.z, vx: (R() - 0.5) * 1.6 + J.cell.nx, vy: 1.6 + R(), vz: (R() - 0.5) * 1.6 + J.cell.nz, life: 1.5, size: 1, grow: 2.2, c: PALE, alpha: 0.42, drag: 0.7, spin: R() - 0.5 }); if (r.task?.kind === 'cut' && r.task.flash > 0.4) { const m = g.tr.me; for (let k = 0; k < 4; k++) this.glow.add({ x: m.fx + Math.sin(m.fh) * 0.7, y: 1, z: m.fz + Math.cos(m.fh) * 0.7, vx: (R() - 0.5) * 6, vy: 1 + R() * 3, vz: (R() - 0.5) * 6, life: 0.4, size: 0.15, c: EMBER, drop: 9 }); }
   }
-  private blaze(j: Job, cam: THREE.Vector3, some: number, rain: boolean): void {
+  private blaze(j: Lit, cam: THREE.Vector3, some: number, rain: boolean): void {
     const b = j.blaze!, D = Math.hypot(j.x - cam.x, j.z - cam.z); if (D > 420) return; const fire = b.cells.filter((c) => c.burn), far = D > 150;
     // From far away, only a column of smoke to steer by.
     if (fire.length && this.turn % (far ? 4 : 5) === 0) { const c = fire[Math.floor(R() * fire.length)], top = c.on === 'wall' ? 3 : 1; this.smoke.add({ x: c.x + (R() - 0.5) * 2, y: c.y + top, z: c.z + (R() - 0.5) * 2, vx: 1.3, vy: 3.2 + R(), vz: 0.4, life: far ? 7 : 5, size: 1.9 + b.size * 2.4, grow: 2.6, c: rain ? GRAY : BLACK, alpha: 0.42 + b.size * 0.2, drag: 0.12, spin: (R() - 0.5) * 0.6 }); } if (far) { if (fire.length && this.turn % 3 === 0) { const c = fire[Math.floor(R() * fire.length)]; this.glow.add({ x: c.x + c.nx, y: c.y + 0.4, z: c.z + c.nz, vx: 0, vy: 1, vz: 0, life: 0.4, size: 3, c: FLAME, alpha: 0.5 }); } return; }

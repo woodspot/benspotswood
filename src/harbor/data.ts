@@ -8,12 +8,12 @@ export const DISTRICTS = ['Hillcrest', 'Old Town', 'Downtown', 'Foundry', 'Beach
 export const HILL = 0, OLD = 1, DOWN = 2, FOUND = 3, BEACH = 4, DOCKS = 5, PINE = 6, EASTB = 7, FIELD = 8;
 
 // ── Cars ─────────────────────────────────────────────────────────
-export type CarId = 'sedan' | 'hatch' | 'wagon' | 'suv' | 'van' | 'pickup' | 'sports' | 'taxi' | 'truck' | 'engine' | 'ambulance';
+export type CarId = 'sedan' | 'hatch' | 'wagon' | 'suv' | 'van' | 'pickup' | 'sports' | 'taxi' | 'truck' | 'engine' | 'ambulance' | 'tow';
 export const CARS: Record<CarId, { name: string; len: number; wide: number; tire: string; quick: number }> = {
   sedan: { name: 'sedan', len: 4.7, wide: 1.85, tire: 'ordinary car', quick: 1 }, hatch: { name: 'hatchback', len: 3.9, wide: 1.75, tire: 'small car', quick: 0.94 }, wagon: { name: 'station wagon', len: 4.9, wide: 1.85, tire: 'ordinary car', quick: 0.95 },
   suv: { name: 'SUV', len: 4.8, wide: 1.98, tire: 'wide off-road', quick: 0.97 }, van: { name: 'van', len: 5.2, wide: 2.0, tire: 'heavy van', quick: 0.86 }, pickup: { name: 'pickup', len: 5.3, wide: 2.0, tire: 'wide off-road', quick: 0.93 },
   sports: { name: 'sports car', len: 4.4, wide: 1.9, tire: 'low sports', quick: 1.16 }, taxi: { name: 'taxi', len: 4.7, wide: 1.85, tire: 'ordinary car', quick: 1 }, truck: { name: 'box truck', len: 6.6, wide: 2.25, tire: 'heavy truck', quick: 0.78 },
-  engine: { name: 'fire engine', len: 8.6, wide: 2.5, tire: 'heavy truck', quick: 0.9 }, ambulance: { name: 'ambulance', len: 6.3, wide: 2.2, tire: 'heavy van', quick: 1 },
+  engine: { name: 'fire engine', len: 8.6, wide: 2.5, tire: 'heavy truck', quick: 0.9 }, ambulance: { name: 'ambulance', len: 6.3, wide: 2.2, tire: 'heavy van', quick: 1 }, tow: { name: 'tow truck', len: 6.9, wide: 2.2, tire: 'heavy truck', quick: 1 },
 };
 export const PAINTS: [string, number][] = [['white', 0xe6e6e2], ['black', 0x1b1d20], ['silver', 0x9aa2a8], ['red', 0xa3221c], ['blue', 0x1f4f8c], ['green', 0x2d5a3c], ['yellow', 0xd6a21e], ['orange', 0xc8581c], ['brown', 0x5a3d28], ['teal', 0x1f7a7c]];
 export const TAXI = 6;
