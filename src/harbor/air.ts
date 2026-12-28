@@ -144,7 +144,7 @@ export class Air implements Duty {
   private get wantUp(): boolean { return this.plane.wheels && !(this.guide && (this.slope()?.back ?? 9e9) < 2200) && !this.plane.otto; }
   private near(t: Trip): number { const q = goal(t); return q ? Math.hypot(q.x - this.plane.x, q.z - this.plane.z) : 0; }
   /** The wheels, by hand. */
-  fold(): void { const s = this.plane.fold(); if (s) this.g.say(`Otto: "${s}"`); else this.g.fx.push('gear'); }
+  fold(): void { const s = this.plane.otto ? 'I have the wheels. You have the view.' : this.plane.fold(); if (s) this.g.say(`Otto: "${s}"`); else this.g.fx.push('gear'); }
   /** A trick, chosen by where the stick is. */
   stunt(i: Inputs): void { const k: Trick = Math.abs(i.steer) > Math.abs(i.lift) && Math.abs(i.steer) > 0.25 ? 'roll' : i.lift < -0.25 ? 'flip' : 'loop', s = this.plane.stunt(k, i.steer > 0 ? -1 : 1); if (this.g.auto.on) { this.g.auto.stop(); this.auto = false; this.plane.otto = null; } if (s) this.g.say(`Otto: "${s}"`); else if (this.plane.trick?.t === 0) this.g.fx.push('whoosh'); }
   /** The one line at the top of the screen. */
