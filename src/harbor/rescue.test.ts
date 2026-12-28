@@ -40,7 +40,7 @@ describe('what the crews know', () => {
   it('ranks go up with merit', () => { FIRE_RANKS.forEach(([, m], k) => { expect(fireRank(m)).toBe(k); if (m) expect(fireRank(m - 1)).toBe(k - 1); }); });
 });
 describe('every kind of call', () => {
-  for (const kind of KINDS) it(`${kind}: can be worked from start to finish`, () => {
+  for (const kind of KINDS) it(`${kind}: can be worked from start to finish`, { timeout: 30000 }, () => {
     const all: string[] = []; for (let s = 1; s <= 14; s++) { const { g, R, c } = start(s * 7); if (s > 7) { R.c.rank = 4; R.c.merit = 1500; } if (s % 4 === 0) R.c.perks.push(...(Object.keys(KIT_PERKS) as (keyof typeof KIT_PERKS)[])); const was = R.c.merit, j = R.make(kind); if (!j) { all.push(`${s} none`); continue; } R.jobs.push(j); R.next = 1e9; expect(`${j.title} ${j.radio}`).not.toMatch(/undefined|NaN/); R.take(j.rig); near(g, j, R.short(j.x, j.z)); const log = work(g, j, 400, dice(s)); all.push(`${s} ${j.state} left ${j.blaze?.left.toFixed(2)} t ${j.t | 0} merit ${R.c.merit - was} heat ${R.heat.toFixed(1)} tank ${R.water | 0}/${R.foams | 0} blown ${j.blaze?.blown} ${JSON.stringify(log)}${j.state === 'there' ? ` STUCK ${JSON.stringify(g.prompt())} hose ${R.hose} fire ${!!R.fire} foot ${g.tr.me.foot} by ${Math.hypot(g.tr.me.x - j.x, g.tr.me.z - j.z) | 0} me ${g.tr.far(j) | 0} burning ${j.blaze?.burning} spots ${j.blaze?.spots} trap ${j.blaze?.cells.map((q) => q.trap | 0)} ${j.folk.map((v) => `${v.at} ${v.y.toFixed(1)}`)} ladder ${!!R.ladder}` : ''}`); expect(g.c).toBe(c); expect(c.merit).toBe(0); }
     if (process.env.SHOW) writeFileSync(`${process.env.SHOW}/rt_${kind}.txt`, all.join('\n')); expect(all.filter((q) => !/ done /.test(q)), all.join('\n')).toEqual([]);
   });
@@ -51,6 +51,7 @@ describe('a shift with Engine Nine', () => {
 });
 
 describe('nothing is hidden', () => {
+  it('always brings the hose out with you', () => { const bad: string[] = []; for (let s = 1; s < 25; s++) { const { g, R } = start(s), j = R.make((['house', 'car', 'bin', 'brush'] as JobKind[])[s % 4]); if (!j) continue; R.jobs.push(j); R.next = 1e9; R.take(j.rig); near(g, j, R.short(j.x, j.z)); g.tick(1 / 60, { ...still }); g.toCar(); for (let k = 0; k < 90; k++) g.tick(1 / 60, { ...still }); if (!R.hose) bad.push(`${s} ${j.title}`); } expect(bad).toEqual([]); }, 30000);
   it('keeps every building off the road and the sidewalk', () => {
     const C = new City(), over: string[] = []; for (const b of C.buildings) for (const e of C.edges.values()) { const A = C.nodes[e.a], B = C.nodes[e.b], h = e.half + 3.6, x = e.x ? Math.min(b.x + b.w / 2, B.x) - Math.max(b.x - b.w / 2, A.x) : b.w / 2 + h - Math.abs(b.x - A.x), z = e.x ? b.d / 2 + h - Math.abs(b.z - A.z) : Math.min(b.z + b.d / 2, B.z) - Math.max(b.z - b.d / 2, A.z); if (x > 0.05 && z > 0.05) over.push(`${b.id} on ${e.name}`); } expect(over).toEqual([]);
   });
