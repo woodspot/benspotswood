@@ -16,10 +16,10 @@ export interface World {
 }
 export const CALM: World = { v: 0, gas: 0, slip: 0, siren: false, yelp: false, hurt: 0, car: 0, foot: false, air: false, heli: 0, heliV: 0, heliPan: 0, prop: 0, tone: 1, rain: true, night: 1, hour: 22, fog: false, city: 0.5, sea: 0.25, seaPan: 0, wild: 0, zone: 2, near: [], stride: 0, soft: false, run: false, paws: 0, dog: 0, walls: 0.6, bar: 0, barPan: 0, cafe: 0, cafePan: 0, games: 0, gamesPan: 0, talk: false, quiet: true, danger: 0, rig: null, fire: 0, firePan: 0, hose: 0 };
 /** How built-up each district sounds, and how wild. */
-const TOWN = [0.3, 0.7, 1, 0.8, 0.55, 0.65, 0.06, 0.85, 0.25, 0.25, 0.95, 0.75, 1, 0.6, 0.8, 0.75], WILD = [0.7, 0.12, 0, 0, 0.12, 0, 1, 0, 0.55, 0.75, 0.05, 0.05, 0, 0.12, 0, 0];
+const TOWN = [0.3, 0.7, 1, 0.8, 0.55, 0.65, 0.06, 0.85, 0.25, 0.25, 0.95, 0.75, 1, 0.6, 0.8, 0.75, 0.5, 0.5, 0.5, 0.8, 0.8, 0.95, 1], WILD = [0.7, 0.12, 0, 0, 0.12, 0, 1, 0, 0.55, 0.75, 0.05, 0.05, 0, 0.12, 0, 0, 0.35, 0.35, 0.3, 0.05, 0.05, 0, 0];
 /** How shut in a spot is: tall buildings close by. Worked out now and then, since walls do not move. */
 let boxed = 0, boxAt = [1e9, 0];
-function walls(g: Game, x: number, z: number): number { if (Math.hypot(x - boxAt[0], z - boxAt[1]) > 9) { boxAt = [x, z]; boxed = 0; for (const b of g.city.buildings) { const d = Math.hypot(Math.max(0, Math.abs(b.x - x) - b.w / 2), Math.max(0, Math.abs(b.z - z) - b.d / 2)); if (d < 30) boxed += clamp((b.h + b.base - 4) / 30, 0, 1) * (1 - d / 30) * 0.42; } boxed = Math.min(1, boxed); } return boxed; }
+function walls(g: Game, x: number, z: number): number { if (Math.hypot(x - boxAt[0], z - boxAt[1]) > 9) { boxAt = [x, z]; boxed = 0; for (const b of g.city.over(x, z, 32).map((q) => ({ x: q.x, z: q.z, w: q.w, d: q.d, h: q.top - q.lo, base: q.lo }))) { const d = Math.hypot(Math.max(0, Math.abs(b.x - x) - b.w / 2), Math.max(0, Math.abs(b.z - z) - b.d / 2)); if (d < 30) boxed += clamp((b.h + b.base - 4) / 30, 0, 1) * (1 - d / 30) * 0.42; } boxed = Math.min(1, boxed); } return boxed; }
 const BAR: PlaceKind[] = ['bar'], CAFE: PlaceKind[] = ['cafe', 'diner', 'bakery'], GAMES: PlaceKind[] = ['arcade'];
 export function hear(g: Game, i: Inputs, yaw: number): World {
   const t = g.tr, m = t.me, h = t.here, s = Math.sin(yaw), k = Math.cos(yaw), side = (x: number, z: number, far: number) => clamp((-(x - h.x) * k + (z - h.z) * s) / Math.max(6, far), -1, 1) * 0.85, mx = m.air ? g.heli.vx : m.foot ? 0 : m.vx, mz = m.air ? g.heli.vz : m.foot ? 0 : m.vz, up = m.air ? g.heli.y : 0;

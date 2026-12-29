@@ -5,7 +5,7 @@ import { SHORE } from './city';
 import { clamp } from './data';
 import { RUNWAY } from './outskirts';
 import { TOWN } from './boroughs';
-import { FIELDS, REEF, SHEETS, district, lotTop, tall, wide } from './coast';
+import { FIELDS, REEF, SHEETS, district, lotTop, streets, tall, westOf, wide } from './coast';
 
 export const WET = -1.2;
 const smooth = (a: number, b: number, x: number): number => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -51,7 +51,7 @@ function isle(i: Isle, x: number, z: number): number {
 export function mainland(x: number, z: number): number {
   const n = Math.sin(x * 0.011 + z * 0.007) + Math.sin(z * 0.013 - x * 0.006 + 2) + 0.5 * Math.sin(x * 0.031 + 1) * Math.sin(z * 0.027), gapTo = (x0: number, z0: number, x1: number) => Math.hypot(Math.max(x0 - x, x - x1, 0), Math.max(z0 - z, 0)), out = Math.min(gapTo(TOWN.x0, -312, 790), gapTo(834, -450, TOWN.x1)), river = smooth(92, 30, Math.abs(x - 812)), far = Math.max(0, z - 1020), side = z > SHORE ? smooth(0, 160, z - SHORE) : 0;
   let h = Math.abs(x - 812) < 34 && z < SHORE + 40 ? -7 : z > SHORE - 24 ? Math.max(-7, -7 * Math.min(1, side * 2 + 0.6) + smooth(0, 240, far) * (34 + n * 15) + smooth(100, 420, out) * (1 - side * 0.7) * (30 + n * 12)) : out > 0 ? smooth(0, 330, out) * (62 + n * 24) * (1 - river) - 0.4 : -0.4;
-  const rim = Math.min(x - MAIN.x0 - 640 * smooth(560, 900, z), MAIN.x1 - x - 420 * smooth(500, 900, z), z + 1220, 1580 - z) + n * 22; if (rim < 330) h = -8 + (h + 8) * smooth(20, 330, rim); if (z < RUNWAY.z0) { const du = RUNWAY.z0 - z; h = Math.min(h, du * 0.025 + Math.max(0, Math.abs(x - PORTS[0].x) - 70 - du * 0.1) * 0.75); } return h;
+  /* West of the old town the hills stop, and streets begin. */ if (x < TOWN.x0 && h > -1.1) h += (-1.1 - h) * smooth(TOWN.x0, westOf(z), x); const rim = Math.min(x - MAIN.x0 - 640 * smooth(560, 900, z), MAIN.x1 - x - 420 * smooth(500, 900, z), z + 1220, 1580 - z) + n * 22; if (rim < 330) h = -8 + (h + 8) * smooth(20, 330, rim); if (z < RUNWAY.z0) { const du = RUNWAY.z0 - z; h = Math.min(h, du * 0.025 + Math.max(0, Math.abs(x - PORTS[0].x) - 70 - du * 0.1) * 0.75); } return h;
 }
 /** How far the mainland reaches, to the west and to the east. */
 export const MAIN = { x0: -1700, x1: 2560 };
@@ -59,7 +59,7 @@ const inside = (x: number, z: number): boolean => x > MAIN.x0 && x < MAIN.x1 && 
 /** The height of the land or the sea bed. */
 export function land(x: number, z: number): number { let h = inside(x, z) ? mainland(x, z) : -8; for (const i of ISLES) if (Math.abs(x - i.x) < i.r * 1.4 && Math.abs(z - i.z) < i.r * 1.4) h = Math.max(h, isle(i, x, z)); return Math.max(h, wide(x, z)); }
 /** What a wheel would touch. Below WET it is water. */
-export function floor(x: number, z: number): number { if (x > TOWN.x0 && x < TOWN.x1 && z > -312 && z < SHORE && (x < 776 || x > 848)) return x > RUNWAY.x0 && x < RUNWAY.x1 && z < RUNWAY.z1 ? 0.18 : 0.14; const p = near(x, z), [u, v] = along(p, x, z); if (Math.abs(u) <= p.len / 2 + 0.01 && Math.abs(v) <= p.wide / 2 + 0.01) return p.y; return Math.max(land(x, z), WET - 0.01); }
+export function floor(x: number, z: number): number { if (x < -960 && (streets(x, z, 8) || (x > -1121 && z > -262 && z < SHORE))) return 0.14; if (x > TOWN.x0 && x < TOWN.x1 && z > -312 && z < SHORE && (x < 776 || x > 848)) return x > RUNWAY.x0 && x < RUNWAY.x1 && z < RUNWAY.z1 ? 0.18 : 0.14; const p = near(x, z), [u, v] = along(p, x, z); if (Math.abs(u) <= p.len / 2 + 0.01 && Math.abs(v) <= p.wide / 2 + 0.01) return p.y; return Math.max(land(x, z), WET - 0.01); }
 export const wet = (x: number, z: number): boolean => floor(x, z) < WET;
 export const near = (x: number, z: number): Port => EVERY.reduce((a, b) => (Math.hypot(b.x - x, b.z - z) < Math.hypot(a.x - x, a.z - z) ? b : a));
 /** On a runway, and which one. */

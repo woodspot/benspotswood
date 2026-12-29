@@ -78,11 +78,13 @@ export class Traffic {
   stand(who: Person, x: number, z: number, h: number, tag = ''): Walker { return this.walk(who, 0, 1, 0, 1, { doing: 'stand', x, z, h, v: 0, keep: true, tag }); }
   any(a: number, b: number): number { const l = this.city.nodes[b].to.filter((n) => n !== a); return l.length ? pick(this.r, l) : a; }
   private corner(w: Rail): number { const N = this.city.nodes[w.b], A = this.city.nodes[w.a], dx = Math.sign(N.x - A.x), dz = Math.sign(N.z - A.z), s = Math.sign(w.lane), to = (x: number, z: number) => N.to.find((n) => Math.sign(this.city.nodes[n].x - N.x) === x && Math.sign(this.city.nodes[n].z - N.z) === z), round = to(-dz * s, dx * s), on = to(dx, dz); return this.r() < 0.2 && on !== undefined ? on : round ?? on ?? w.a; }
+  /** Some crossing for a car to head for: anywhere in the old town, or not too far off in the west. */
+  private anywhere(): number { const h = this.here; if (h.x > -1036) return Math.floor(this.r() * this.city.born); const l = this.city.crossings(h.x, h.z, 900); return l.length ? pick(this.r, l).id : 0; }
   private escape(w: Rail): number { const h = this.here, l = this.city.nodes[w.b].to.filter((n) => n !== w.a); return l.length ? l.reduce((p, n) => { const v = (k: number) => Math.hypot(this.city.nodes[k].x - h.x, this.city.nodes[k].z - h.z); return v(n) > v(p) ? n : p; }) : w.a; }
   /** Start running: from standing still, along the nearest street. */
   bolt(w: Walker): void { const c = this.city.curb(w.x, w.z), h = this.here, m0 = this.span(c.a, c.b).m0, N = this.city.nodes; w.a = c.a; w.b = c.b; w.lane = this.city.edge(c.a, c.b)!.half + WALK; w.off = 0; w.s = clamp(c.s - m0, 0, this.span(c.a, c.b).len); if (Math.hypot(N[c.b].x - h.x, N[c.b].z - h.z) < Math.hypot(N[c.a].x - h.x, N[c.a].z - h.z)) { w.s = this.span(c.a, c.b).len - w.s; [w.a, w.b] = [w.b, w.a]; w.lane = -w.lane; } w.turn = 0; w.next = this.escape(w); w.doing = 'run'; w.keep = true; w.v = 2; w.scare = 0; }
   /** Street and side away from the player, for things to appear out of sight. */
-  away(min: number, max: number): { a: number; b: number; s: number } | null { const h = this.here, N = this.city.nodes, es = [...this.city.edges.values()].filter((e) => Math.max(0, N[e.a].x - h.x, N[e.b].x - h.x, h.x - Math.max(N[e.a].x, N[e.b].x)) < max && Math.max(0, Math.min(N[e.a].z, N[e.b].z) - h.z, h.z - Math.max(N[e.a].z, N[e.b].z)) < max); if (!es.length) return null; for (let k = 0; k < 30; k++) { const e = pick(this.r, es), [a, b] = this.r() < 0.5 ? [e.a, e.b] : [e.b, e.a], q = this.span(a, b), s = this.r() * Math.max(1, q.len - 12) + 4, [x, z] = this.spot(a, b, s, 2), d = Math.hypot(x - h.x, z - h.z); if (d > min && d < max && !this.cars.some((c) => Math.hypot(c.x - x, c.z - z) < 12)) return { a, b, s }; } return null; }
+  away(min: number, max: number): { a: number; b: number; s: number } | null { const h = this.here, N = this.city.nodes, es = this.city.roadsNear(h.x, h.z, max).filter((e) => Math.max(0, N[e.a].x - h.x, N[e.b].x - h.x, h.x - Math.max(N[e.a].x, N[e.b].x)) < max && Math.max(0, Math.min(N[e.a].z, N[e.b].z) - h.z, h.z - Math.max(N[e.a].z, N[e.b].z)) < max); if (!es.length) return null; for (let k = 0; k < 30; k++) { const e = pick(this.r, es), [a, b] = this.r() < 0.5 ? [e.a, e.b] : [e.b, e.a], q = this.span(a, b), s = this.r() * Math.max(1, q.len - 12) + 4, [x, z] = this.spot(a, b, s, 2), d = Math.hypot(x - h.x, z - h.z); if (d > min && d < max && !this.cars.some((c) => Math.hypot(c.x - x, c.z - z) < 12)) return { a, b, s }; } return null; }
   get chased(): Car | undefined { return this.cars.find((c) => c.doing === 'flee'); }
 
   // ── One step of the world ──────────────────────────────────────
@@ -109,11 +111,11 @@ export class Traffic {
     if (c.turn) want = Math.min(want, Math.abs(Math.sin(this.bearing(c.b, c.next) - this.bearing(c.a, c.b))) > 0.5 ? 6.5 : 11);
     else {
       if (c.doing === 'pull') { c.sure += dt; if (c.sure > 22) { c.doing = 'halt'; c.v = 0; c.hold = 0; } if (c.sure > 0.9) { off = e.wide ? 6.6 - c.lane : 4.5 - c.lane; const room = togo > 9 && c.s > 5; want = room ? Math.max(0, 7.5 - (c.sure - 0.9) * 2.4) : 6.5; if (room && Math.abs(off - c.off) > 0.3) want = Math.max(want, 3); if (room && c.v < 0.4 && c.sure > 2) { c.doing = 'halt'; c.v = 0; c.hold = 0; } } }
-      const N = this.city.nodes[c.b]; if (togo < 34 && c.ran !== c.b) {
+      const N = this.city.nodes[c.b]; if (togo < (e.limit > 45 ? 95 : 34) && c.ran !== c.b) {
         const on = this.works(N), g = on ? this.signal(N.id, q.dx !== 0) : 0, reach = c.v * c.v / 9; if (on && (g === 1 || (g === 2 && togo < reach))) { if (togo < 2) c.ran = c.b; }
         else if (on) { if (c.sure !== -c.b - 9 && c.doing === 'go') { c.waits = this.r() < (c.urgent ? 0.8 : c.who.rush * (this.quietAt(N.id, c) ? 1 : 0)) ? 1 : 0; c.sure = -c.b - 9; } if (c.waits === 1 && c.doing === 'go') { want = Math.min(want, 12); if (togo < 1.5) { c.ran = c.b; c.waits = 0; if (g === 0) this.caught(c, 'red'); } } else want = Math.min(want, Math.sqrt(Math.max(0, togo - 1.2) * 7)); }
         else if (N.to.length > 2 || c.doing === 'pull') { const roller = c.who.rush > 0.25 || c.urgent, b = this.busy.get(N.id), free = !b || b[0] === c.id || b[1] < this.t; want = Math.min(want, Math.max(roller ? 6 : 0, Math.sqrt(Math.max(0, togo - 1) * 6))); if (togo < 1.8 && (c.v < 0.6 || roller) && (free || roller)) { this.busy.set(N.id, [c.id, this.t + 2.6]); c.ran = c.b; if (roller) this.caught(c, 'stop'); want = 5; } else if (togo < 1.8 && c.v < 0.6) want = 0; } else c.ran = c.b;
-      } if (c.ran === c.b && togo < 34) want = Math.max(want, 5);
+      } if (c.ran === c.b && togo < (e.limit > 45 ? 95 : 34)) want = Math.max(want, 5);
       const bend = Math.abs(Math.sin(this.bearing(c.b, c.next) - this.bearing(c.a, c.b))) > 0.5; if (bend) want = Math.min(want, Math.sqrt(42 + Math.max(0, togo) * 7));
     }
     // A siren: everybody on this street pulls to the right and stops, and nobody drives into a crossing that the patrol car is heading for.
@@ -148,7 +150,7 @@ export class Traffic {
   private quietAt(n: number, c: Car): boolean { const N = this.city.nodes[n]; return !this.cars.some((o) => o !== c && Math.hypot(o.x - N.x, o.z - N.z) < 11 && o.v > 2); }
   private caught(c: Car, what: OffenseId): void { const h = this.here, d = this.far(c); if (d < (this.me.air ? 110 : 85) && (this.me.air || this.city.clear(h.x, h.z, c.x, c.z) > 0.97)) { c.seen[what] = this.t; this.ranNear.push(c); } }
   bearing(a: number, b: number): number { const A = this.city.nodes[a], B = this.city.nodes[b]; return Math.atan2(B.x - A.x, B.z - A.z); }
-  private onward(c: Car): void { c.sure = c.doing === 'pull' ? c.sure : 0; c.waits = 0; if (c.path[0] === c.a) c.path.shift(); if (c.path[0] === c.b) c.path.shift(); c.next = c.path[0] ?? this.any(c.a, c.b); if (!this.city.edge(c.b, c.next)) c.next = this.any(c.a, c.b); if (c.path.length < 1 && !c.police && c.doing === 'go' && c.goal >= 0) { c.goal = Math.floor(this.r() * this.city.nodes.length); if (c.keep || this.far(c) < 130) { c.path = this.city.route(c.b, c.goal).slice(1); c.next = c.path[0] ?? c.next; } } }
+  private onward(c: Car): void { c.sure = c.doing === 'pull' ? c.sure : 0; c.waits = 0; if (c.path[0] === c.a) c.path.shift(); if (c.path[0] === c.b) c.path.shift(); c.next = c.path[0] ?? this.any(c.a, c.b); if (!this.city.edge(c.b, c.next)) c.next = this.any(c.a, c.b); if (c.path.length < 1 && !c.police && c.doing === 'go' && c.goal >= 0) { c.goal = this.anywhere(); if (c.keep || this.far(c) < 130) { c.path = this.city.route(c.b, c.goal).slice(1); c.next = c.path[0] ?? c.next; } } }
 
   // ── Chases ─────────────────────────────────────────────────────
   run(c: Car): void { c.doing = 'flee'; c.nerve = 100; c.lost = 0; c.keep = true; c.v = Math.max(c.v, 6); c.path = []; this.plan(c); }
@@ -167,7 +169,7 @@ export class Traffic {
   private race(c: Car, dt: number): void {
     if (c.hold > 0) { c.hold -= dt; c.v = 0; this.place(c); return; } const q = this.span(c.a, c.b), bend = Math.abs(Math.sin(this.bearing(c.b, c.next) - this.bearing(c.a, c.b))) > 0.5; let want = (c.turn && bend ? 11.5 : 31) * c.want * (this.weather === 'rain' ? 0.92 : 1); if (!c.turn && bend) want = Math.min(want, Math.sqrt(130 + Math.max(0, q.len - c.s) * 16) * c.want);
     const gap = this.ahead(c, 12 + c.v * 1.3, 1.6); let off = c.off * 0.97 ** (dt * 60); if (gap < 32) off = c.off > -2.5 ? -c.lane - 1.9 : 0; if (gap < 2.5 && c.v > 5) c.v = Math.max(4, c.v - 22 * dt); c.brake = want < c.v - 1; c.v += clamp(want - c.v, -13 * dt, 6.6 * c.want * dt); this.drift(c, off, dt, 7, 15);
-    if (this.roll(c, dt)) { c.path.shift(); if (!c.path.length) { c.doing = 'go'; c.keep = false; c.goal = Math.floor(this.r() * this.city.nodes.length); c.next = this.any(c.a, c.b); } else c.next = c.path[0]; } this.place(c);
+    if (this.roll(c, dt)) { c.path.shift(); if (!c.path.length) { c.doing = 'go'; c.keep = false; c.goal = this.anywhere(); c.next = this.any(c.a, c.b); } else c.next = c.path[0]; } this.place(c);
   }
   /** Somebody driving after the player, by the shortest way. */
   private hunt(c: Car, dt: number): void {

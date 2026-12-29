@@ -2,6 +2,7 @@
 import { dice } from '../gfx/noise';
 import type { Building, City, Place } from './city';
 import { CARS, COATS, FIRST, HAIR, JOBS, JOBS2, LAST, LOADS, MOODS, PAINTS, SKIN, TAXI, pick, shuffle, type CarId, type Mood, type Rand } from './data';
+import { OLD_PLACES } from './data';
 
 export interface Face { skin: number; hair: number; cut: number; beard: boolean; glasses: boolean; coat: number }
 export interface Ride { type: CarId; paint: number; plate: string; light: boolean; reg: boolean }
@@ -16,12 +17,16 @@ const PRIORS = ['one night in a cell for singing', 'shoplifting, twice', 'an unp
 export const plate = (r: Rand) => { const L = 'ABCDEFGHJKLMNPRSTUVWXYZ'; return `${pick(r, [...L])}${pick(r, [...L])}${pick(r, [...L])} ${100 + Math.floor(r() * 900)}`; };
 const TYPES: CarId[] = ['sedan', 'sedan', 'hatch', 'hatch', 'wagon', 'suv', 'suv', 'van', 'pickup', 'sports'];
 /** The first residents, and how many moved in with the newer districts. */
-export const COUNT = 150, MORE = 60, MANY = 110;
+export const COUNT = 150, MORE = 60, MANY = 110, WEST = 40;
 
 export function people(city: City, seed: number): Person[] {
   // The first residents know only the first six districts, so a career from before the others were built keeps everybody just as they were.
-  const names = new Set<string>(), l: Person[] = []; live(city, dice(seed), l, names, city.buildings.slice(0, city.first), city.places.slice(0, 43), JOBS, COUNT); live(city, dice(seed ^ 0x3c6e), l, names, city.buildings.slice(city.first, city.second), city.places.slice(0, 64), [...JOBS, ...JOBS2, ...JOBS2], MORE); live(city, dice(seed ^ 0x71b3), l, names, city.buildings.slice(city.second), city.places.slice(64), [...JOBS, ...JOBS2], MANY); return l;
+  const names = new Set<string>(), l: Person[] = []; live(city, dice(seed), l, names, city.buildings.slice(0, city.first), city.places.slice(0, 43), JOBS, COUNT); live(city, dice(seed ^ 0x3c6e), l, names, city.buildings.slice(city.first, city.second), city.places.slice(0, 64), [...JOBS, ...JOBS2, ...JOBS2], MORE); live(city, dice(seed ^ 0x71b3), l, names, city.buildings.slice(city.second, city.third), city.places.slice(64, OLD_PLACES), [...JOBS, ...JOBS2], MANY);
+  // In the west they live round the police stations, so that work, home and trouble are never far apart.
+  city.places.slice(OLD_PLACES).filter((p) => p.kind === 'station').forEach((p, n) => live(city, dice(seed ^ (0x5a17 + n * 977)), l, names, city.about(p.x, p.z, 900).filter((b) => b.id >= city.third), city.places.slice(OLD_PLACES).filter((q) => Math.hypot(q.x - p.x, q.z - p.z) < 1900), [...JOBS, ...JOBS2], WEST)); return l;
 }
+/** Everybody as they were before anything happened, for comparing with. Not to be changed. */
+let kept: { seed: number; l: Person[] } | null = null; export function asBorn(city: City, seed: number): Person[] { if (kept?.seed !== seed) kept = { seed, l: people(city, seed) }; return kept.l; }
 function live(city: City, r: Rand, l: Person[], names: Set<string>, buildings: Building[], places: Place[], jobs: typeof JOBS, more: number): void {
   const homes = shuffle(r, buildings.filter((b) => b.home)), haunts = places.filter((p) => p.kind === 'bar' || p.kind === 'cafe' || p.kind === 'diner' || p.kind === 'arcade');
   for (let id = l.length, end = id + more; id < end; id++) {

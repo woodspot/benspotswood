@@ -3,6 +3,7 @@ import { dice } from '../gfx/noise';
 import type { City, Place } from './city';
 import { DISTRICTS, HAIR, COATS, clamp, pick, shuffle, type CarId, type PlaceKind } from './data';
 import { carName, type Person } from './folk';
+import { OLD_FOLK, OLD_PLACES } from './data';
 import type { Game, Mark, Talk } from './game';
 
 /** What is saved. Everything else follows from the seed. */
@@ -20,7 +21,7 @@ export const sort = (p: Place): number => KINDS.findIndex(([, l]) => l.includes(
 export function newGang(seed: number, n = 0, day = 1): GangCareer { return { n, seed: (seed ^ 0x9a61 ^ (n * 7717)) >>> 0, out: [false, false, false, false, false, false], slips: [0, 0, 0, 0, 0, 0], boss: [false, false, false], tried: [[], [], []], wrong: [], again: 0, named: false, done: false, next: day }; }
 
 export function plan(city: City, folk: Person[], c: GangCareer): Plan {
-  const r = dice(c.seed), all = city.places.filter((p) => p.district >= 6 && sort(p) >= 0), [name, sign] = CREWS[c.n % CREWS.length], body = (id: number, as = ''): Person => { const b = folk[Math.floor(r() * folk.length)]; return { ...b, id: 2000 + id, name: as || b.name, load: '', wanted: '', drinks: false, jailed: 0, notes: [], car: { ...b.car } }; };
+  folk = folk.slice(0, OLD_FOLK); const r = dice(c.seed), all = city.places.slice(0, OLD_PLACES).filter((p) => p.district >= 6 && sort(p) >= 0), [name, sign] = CREWS[c.n % CREWS.length], body = (id: number, as = ''): Person => { const b = folk[Math.floor(r() * folk.length)]; return { ...b, id: 2000 + id, name: as || b.name, load: '', wanted: '', drinks: false, jailed: 0, notes: [], car: { ...b.car } }; };
   const nicks = shuffle(r, [...NICKS]), rackets = shuffle(r, [...RACKETS]), used = new Set<Place>(), leads: Lead[] = [0, 1, 2].map((n) => {
     // One place fits both clues. The rest fit one of them, or neither.
     for (;;) { const home = pick(r, all), K = sort(home), others = [...new Set(all.map((p) => p.district))].filter((d) => d !== home.district), two = pick(r, others), near = (p: Place) => p.district === home.district || p.district === two, take = (l: Place[], k: number) => shuffle(r, l.filter((p) => p !== home && !used.has(p))).slice(0, k), a = take(all.filter((p) => near(p) && sort(p) !== K), 2), b = take(all.filter((p) => !near(p) && sort(p) === K), 2), d = take(all.filter((p) => !near(p) && sort(p) !== K), 1); if (used.has(home) || a.length < 2 || b.length < 2 || !d.length) continue; const places = shuffle(r, [home, ...a, ...b, ...d]); for (const p of places) used.add(p); const ds = shuffle(r, [home.district, two]).map((q) => DISTRICTS[q]); return { nick: nicks[n], racket: rackets[n], who: body(10 + n), places, at: places.indexOf(home), clues: [`in ${ds[0]} or ${ds[1]}`, KINDS[K][0]] as [string, string], ride: (['sports', 'suv', 'pickup'] as CarId[])[n], paint: Math.floor(r() * 6) }; }
@@ -59,7 +60,7 @@ export class Gang {
     const g = this.g, D = this.p.den; if (this.raid) return; g.auto.stop(); this.raid = { stage: 'yard', left: 2, t: 0 }; g.say(`Dispatch: "All units, go. ${D.name} is surrounded. ${this.p.name} are inside, and they have seen you."`, 'hot'); g.fx.push('chase'); const e = g.city.curb(D.x, D.z), A = g.city.nodes[e.a], B = g.city.nodes[e.b], dx = Math.sign(B.x - A.x), dz = Math.sign(B.z - A.z), s0 = e.s, len = g.city.edge(e.a, e.b)!.len;
     /* Two units close one end of the street. The other end is how the last car gets out. */ const s = clamp(s0 - 34, 12, len - 12); g.tr.blocks.push({ x: A.x + dx * s, z: A.z + dz * s, h: Math.atan2(dx, dz), t: 240, a: e.a, b: e.b, used: true }); for (let k = 0; k < 2; k++) { const q = out(D, k ? 4 : -4, 1.2); g.tr.stand(this.hand(k), q.x, q.z, k * 2, `gang-y${k}`); }
   }
-  private hand(k: number): Person { const b = this.g.folk[(this.c.seed + k * 61) % this.g.folk.length]; return { ...b, id: 2040 + k, load: '', wanted: '', notes: [], car: { ...b.car } }; }
+  private hand(k: number): Person { const b = this.g.folk[(this.c.seed + k * 61) % OLD_FOLK]; return { ...b, id: 2040 + k, load: '', wanted: '', notes: [], car: { ...b.car } }; }
   private storm(r: NonNullable<Gang['raid']>, dt: number): void {
     const g = this.g, t = g.tr, m = t.me; r.t += dt; const D = this.p.den, far = Math.hypot(D.x - t.here.x, D.z - t.here.z);
     if (r.stage === 'yard') { if (g.chase) { r.t = 0; return; } const w = t.walkers.find((q) => q.tag.startsWith('gang-y') && q.doing === 'stand'); if (!w || !r.left) { r.stage = 'boss'; r.t = 0; g.say(m.foot ? 'An engine starts somewhere inside. Get back to your car!' : 'An engine starts somewhere inside. Get ready!', 'hot'); return; } if (far > 260) { this.fail('You left the raid. By the time you are back, the place is empty.'); return; } if (r.t > 1.5 && t.far(w) < 24) { r.left--; r.t = 0; g.footChase(w, 'One of them breaks for the street!'); } }

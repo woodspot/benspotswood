@@ -69,7 +69,7 @@ export class Sea implements Duty {
   // ── Other boats ────────────────────────────────────────────────
   /** Open water this far from the player. */
   private spot(min: number, max: number, z1 = 3300): Spot | null { const m = this.g.tr.me, r = this.g.r; for (let k = 0; k < 90; k++) { const a = r() * 6.283, d = min + r() * (max - min), x = m.x + Math.sin(a) * d, z = m.z + Math.cos(a) * d; if (z > 690 && z < z1 && [0, 1, 2, 3].every((q) => afloat(x + Math.sin(q * 1.57) * 28, z + Math.cos(q * 1.57) * 28)) && afloat(x, z)) return { x, z }; } return null; }
-  private free(): Person { const g = this.g; return pick(g.r, g.folk.filter((p) => !p.jailed && !this.craft.some((c) => c.who === p))); }
+  private free(): Person { const g = this.g; return pick(g.r, g.crowd.filter((p) => !p.jailed && !this.craft.some((c) => c.who === p))); }
   private launch(hull: HullId, x: number, z: number, more: Partial<Craft> = {}): Craft { const g = this.g, c: Craft = { id: ++this.id, hull, who: this.free(), name: pick(g.r, NAMES), color: pick(g.r, PAINT), x, z, h: g.r() * 6.283, v: 0, vx: 0, vz: 0, steer: 0, path: [], want: HULLS[hull].top * 0.8, goal: null, job: 0, dark: false, still: false, think: 0, ...more }; this.craft.push(c); return c; }
   private idle(far: number, near = 60): void { const p = this.spot(near, far); if (p) this.launch(pick(this.g.r, ['sail', 'sail', 'sail', 'fishing', 'fishing', 'yacht', 'ferry'] as HullId[]), p.x, p.z); }
   private drift(dt: number): void {

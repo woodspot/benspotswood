@@ -1,6 +1,6 @@
 // The tow truck: wrecks, badly parked cars, and quietly taking back cars that nobody has been paying for.
 import { OUT } from './city';
-import { CARS, SHIFT_HOURS, clamp, pick } from './data';
+import { CARS, SHIFT_HOURS, clamp, pick, shuffle } from './data';
 import type { Duty, Meters } from './duty';
 import { carName, first, type Person } from './folk';
 import type { Game, Mark, Prompt, Report, Talk } from './game';
@@ -36,18 +36,18 @@ export class Tow implements Duty {
   yard(j: Haul): { x: number; z: number; name: string } { const p = this.g.city.closest(j.kind === 'wreck' ? 'garage' : 'dock', j), s = this.side(p); return { x: s.x, z: s.z, name: j.kind === 'wreck' ? p.name : 'The impound yard' }; }
 
   // ── Finding work ───────────────────────────────────────────────
-  private free(): Person { const g = this.g, out = new Set(g.tr.cars.map((c) => c.who.id)); for (const j of this.jobs) out.add(j.who.id); return pick(g.r, g.folk.filter((p) => !p.jailed && !out.has(p.id))); }
+  private free(): Person { const g = this.g, out = new Set(g.tr.cars.map((c) => c.who.id)); for (const j of this.jobs) out.add(j.who.id); return pick(g.r, g.crowd.filter((p) => !p.jailed && !out.has(p.id))); }
   /** Make a job somewhere in reach, or nothing if there is no room for one. */
   make(kind: HaulKind): Haul | null {
     const g = this.g, C = g.city, r = g.r, h = g.tr.here, fits = (p: { x: number; z: number }) => { const d = Math.hypot(p.x - h.x, p.z - h.z); return d > 110 && d < 620 && C.road(h.x, h.z, p.x, p.z) < 950; }, who = this.free(), j: Haul = { id: ++this.id, kind, state: 'new', title: '', radio: '', x: 0, z: 0, c: null!, who, says: '', fair: false, lot: -1, door: null, noise: 0, awake: 0, dmg: 0, took: 0, par: 0, t: 0, met: false, pay: 0, hand: true, clean: true }, tag = `tow:${j.id}`;
     if (kind === 'wreck') {
-      const l = C.places.filter((p) => p.kind !== 'station' && p.kind !== 'garage' && fits(p)); if (!l.length) return null; const p = pick(r, l), at = this.side(p), [radio, says] = pick(r, WRECKS), c = g.tr.add(who, who.car, at.a, at.b, at.s, 0, { doing: 'wreck', keep: true, v: 0, tag, dent: 0.3 + r() * 0.6, side: (r() - 0.5) * 1.2 }); c.h += (r() - 0.5) * 0.5; const X = Math.sin(at.h), Z = Math.cos(at.h); g.tr.stand(who, c.x - Z * (at.half - 0.6), c.z + X * (at.half - 0.6), at.h + Math.PI / 2, `${tag}:who`);
+      const l = g.around.filter((p) => p.kind !== 'station' && p.kind !== 'garage' && fits(p)); if (!l.length) return null; const p = pick(r, l), at = this.side(p), [radio, says] = pick(r, WRECKS), c = g.tr.add(who, who.car, at.a, at.b, at.s, 0, { doing: 'wreck', keep: true, v: 0, tag, dent: 0.3 + r() * 0.6, side: (r() - 0.5) * 1.2 }); c.h += (r() - 0.5) * 0.5; const X = Math.sin(at.h), Z = Math.cos(at.h); g.tr.stand(who, c.x - Z * (at.half - 0.6), c.z + X * (at.half - 0.6), at.h + Math.PI / 2, `${tag}:who`);
       Object.assign(j, { c, x: c.x, z: c.z, says, pay: 26, title: `Wreck at ${p.name}`, radio: `${radio} It is outside ${p.name}.` });
     } else if (kind === 'park') {
-      const l = C.props.filter((p, n) => p.kind === 'hydrant' && !C.broken.has(n) && fits(p) && !C.parked.some((q, k) => !C.broken.has(PARK + k) && Math.hypot(q.x - p.x, q.z - p.z) < 7.5)); if (!l.length) return null; const p = pick(r, l), at = this.side(p), o = this.side(p, Math.min(4.35, at.half - 1.1)), w = pick(r, PARKED), c = g.tr.add(who, who.car, at.a, at.b, at.s, 0, { doing: 'wreck', keep: true, v: 0, tag }); if (Math.hypot(o.x - p.x, o.z - p.z) > 9) { c.doing = 'gone'; return null; } c.x = o.x; c.z = o.z; c.h = o.h;
+      const cars = C.lots(h.x, h.z, 640), l = C.small(h.x, h.z, 620).filter(([n, p]) => p.kind === 'hydrant' && !C.broken.has(n) && fits(p) && !cars.some(([k, q]) => !C.broken.has(PARK + k) && Math.hypot(q.x - p.x, q.z - p.z) < 7.5)).map(([, p]) => p); if (!l.length) return null; const p = pick(r, l), at = this.side(p), o = this.side(p, Math.min(4.35, at.half - 1.1)), w = pick(r, PARKED), c = g.tr.add(who, who.car, at.a, at.b, at.s, 0, { doing: 'wreck', keep: true, v: 0, tag }); if (Math.hypot(o.x - p.x, o.z - p.z) > 9) { c.doing = 'gone'; return null; } c.x = o.x; c.z = o.z; c.h = o.h;
       Object.assign(j, { c, x: c.x, z: c.z, says: w.says, fair: w.fair, pay: 24, title: 'Car on a hydrant', radio: w.radio });
     } else {
-      const l = C.parked.map((p, n) => ({ p, n, b: C.buildings.find((b) => b.home && !b.base && Math.hypot(b.x - p.x, b.z - p.z) < 17) })).filter((q) => q.b && !C.broken.has(PARK + q.n) && fits(q.p)); if (!l.length) return null; const { p, n, b } = pick(r, l), [ox, oz] = OUT[b!.front], at = C.curb(p.x, p.z), c = g.tr.add(who, who.car, at.a, at.b, 5, 0, { doing: 'wreck', keep: true, v: 0, tag }); C.broken.add(PARK + n); g.tr.stir++; c.x = p.x; c.z = p.z; c.h = p.a;
+      const all = C.lots(h.x, h.z, 620), l = (g.west ? shuffle(r, all).slice(0, 150) : all).map(([n, p]) => ({ p, n, b: C.about(p.x, p.z, 17).find((b) => b.home) })).filter((q) => q.b && !C.broken.has(PARK + q.n) && fits(q.p)); if (!l.length) return null; const { p, n, b } = pick(r, l), [ox, oz] = OUT[b!.front], at = C.curb(p.x, p.z), c = g.tr.add(who, who.car, at.a, at.b, 5, 0, { doing: 'wreck', keep: true, v: 0, tag }); C.broken.add(PARK + n); g.tr.stir++; c.x = p.x; c.z = p.z; c.h = p.a;
       Object.assign(j, { c, x: c.x, z: c.z, lot: PARK + n, door: { x: b!.x + ox * (b!.w / 2 + 1.2), z: b!.z + oz * (b!.d / 2 + 1.2) }, says: pick(r, REPOS), pay: 44, title: `Repo: ${carName(who.car)}`, radio: `Repo job. ${carName(who.car)}, belongs to ${who.name}. ${pick(r, ['Try not to wake anybody.', 'Go in quiet.', 'In and out, like a ghost with a truck.'])}` });
     } return j;
   }

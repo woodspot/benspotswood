@@ -2,7 +2,7 @@
 import type { City } from './city';
 import { clamp } from './data';
 import type { Car, Traffic } from './traffic';
-import { hullOf } from './wreck';
+import { PARK, hullOf } from './wreck';
 
 export type Help = '0' | '1' | '2';
 /** Something on the road, seen from the way the road runs: ahead, to the right, its speeds that way, and half its size. */
@@ -13,11 +13,11 @@ export class Pilot {
   aim = 2.1; private home = 2.1; private on = false;
   /** The road under the car, for the way the car points. In a crossing, the one it is lined up with. */
   private road(c: City, x: number, z: number, ew: boolean): { mid: number; half: number } | null {
-    const e = c.street(x, z); if (e && e.x === ew) return { mid: ew ? c.nodes[e.a].z : c.nodes[e.a].x, half: e.half }; let best = null, top = 16; for (const n of c.nodes) { const d = Math.hypot(n.x - x, n.z - z); if (d < top && n.to.some((q) => (c.nodes[q].z === n.z) === ew)) { top = d; best = n; } } return best && { mid: ew ? best.z : best.x, half: ew ? best.hz : best.hx };
+    const e = c.street(x, z); if (e && e.x === ew) return { mid: ew ? c.nodes[e.a].z : c.nodes[e.a].x, half: e.half }; let best = null, top = 16; for (const n of c.crossings(x, z, 16)) { const d = Math.hypot(n.x - x, n.z - z); if (d < top && n.to.some((q) => (c.nodes[q].z === n.z) === ew)) { top = d; best = n; } } return best && { mid: ew ? best.z : best.x, half: ew ? best.hz : best.hx };
   }
   private things(t: Traffic, ax: number, far: number, skip?: Car | null): Thing[] {
     const m = t.me, s = Math.sin(ax), k = Math.cos(ax), l: Thing[] = [], add = (x: number, z: number, h: number, v: number, L: number, W: number) => { const dx = x - m.x, dz = z - m.z, f = dx * s + dz * k; if (f < -9 || f > far) return; const r = -dx * k + dz * s; if (Math.abs(r) > 26) return; const c = Math.abs(Math.cos(h - ax)), n = Math.abs(Math.sin(h - ax)); l.push({ f, l: r, vf: v * Math.cos(h - ax), vl: -v * Math.sin(h - ax), hl: L * c + W * n, hw: W * c + L * n }); };
-    for (const c of t.cars) if (c !== skip && c.doing !== 'gone') add(c.x, c.z, c.h, c.v, c.ride.type === 'truck' ? 3.3 : 2.5, c.ride.type === 'truck' ? 1.15 : 0.98); for (const p of t.city.parked) if (Math.abs(p.x - m.x) < far && Math.abs(p.z - m.z) < far) add(p.x, p.z, p.a, 0, 2.4, 0.95); for (const w of t.walkers) if (t.city.onRoad(w.x, w.z)) add(w.x, w.z, w.h, w.v, 0.5, 0.5);
+    for (const c of t.cars) if (c !== skip && c.doing !== 'gone') add(c.x, c.z, c.h, c.v, c.ride.type === 'truck' ? 3.3 : 2.5, c.ride.type === 'truck' ? 1.15 : 0.98); for (const [n, p] of t.city.lots(m.x, m.z, far)) if (!t.city.broken.has(PARK + n) && Math.abs(p.x - m.x) < far && Math.abs(p.z - m.z) < far) add(p.x, p.z, p.a, 0, 2.4, 0.95); for (const w of t.walkers) if (t.city.onRoad(w.x, w.z)) add(w.x, w.z, w.h, w.v, 0.5, 0.5);
     for (const b of t.blocks) for (const q of [-1, 1]) add(b.x + Math.cos(b.h) * 4.2 * q + Math.sin(b.h) * 3, b.z - Math.sin(b.h) * 4.2 * q + Math.cos(b.h) * 3, b.h + 1.25, 0, 2.4, 0.95); if (t.parked) add(t.parked.x, t.parked.z, 0, 0, 5, 3); return l;
   }
   /** What to add to the wheel, and the pedal to use. `hand` is what the player is steering, and always wins. */

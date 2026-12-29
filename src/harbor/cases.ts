@@ -2,6 +2,7 @@
 import type { City, Place } from './city';
 import { CARS, HAIR, HEIGHTS, PAINTS, pick, shuffle, type Rand } from './data';
 import { carName, isOpen, type Person } from './folk';
+import { OLD_FOLK, OLD_PLACES } from './data';
 import { CASES, LAMP, SECRETS } from './words';
 
 export type Key = 'shoe' | 'tire' | 'paint' | 'trace' | 'haunt' | 'tall' | 'hair';
@@ -21,16 +22,17 @@ const FIND: Record<Key, (v: string) => [string, string]> = {
 };
 const other = (r: Rand, all: string[], not: string) => pick(r, all.filter((v) => v !== not));
 
-export function makeCase(city: City, folk: Person[], r: Rand, id: number, day: number, hour: number, who = -1, kindId = ''): Case {
-  const free = folk.filter((p) => !p.jailed && p.wanted === ''); for (let tries = 0; ; tries++) {
-    const k = kindId ? CASES.findIndex((c) => c.id === kindId) : Math.floor(r() * CASES.length), kind = CASES[k], spots = city.places.filter((p) => kind.at.includes(p.kind)), place = pick(r, spots), /* Suspects live near the scene, so a case is not a tour of the whole city. */ local = free.filter((p) => Math.hypot(p.home.x - place.x, p.home.z - place.z) < 800), pool = local.length > 24 && tries < 40 ? local : free, culprit = who >= 0 ? folk[who] : pick(r, pool), others = shuffle(r, pool.filter((p) => p !== culprit)).slice(0, 5), T = (p: Person, q: Key) => trait(p, q, city);
+export function makeCase(city: City, folk: Person[], r: Rand, id: number, day: number, hour: number, who = -1, kindId = '', near: { x: number; z: number } | null = null): Case {
+  // In the west everything about a case is within reach of one police station.
+  const by = <T extends { x: number; z: number }>(l: T[], o: { x: number; z: number }, r: number): T[] => { const q = l.filter((p) => Math.hypot(p.x - o.x, p.z - o.z) < r); return q.length > 2 ? q : [...l].sort((a, b) => Math.hypot(a.x - o.x, a.z - o.z) - Math.hypot(b.x - o.x, b.z - o.z)).slice(0, 4); }, all = near ? city.places.slice(OLD_PLACES) : city.places.slice(0, OLD_PLACES), free = folk.filter((p) => !p.jailed && p.wanted === '' && (near ? p.id >= OLD_FOLK : p.id < OLD_FOLK)); for (let tries = 0; ; tries++) {
+    const k = kindId ? CASES.findIndex((c) => c.id === kindId) : Math.floor(r() * CASES.length), kind = CASES[k], named = all.filter((p) => kind.at.includes(p.kind)), spots = near ? by(named, near, 1300).filter((p) => tries > 200 || Math.hypot(p.x - near.x, p.z - near.z) < 2400) : named; /* Some kinds of place are rare in the west: pick another kind of case. */ if (!spots.length) continue; const place = pick(r, spots), /* Suspects live near the scene, so a case is not a tour of the whole city. */ local = free.filter((p) => Math.hypot(p.home.x - place.x, p.home.z - place.z) < (near ? 1500 : 800)), pool = local.length > 24 && tries < 40 ? local : free, culprit = who >= 0 ? folk[who] : pick(r, pool), others = shuffle(r, pool.filter((p) => p !== culprit)).slice(0, 5), T = (p: Person, q: Key) => trait(p, q, city);
     const firm = shuffle(r, ['shoe', 'tire', 'paint', 'trace', 'haunt'] as Key[]).slice(0, 4), left = others.filter((o) => firm.every((q) => T(o, q) === T(culprit, q))); if (left.length) continue;
     // A good puzzle: nobody is ruled out by everything, and no one clue settles it.
     if (tries < 400 && (firm.some((q) => others.every((o) => T(o, q) !== T(culprit, q))) && r() < 0.8 || others.filter((o) => firm.some((q) => T(o, q) === T(culprit, q))).length < 3)) continue;
     const wits = shuffle(r, ['tall', 'hair'] as Key[]), wrong = r() < 0.35 ? wits[1] : '', clues: Clue[] = firm.map((q) => ({ key: q, value: T(culprit, q), text: FIND[q](T(culprit, q))[1], firm: true, found: false, from: FIND[q](T(culprit, q))[0] }));
     for (const q of wits) { const v = q === wrong ? other(r, q === 'tall' ? [...HEIGHTS] : HAIR.map((h) => h[0]), T(culprit, q)) : T(culprit, q); clues.push({ key: q, value: v, text: FIND[q](v)[1], firm: false, found: false, from: 'a witness' }); }
     clues.push({ key: 'print', value: '', text: 'A clean fingerprint. It is not in the files, but it would match the right hand.', firm: true, found: false, from: 'a fingerprint' });
-    const why = shuffle(r, kind.why), liar = Math.floor(r() * 5), open = city.places.filter((p) => isOpen(p, hour) && p !== place && p.kind !== 'station'), suspects: Suspect[] = shuffle(r, [culprit, ...others]).map((p, n) => { const bad = p === culprit, fib = p === others[liar]; return { id: p.id, why: why[n], asked: false, place: pick(r, open).id, checked: '', truth: !bad && !fib, secret: fib ? pick(r, SECRETS) : '', print: '', out: false }; });
+    const why = shuffle(r, kind.why), liar = Math.floor(r() * 5), about = all.filter((p) => isOpen(p, hour) && p !== place && p.kind !== 'station'), open = near ? by(about, place, 1500) : about, suspects: Suspect[] = shuffle(r, [culprit, ...others]).map((p, n) => { const bad = p === culprit, fib = p === others[liar]; return { id: p.id, why: why[n], asked: false, place: pick(r, open).id, checked: '', truth: !bad && !fib, secret: fib ? pick(r, SECRETS) : '', print: '', out: false }; });
     return { id, kind: k, place: place.id, day, hour, culprit: culprit.id, clues, suspects, state: 'open', named: -1, again: 0, seen: false, plate: '' };
   }
 }
