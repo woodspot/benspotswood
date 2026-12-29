@@ -1,0 +1,37 @@
+// Draws a fighter mission: ships, radars, missiles and their smoke, tracers, flares and explosions. The planes themselves are drawn by render.ts.
+import * as THREE from 'three';
+import { Flock } from '../gfx/flock';
+import type { Puffs } from '../gfx/puffs';
+import type { Fight, FoeKind } from './combat';
+import { model } from './models';
+import { NAVY } from './navy';
+import { WET } from './isles';
+const hex = (h: number) => new THREE.Color(h), SMOKE = hex(0xe8eaec), SOOT = hex(0x35322e), FIRE = hex(0xff8a2a), HOT = hex(0xffd890), WHITE = hex(0xffffff), FOAM = hex(0xeaf4fa), R = Math.random, spread = (n: number): number => (R() - 0.5) * n;
+const SHAPE: Partial<Record<FoeKind, string>> = { ship: 'destroyer', radar: 'radar', sam: 'sam', bunker: 'bunker', fuel: 'fuel' };
+export class FightView {
+  private kit: Record<string, Flock> = {}; private m = new THREE.Matrix4(); private q = new THREE.Quaternion(); private p = new THREE.Vector3(); private s = new THREE.Vector3(); private e = new THREE.Euler(); private d = new THREE.Vector3(); private z = new THREE.Vector3(0, 0, 1); private emit = 0;
+  constructor(parent: THREE.Object3D, mat: THREE.Material, private smoke: Puffs, private glow: Puffs, private few: number, private bang: (hard: number) => void) {
+    for (const n of ['destroyer', 'radar', 'sam', 'bunker', 'fuel', 'missile', 'bomb', 'drogue']) this.kit[n] = new Flock(model(NAVY, n), mat, parent, n !== 'missile' && n !== 'bomb', 3); this.kit.barge = new Flock(new THREE.BoxGeometry(13, 3, 30).translate(0, 0.6, 0), new THREE.MeshStandardMaterial({ color: 0xe8702a, roughness: 0.8 }), parent, true, 3);
+    this.kit.stack = new Flock(new THREE.BoxGeometry(8, 5, 8).translate(0, 4.4, -4), new THREE.MeshStandardMaterial({ color: 0xf0ece0, roughness: 0.9 }), parent, true, 3); this.kit.tracer = new Flock(new THREE.BoxGeometry(0.22, 0.22, 11), new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 2.1, 0.6), fog: false }), parent, false, 32); this.kit.hose = new Flock(new THREE.CylinderGeometry(0.11, 0.11, 1, 8).rotateX(Math.PI / 2).translate(0, 0, 0.5), new THREE.MeshStandardMaterial({ color: 0x1c1e20, roughness: 0.8 }), parent, false, 1);
+  }
+  private at(x: number, y: number, z: number, a = 0, up = 0, roll = 0, s = 1): THREE.Matrix4 { return this.m.compose(this.p.set(x, y, z), this.q.setFromEuler(this.e.set(up, a, roll, 'YXZ')), this.s.set(s, s, s)); }
+  private along(x: number, y: number, z: number, dx: number, dy: number, dz: number, sz = 1, sx = 1): THREE.Matrix4 { return this.m.compose(this.p.set(x, y, z), this.q.setFromUnitVectors(this.z, this.d.set(dx, dy, dz).normalize()), this.s.set(sx, sx, sz)); }
+  /** Every frame. Without a fight, everything is put away. */
+  draw(F: Fight | null, time: number, dt: number): void {
+    const K = this.kit; for (const n in K) K[n].begin(); if (F) {
+      for (const f of F.foes) { const sink = f.roll * 0.4; if (f.kind === 'barge') { const y = WET + 0.6 + Math.sin(time + f.x) * 0.25 + Math.min(0, f.y - WET); K.barge.put(this.at(f.x, y, f.z, f.h, 0, sink), WHITE, WHITE); K.stack.put(this.at(f.x, y, f.z, f.h, 0, sink), WHITE, WHITE); continue; } const n = SHAPE[f.kind]; if (!n || (f.dead && f.kind !== 'ship')) continue; const turn = f.kind === 'radar' ? time * 0.9 : 0; K[n].put(this.at(f.x, f.y, f.z, f.h + turn, 0, sink, f.kind === 'radar' ? 1.25 : f.kind === 'sam' ? 1.4 : 1), WHITE, WHITE); }
+      for (const d of F.darts) K.missile.put(this.along(d.x, d.y, d.z, d.dx, d.dy, d.dz, 1.6, 1.8), WHITE, WHITE); for (const b of F.bombs) K.bomb.put(this.along(b.x, b.y, b.z, b.vx, b.vy, b.vz, 1.6, 1.6), WHITE, WHITE); for (const r of F.rounds) K.tracer.put(this.along(r.x, r.y, r.z, r.dx, r.dy, r.dz, 1 + r.t, 1 + r.t * 2.6), WHITE, WHITE);
+      const b = F.basket(), T = F.foes.find((f) => f.kind === 'tank'); if (b && T) { K.drogue.put(this.at(b.x, b.y, b.z, T.h, 0, 0, 1.7), WHITE, WHITE); const x = T.x - Math.sin(T.h) * 14, y = T.y + 1.2, z = T.z - Math.cos(T.h) * 14, mx = (x + b.x) / 2, my = (y + b.y) / 2 - 1.6, mz = (z + b.z) / 2; for (const [ax, ay, az, bx, by, bz] of [[x, y, z, mx, my, mz], [mx, my, mz, b.x, b.y, b.z]]) K.hose.put(this.along(ax, ay, az, bx - ax, by - ay, bz - az, Math.hypot(bx - ax, by - ay, bz - az)), WHITE, WHITE); }
+    } for (const n in K) K[n].end(); if (!F) return; for (const b of F.booms) this.boom(b.x, b.y, b.z, b.big, Math.hypot(b.x - F.A.plane.x, b.y - F.A.plane.y, b.z - F.A.plane.z)); F.booms.length = 0; if ((this.emit += dt) >= 0.04) { this.puffs(F, this.emit); this.emit = 0; }
+  }
+  private puffs(F: Fight, dt: number): void {
+    for (const d of F.darts) { const n = Math.min(5, Math.ceil(d.v * dt / 7 * this.few)); for (let k = 0; k < n; k++) { const b = (k + R() * 0.5) / n * d.v * dt + 2; this.smoke.add({ x: d.x - d.dx * b, y: d.y - d.dy * b, z: d.z - d.dz * b, vx: spread(1.6), vy: spread(1.6), vz: spread(1.6), life: 2.6, size: 2, grow: 2.4, c: SMOKE, alpha: 0.5, drag: 0.8, spin: spread(1) }); } this.glow.add({ x: d.x - d.dx * 3, y: d.y - d.dy * 3, z: d.z - d.dz * 3, vx: d.dx * d.v, vy: d.dy * d.v, vz: d.dz * d.v, life: 0.09, size: 7, c: FIRE, alpha: 0.9 }); }
+    for (const f of F.flares) { this.glow.add({ x: f.x, y: f.y, z: f.z, vx: f.vx, vy: f.vy, vz: f.vz, life: 0.16, size: 9 * Math.min(1, (4 - f.t) / 1.5), c: HOT, alpha: 1 }); if (R() < 0.7 * this.few) this.smoke.add({ x: f.x, y: f.y, z: f.z, vy: 0.4, life: 2.2, size: 1.5, grow: 2.4, c: SMOKE, alpha: 0.4, drag: 0.6 }); }
+    for (const f of F.foes) { const far = Math.hypot(f.x - F.A.plane.x, f.z - F.A.plane.z); if (far > 6000) continue; if (f.dead && f.kind !== 'barge' || f.hp < f.max * 0.55 && f.kind !== 'friend' || f.kind === 'friend' && f.hp < f.max * 0.6) { const big = f.kind === 'ship' ? 3 : 1; for (let k = 0; k < (f.dead ? 2 : 1); k++) this.smoke.add({ x: f.x + spread(f.size * 0.6), y: f.y + 1 + (big > 2 ? 6 : 0), z: f.z + spread(f.size * 0.6), vx: 1, vy: 2 + big * 2, vz: 0, life: 3.4, size: 3.4 * big, grow: 2, c: SOOT, alpha: 0.6, heat: f.dead ? 0.9 : 0.25, drag: 0.6, spin: spread(1) }); } if (f.gun > 0.4) this.glow.add({ x: f.x + Math.sin(f.h) * 9, y: f.y + 1, z: f.z + Math.cos(f.h) * 9, life: 0.06, size: 4, c: HOT }); }
+    if (F.firing) { const P = F.A.plane, c = Math.cos(P.nose); this.glow.add({ x: P.x + Math.sin(P.h) * c * 8 + P.vx * 0.02, y: P.y + 1.4 + Math.sin(P.nose) * 8, z: P.z + Math.cos(P.h) * c * 8 + P.vz * 0.02, vx: P.vx, vy: P.vy, vz: P.vz, life: 0.05, size: 3.4, c: HOT, alpha: 0.9 }); }
+  }
+  private boom(x: number, y: number, z: number, big: number, far: number): void {
+    const n = Math.round(14 * this.few * Math.min(1.6, big)); this.glow.add({ x, y, z, life: 0.3, size: 46 * big, c: HOT, alpha: 1 }); for (let k = 0; k < n; k++) { const v = 13 * big; this.smoke.add({ x: x + spread(5 * big), y: y + spread(5 * big), z: z + spread(5 * big), vx: spread(v), vy: spread(v) + 4, vz: spread(v), life: 1.6 + R() * 2.4, size: (6 + R() * 6) * big, grow: 1.5, c: SOOT, alpha: 0.85, heat: 1.5, drag: 1.3, spin: spread(1.4) }); } for (let k = 0; k < n; k++) this.glow.add({ x, y, z, vx: spread(70), vy: spread(70) + 14, vz: spread(70), life: 0.6 + R(), size: 1.8, c: FIRE, alpha: 1, drag: 0.7, drop: 16 });
+    if (y < WET + 12) for (let k = 0; k < 10; k++) this.smoke.add({ x: x + spread(8), y: WET + 1, z: z + spread(8), vx: spread(10), vy: 10 + R() * 16 * big, vz: spread(10), life: 1.8, size: 5 * big, grow: 1.6, c: FOAM, alpha: 0.6, drag: 0.5, drop: 14 }); if (far < 700) this.bang((1 - far / 700) * 6 * big);
+  }
+}

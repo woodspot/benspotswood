@@ -22,6 +22,8 @@ export const PORTS: Port[] = [
   { id: 'storm', name: 'Stormhold', x: FIELDS[2][0], z: FIELDS[2][1], a: FIELDS[2][2], len: 680, wide: 34, y: FIELDS[2][4], side: 1, field: 2, about: 'A shelf in the Stormwall, with a hut on it. The goats have right of way.' },
 ];
 /** The carrier, lying far out in the eastern sea. It is not one of the airports: nobody sends cargo here. */
+/** How far past the start of the runway to aim: hardly at all on a ship, which has wires. */
+export const aimIn = (p: Port): number => (p.ship ? 34 : 90) - p.len / 2;
 export const DECK: Port = { id: 'deck', name: 'The Albatross', x: 7300, z: 2500, a: 0.5, len: 330, wide: 44, y: 19, side: -1, way: 1, ship: true, about: 'An aircraft carrier. Four thousand people, one very small runway, and it moves up and down.' };
 const EVERY = [...PORTS, DECK];
 export const port = (id: PortId): Port => EVERY.find((p) => p.id === id)!;
@@ -90,6 +92,8 @@ function base(p: Port, o: Stuff): void {
   else { put('terminal', 0, 62, 40, 15, 7, 0x8a5a3c); put('hangar', -64, 60, 30, 26, 11, 0x6a4a3a); for (let k = 0; k < 7; k++) put('cabin', 50 + (k % 4) * 26, 70 + (k % 3) * 24, 10, 8, 5, [0x7a4a30, 0x8a3a2c, 0x5e4634][k % 3]); }
 }
 /** The top of a building on an island or the mainland, if there is one right here. */
-export function roofAt(x: number, z: number, m = 0): number { let top = Math.max(-99, lotTop(x, z, m)); for (const p of PORTS) if (p.field !== undefined && Math.abs(x - p.x) < 800 && Math.abs(z - p.z) < 800) for (const b of stuff(p.id).blocks) if (Math.hypot(x - b.x, z - b.z) < Math.hypot(b.w, b.d) / 2 * 0.86 + m) top = Math.max(top, b.y + b.h); /* The bridge of the ship, and its mast. */ if (Math.abs(x - DECK.x) < 200 && Math.abs(z - DECK.z) < 200) { const [u, v] = along(DECK, x, z); if (Math.abs(u - 30) < 24 + m && Math.abs(v + 27) < 6 + m) top = Math.max(top, 44); } for (const i of ISLES) if (Math.hypot(x - i.x, z - i.z) < i.r) for (const b of stuff(i.id).blocks) if (Math.hypot(x - b.x, z - b.z) < Math.hypot(b.w, b.d) / 2 * 0.86 + m) top = Math.max(top, b.y + b.h); return top; }
+/** Inside the walls of a building, or this close to them. */
+function within(b: Block, x: number, z: number, m: number): boolean { const dx = x - b.x, dz = z - b.z, s = Math.sin(b.a), c = Math.cos(b.a); return Math.abs(dx * c - dz * s) < b.w / 2 + m && Math.abs(dx * s + dz * c) < b.d / 2 + m; }
+export function roofAt(x: number, z: number, m = 0): number { let top = Math.max(-99, lotTop(x, z, m)); for (const p of PORTS) if (p.field !== undefined && Math.abs(x - p.x) < 800 && Math.abs(z - p.z) < 800) for (const b of stuff(p.id).blocks) if (within(b, x, z, m)) top = Math.max(top, b.y + b.h); /* The bridge of the ship, and its mast. */ if (Math.abs(x - DECK.x) < 200 && Math.abs(z - DECK.z) < 200) { const [u, v] = along(DECK, x, z); if (Math.abs(u - 30) < 24 + m && Math.abs(v + 27) < 6 + m) top = Math.max(top, 44); } for (const i of ISLES) if (Math.hypot(x - i.x, z - i.z) < i.r) for (const b of stuff(i.id).blocks) if (within(b, x, z, m)) top = Math.max(top, b.y + b.h); return top; }
 /** The highest thing along a line, for flying over it all. With `roofs`, the skyscrapers of Meridian count too. */
 export function highest(x: number, z: number, h: number, far: number, roofs = false): number { let top = 0; for (let d = 0; d <= far; d += 60) for (const o of [-70, 0, 70]) { const X = x + Math.sin(h) * d + Math.cos(h) * o, Z = z + Math.cos(h) * d - Math.sin(h) * o; top = Math.max(top, land(X, Z) + (roofs && !o ? tall(X, Z) : 0)); } return top; }
