@@ -5,6 +5,8 @@ import { DISTRICTS, clamp, pick, shuffle, type Rand } from './data';
 import { first, type Person } from './folk';
 import type { Game, Mark, Prompt } from './game';
 import type { Task } from './rescue';
+import { EXTRA } from './bay';
+import type { Trip } from './sea';
 import type { Car, Walker } from './traffic';
 
 export type BigKind = 'storm' | 'tanker' | 'blackout' | 'match';
@@ -41,29 +43,31 @@ export const ARENA = { x: -761, z: 96 }, SHIP = { x: 640, z: 672 };
 
 export class Big {
   spots: Spot[] = []; on = false; over = false; x = 0; z = 0; r = 300; pools: Pool[] = []; blaze: Blaze | null = null; /** When it ends whatever happens. */ until = 0; /** Set for a moment as the lights go or come back, and while fireworks go up. */ flash = 0; private at: number; private rnd: Rand; private was = 'clear' as Game['sh']['weather']; private flew = 0; private every = 0; private part: Part | null; private film = 0; private aired = 0;
-  constructor(private g: Game, public kind: BigKind, seed: number, soon = false) { this.rnd = dice(seed); this.at = soon ? 4 : 45 + this.rnd() * 50; this.part = g.rescue ? 'fire' : g.tow ? 'tow' : g.news || g.air ? null : 'police'; }
+  constructor(private g: Game, public kind: BigKind, seed: number, soon = false) { this.rnd = dice(seed); this.at = soon ? 4 : 45 + this.rnd() * 50; this.part = g.rescue ? 'fire' : g.tow ? 'tow' : g.news || g.air || g.sea ? null : 'police'; }
   get info(): (typeof BIGS)[BigKind] { return BIGS[this.kind]; }
-  get left(): number { return this.spots.filter((s) => !s.done).length; }
+  /** What Harbor Patrol has to do in it. */ private trips: Trip[] = [];
+  get left(): number { if (this.g.sea) return this.trips.filter((t) => t.state === 'new' || t.state === 'there').length; return this.spots.filter((s) => !s.done).length; }
   /** One line for the corner of the screen. */
-  get line(): string { return !this.on ? '' : this.spots.length ? `${this.info.name}: ${this.spots.length - this.left} of ${this.spots.length} done` : `${this.info.name}${this.g.air ? ': every landing pays extra' : ''}`; }
+  get line(): string { return !this.on ? '' : this.spots.length + this.trips.length ? `${this.info.name}: ${this.spots.length + this.trips.length - this.left} of ${this.spots.length + this.trips.length} done` : `${this.info.name}${this.g.air ? ': every landing pays extra' : ''}`; }
   get dark(): { x: number; z: number; r: number } | null { return this.on && this.kind === 'blackout' ? this : null; }
   get fires(): { x: number; z: number; blaze: Blaze | null }[] { return this.on && this.blaze ? [{ x: SHIP.x, z: SHIP.z - 8, blaze: this.blaze }] : []; }
 
   // ── Starting ───────────────────────────────────────────────────
   private free(): Person { const g = this.g, out = new Set([...g.tr.cars, ...g.tr.walkers].map((c) => c.who.id)); return pick(this.rnd, g.folk.filter((p) => !p.jailed && !out.has(p.id))); }
   begin(): void {
-    const g = this.g, C = g.city, r = this.rnd, h = g.tr.here, N = C.nodes; this.on = true; this.until = g.sh.mins + 230; this.was = g.sh.weather; this.flew = g.c.air?.stats.flights ?? 0; this.aired = g.news?.c.stats.stories ?? 0;
+    const g = this.g, C = g.city, r = this.rnd, h = g.tr.here, N = C.nodes; this.on = true; this.until = g.sh.mins + (g.sea ? 330 : 230); this.was = g.sh.weather; this.flew = g.c.air?.stats.flights ?? 0; this.aired = g.news?.c.stats.stories ?? 0;
     if (this.kind === 'match') { this.x = ARENA.x; this.z = ARENA.z; this.r = 260; } else if (this.kind === 'tanker') { this.x = SHIP.x; this.z = 632; this.r = 200; }
     else { const l = shuffle(r, C.places.filter((p) => { const d = Math.hypot(p.x - h.x, p.z - h.z); return p.kind !== 'station' && !['airport', 'air', 'ranger'].includes(p.kind) && p.district !== 6 && (g.air || (d > 130 && d < 520 && C.road(h.x, h.z, p.x, p.z) < 800)); })), p = l[0] ?? C.places[1]; this.x = p.x; this.z = p.z; this.r = this.kind === 'blackout' ? 330 : 240; }
     if (this.kind === 'storm') { g.sh.weather = g.tr.weather = 'rain'; const seen = new Set<number>(), l = [...C.edges.values()].filter((e) => !e.bridge && e.len > 30).map((e) => ({ e, d: Math.hypot((N[e.a].x + N[e.b].x) / 2 - this.x, (N[e.a].z + N[e.b].z) / 2 - this.z) })).sort((a, b) => a.d - b.d).slice(0, 7); for (const { e } of l) { const A = N[e.a], B = N[e.b]; this.pools.push(e.x ? { x0: A.x + A.hx, x1: B.x - B.hx, z0: A.z - e.half - 2.6, z1: A.z + e.half + 2.6 } : { x0: A.x - e.half - 2.6, x1: A.x + e.half + 2.6, z0: A.z + A.hz, z1: B.z - B.hz }); for (const n of [A, B]) if (!seen.has(n.id)) { seen.add(n.id); this.pools.push({ x0: n.x - n.hx, x1: n.x + n.hx, z0: n.z - n.hz, z1: n.z + n.hz }); } } g.tr.pools = this.pools; }
     if (this.kind === 'blackout') { g.tr.dead = this; this.flash = 1; g.fx.push('clank'); }
     if (this.kind === 'match') g.tr.magnet = { x: this.x, z: this.z };
-    if (this.kind === 'tanker') { const l: Cell[] = []; for (let k = -4; k <= 4; k++) for (let j = 0; j < 2; j++) l.push({ x: SHIP.x + k * 3.6 + (r() - 0.5) * 2.4 + j * 1.5, y: 3 + j * 2.4 + r() * 1.5, z: SHIP.z - 5.1, nx: 0, nz: -1, on: 'wall', row: j, col: k + 4, h: Math.abs(k) < 3 ? 0.8 : 0.3, f: 1, burn: Math.abs(k) < 3, wet: 0, char: 0, oil: j === 0 && k % 3 === 0, trap: 0, cool: 0 }); this.blaze = new Blaze(l, 4.4, r, TOUGH); if (g.rescue) g.rescue.board({ x: SHIP.x, z: 636, title: 'The Marigold is on fire', radio: this.say, blaze: this.blaze }); }
+    if (this.kind === 'tanker') { const l: Cell[] = []; for (let k = -4; k <= 4; k++) for (let j = 0; j < 2; j++) l.push({ x: SHIP.x + k * 3.6 + (r() - 0.5) * 2.4 + j * 1.5, y: 3 + j * 2.4 + r() * 1.5, z: SHIP.z - 5.1, nx: 0, nz: -1, on: 'wall', row: j, col: k + 4, h: Math.abs(k) < 3 ? 0.8 : 0.3, f: 1, burn: Math.abs(k) < 3, wet: 0, char: 0, oil: j === 0 && k % 3 === 0, trap: 0, cool: 0 }); this.blaze = new Blaze(l, 4.4, r, TOUGH); if (g.sea) for (const c of l) { c.z = SHIP.z + 5.1; c.nz = 1; } if (g.rescue) g.rescue.board({ x: SHIP.x, z: 636, title: 'The Marigold is on fire', radio: this.say, blaze: this.blaze }); }
     if (g.news) g.news.cover(this.kind === 'tanker' ? 'fire' : 'crowd', this.kind === 'match' ? { x: this.x, z: this.z } : this.kind === 'tanker' ? { x: SHIP.x, z: SHIP.z - 6 } : { x: this.x, z: this.z }, this.info.name, this.blaze);
+    if (g.sea) { EXTRA.ship = this.kind === 'tanker' ? { x: SHIP.x, z: SHIP.z, rx: 35, rz: 6.5 } : null; this.trips = g.sea.join(this.kind, this.blaze, SHIP); }
     if (this.part) this.place(this.part); g.say(this.voice(this.say), 'hot'); g.fx.push('call');
   }
   private get say(): string { return this.info.start.replace('{d}', DISTRICTS[this.g.city.district(this.x, this.z)]); }
-  private voice(t: string): string { const g = this.g; return `${g.tow ? 'Marge' : g.news ? 'The news desk' : g.air ? 'The tower' : 'Dispatch'}: "${t}"`; }
+  private voice(t: string): string { const g = this.g; return `${g.tow ? 'Marge' : g.news ? 'The news desk' : g.air ? 'The tower' : g.sea ? 'Harbor Control' : 'Dispatch'}: "${t}"`; }
   /** Four things to do, on streets round the middle of it. */
   private place(part: Part): void {
     const g = this.g, C = g.city, r = this.rnd, N = C.nodes, used: { x: number; z: number }[] = [], ok = (x: number, z: number, d: number) => used.every((u) => Math.hypot(u.x - x, u.z - z) > d);
@@ -81,10 +85,11 @@ export class Big {
   // ── While it lasts ─────────────────────────────────────────────
   tick(dt: number): void {
     const g = this.g; this.flash = Math.max(0, this.flash - dt * (this.over ? 0.12 : 0.8)); if (this.over) return; if (!this.on) { if (g.sh.mins < this.at || g.chase || g.stop || g.talk || g.gang?.raid || (this.kind === 'blackout' && !night(g.hour) && night(g.hour + Math.max(0, 5 - g.sh.mins / 60)))) return; this.begin(); return; }
-    if (this.blaze && !g.rescue) { this.blaze.step(dt, false, 0.1); for (const c of this.blaze.cells) { c.f = 1; if (this.left) c.h = Math.max(c.h, 0.55); c.char = Math.min(c.char, 0.7); } }
+    if (this.blaze && !g.rescue && !g.sea) { this.blaze.step(dt, false, 0.1); for (const c of this.blaze.cells) { c.f = 1; if (this.left) c.h = Math.max(c.h, 0.55); c.char = Math.min(c.char, 0.7); } }
     if (this.blaze && g.rescue) for (const c of this.blaze.cells) c.f = Math.max(c.f, 0.5); if ((this.every -= dt) > 0) return; this.every = 0.5; for (const s of this.spots) if (s.who && !s.done && (s.who.doing === 'walk' || s.who.doing === 'gone')) { s.who = g.tr.stand(s.who.who, s.who.x, s.who.z, s.who.h, 'big'); }
     if (g.air) { const n = g.c.air?.stats.flights ?? 0; if (n > this.flew) { this.flew = n; g.award(18, `Landed in the middle of it: ${this.info.name.toLowerCase()}`); } }
     if (g.news && !this.film && !g.news.jobs.some((s) => s.tag && !s.done)) { this.film = 1; this.finish(g.news.c.stats.stories > this.aired); return; }
+    if (g.sea && !this.left) { this.finish(this.trips.length > 0 && this.trips.every((t) => t.state === 'done')); return; }
     if (this.part && !this.left && (!this.blaze || !g.rescue || this.blaze.out)) { this.finish(); return; } if (g.sh.mins > this.until) this.finish(false);
   }
   private act(s: Spot): void {
@@ -93,7 +98,7 @@ export class Big {
   }
   private finish(ok = true): void {
     const g = this.g; if (this.over) return; this.on = false; this.over = true; this.flash = 1; g.tr.pools = []; g.tr.dead = null; g.tr.magnet = null; this.pools = []; if (this.kind === 'storm') g.sh.weather = g.tr.weather = this.was === 'rain' ? 'cloud' : this.was; for (const s of this.spots) { if (s.who?.tag === 'big') { s.who.tag = ''; g.tr.home(s.who); } if (s.car?.tag === 'big') { s.car.keep = false; s.car.doing = 'gone'; } }
-    const all = ok && (this.part !== null || !!g.news); if (all) { g.award(g.news ? 25 : 70, `${this.info.name}: the city got through it`); for (let d = 0; d < g.c.trust.length; d++) g.c.trust[d] = clamp(g.c.trust[d] + 2, 0, 100); g.fx.push('win'); this.head = this.info.head; } else if (this.left) g.miss(`${this.info.name}: others had to finish what you started.`); g.say(this.voice(this.info.end), all ? 'hot' : '');
+    const all = ok && (this.part !== null || !!g.news || !!g.sea); if (all) { g.award(g.news ? 25 : 70, `${this.info.name}: the city got through it`); for (let d = 0; d < g.c.trust.length; d++) g.c.trust[d] = clamp(g.c.trust[d] + 2, 0, 100); g.fx.push('win'); this.head = this.info.head; } else if (this.left) g.miss(`${this.info.name}: others had to finish what you started.`); g.say(this.voice(this.info.end), all ? 'hot' : '');
   }
   head = '';
 

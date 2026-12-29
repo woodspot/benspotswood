@@ -27,6 +27,7 @@ const WALK = 1.9, G = 9.8;
 /** Which side of a car heading h something at dx, dz is on. */
 const side = (h: number, dx: number, dz: number): number => Math.atan2((dx * Math.cos(h) - dz * Math.sin(h)) * 1.6, dx * Math.sin(h) + dz * Math.cos(h));
 export class Traffic {
+  /** Somebody else moves the player: a boat, for one. */ helm: ((dt: number, i: Inputs) => void) | null = null;
   /** How much longer than usual the player can run. */ lungs = 1;
   /** The car on the hook of the tow truck. rev: hooked by its back. rope: how much cable is still out. up: how far its end is off the ground. It is not in cars. */ tow: { c: Car; rev: boolean; rope: number; up: number } | null = null;
   cars: Car[] = []; walkers: Walker[] = []; blocks: Block[] = []; me: Me; t = 0; id = 1; hour = 12; weather: Weather = 'clear'; bangs: Bang[] = []; ranNear: Car[] = []; private busy = new Map<number, [number, number]>(); /** Streets under water, an area with no power, and a place everybody is driving to. */ pools: { x0: number; z0: number; x1: number; z1: number }[] = []; dead: { x: number; z: number; r: number } | null = null; magnet: { x: number; z: number } | null = null; /** The car is driving itself, so knocks cost nothing. */ easy = false; /** Tires that slide, weight that moves, and damage that is felt. */ real = false; private rolling: Roll = { f: 0, l: 0, w: 0, ax: 0, ay: 0, slip: 0 }; quick = 1; grip = 0; bar = 1; legs = 1;
@@ -83,7 +84,7 @@ export class Traffic {
 
   // ── One step of the world ──────────────────────────────────────
   step(dt: number, i: Inputs): void {
-    this.t += dt; if (this.me.air) this.me.v = 0; else if (this.me.foot) this.onFoot(dt, i); else this.drive(dt, i);
+    this.t += dt; if (this.me.air) this.me.v = 0; else if (this.helm) this.helm(dt, i); else if (this.me.foot) this.onFoot(dt, i); else this.drive(dt, i);
     for (const c of this.cars) { c.age += dt; if (c.slew) { const k = Math.exp(-c.v * dt / 5); c.slew.x *= k; c.slew.z *= k; c.slew.h *= k; if (Math.abs(c.slew.x) + Math.abs(c.slew.z) + Math.abs(c.slew.h) < 0.03) c.slew = undefined; } if (c.kn) this.slide(c, dt); else if (c.doing === 'flee') this.flee(c, dt); else if (c.doing === 'hunt') this.hunt(c, dt); else if (c.police) this.helper(c, dt); else if (c.doing !== 'block' && c.doing !== 'wreck' && c.doing !== 'gone') this.civil(c, dt); else c.v = 0; c.shake = Math.max(0, c.shake - dt * 1.5); }
     for (const w of this.walkers) this.stroll(w, dt); this.touch(); this.settle(dt); for (const b of this.blocks) b.t -= dt; this.blocks = this.blocks.filter((b) => b.t > 0 || this.far(b) < 70);
     this.cars = this.cars.filter((c) => c.doing !== 'gone'); this.walkers = this.walkers.filter((w) => w.doing !== 'gone');

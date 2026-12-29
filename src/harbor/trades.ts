@@ -63,6 +63,16 @@ export const BEATS: Record<Beat, { title: string; tips: string[]; pay: number; m
   star: { title: 'Somebody famous', tips: ['Movie star seen walking about in a false mustache. Find them.', 'That singer who said they had retired? Out for a walk. Alone. Go.'], pay: 36, mins: 85, heads: [['ACTOR VISITS CITY', 'WHAT IS THE STAR HIDING?', 'STAR STOPS TO PET EVERY DOG'], ['SINGER SEEN OUT WALKING', 'SECRET MUSTACHE SHAME', 'FAMOUS FACE TIPS CAFE GENEROUSLY']] },
 };
 
+// ── Harbor Patrol ────────────────────────────────────────────────
+export const SEA_RANKS = steps(['Deckhand', 'Able Sailor', 'Boatswain', 'Coxswain', 'Skipper', 'Harbor Master', 'Commodore', 'Legend of the Harbor']);
+export type SeaId = 'props' | 'ring' | 'hull' | 'pump' | 'radar' | 'rope';
+export const SEA_PERKS: Record<SeaId, [string, string]> = {
+  props: ['Bigger propellers', 'Your boats go a tenth faster, and get there sooner'], ring: ['A good throwing arm', 'The marker moves slower when you throw a ring or a line'], hull: ['Double hull', 'Knocks do half the damage'],
+  pump: ['A bigger pump', 'The water cannon puts fires out half as fast again'], radar: ['New radar', 'You see smugglers from farther away, and they lose their nerve sooner'], rope: ['Rope that means it', 'You can tow a good deal faster before the line snaps'],
+};
+export interface SeaCareer { merit: number; rank: number; day: number; owed: number; perks: SeaId[]; stats: { saved: number; caught: number; fires: number; towed: number; checked: number } }
+export const newSea = (): SeaCareer => ({ merit: 0, rank: 0, day: 1, owed: 0, perks: [], stats: { saved: 0, caught: 0, fires: 0, towed: 0, checked: 0 } });
+
 // ── The merit shop ───────────────────────────────────────────────
 export type RigId = 'police' | 'engine' | 'ambulance' | 'tow' | 'heli' | 'sky' | 'plane';
 export const RIGS: Record<RigId, [string, number]> = { police: ['Patrol car', 0xffffff], engine: ['Fire engine', 0xb3150f], ambulance: ['Ambulance', 0xffffff], tow: ['Tow truck', 0xd8781c], heli: ['Police helicopter', 0x16264a], sky: ['News helicopter', 0xf0f0ee], plane: ['Cargo plane', 0xe9b23a] };
