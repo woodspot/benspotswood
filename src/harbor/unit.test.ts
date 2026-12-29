@@ -1,0 +1,19 @@
+// The traffic unit: only the road, and no calls unless they are asked for.
+import { appendFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { dice } from '../gfx/noise';
+import { Bot } from './bot';
+import { Game, newCareer } from './game';
+import { Stop } from './stop';
+import { MPH } from './data';
+import type { Inputs } from './traffic';
+
+const still: Inputs = { steer: 0, gas: 0, hand: false, mx: 0, mz: 0, run: false, lift: 0 }, make = (seed: number, kind = 0, how: 'road' | 'calls' = 'road') => { const g = new Game(newCareer(seed), kind, undefined, 'police', null, how); return g; };
+describe('the traffic unit', () => {
+  it('starts with a roll call: streets on the map, three goals, no cases', () => { for (let s = 1; s < 12; s++) { const g = make(s, s % 3), u = g.unit!; expect(g.talk!.opts.length).toBe(1); expect(u.goals.length).toBe(3); expect(new Set(u.goals.map((q) => q.id)).size).toBe(3); expect(u.streets.length).toBeGreaterThan(1); expect(g.c.cases.length).toBe(0); expect(g.marks().every((q) => q.kind === 'street')).toBe(true); } });
+  it('is never sent to a call, unless asked to listen in', () => { for (const how of ['road', 'calls'] as const) { const g = make(5, 0, how); g.talk = null; let n = 0; for (let k = 0; k < 60 * 300; k++) { g.tick(1 / 30, still); g.fx.length = 0; if (g.talk) g.talk = null; n = Math.max(n, g.calls.length); } expect(n > 0).toBe(how === 'calls'); } });
+  it('reads speeds while parked, and lets go of the car in the end', () => { let caught = 0; for (let s = 1; s < 7; s++) { const g = make(s), m = g.tr.me; g.talk = null; for (let k = 0; k < 30 * 90; k++) { g.tick(1 / 30, still); const c = g.unit!.mark; if (c?.seen.speed && c.trap) { caught++; expect(c.seen.speed * MPH).toBeGreaterThan(c.zone * 1.15); break; } } expect(m.v).toBeCloseTo(0, 0); } expect(caught).toBeGreaterThan(3); });
+  it('pays for goals and calms a street, and a bad ticket breaks the row', () => { const g = make(3), u = g.unit!, q = u.streets[0]; g.talk = null; g.c.merit = 500; const go = (ok: boolean) => { const c = g.bring(g.folk.find((p) => !p.load && !p.wanted && !p.license && !g.tr.cars.some((o) => o.who === p))!, g.spot(20, 80), { drunk: false, load: '' }); c.x = q.x; c.z = q.z; c.zone = 35; if (ok) { c.seen.speed = 25; c.trap = true; } const s = g.stop = new Stop(g, c); s.ticks = new Set(['speed']); s.finish('ticket'); }; go(true); expect(q.got).toBe(1); go(true); expect(q.got).toBe(q.need); expect(g.marks().length).toBe(u.streets.length - 1); expect(u.row).toBe(2); expect(u.has('trap')).toBe(2); go(false); expect(u.row).toBe(0); expect(u.good).toBe(2); expect(g.report().sum).toContain('3 stops'); expect(g.c.unit!.best).toBe(2); expect(JSON.parse(JSON.stringify(g.c)).unit.streets).toBe(1); });
+  it('sees a missing belt, no lights and a loose load only on cars that have them', () => { const g = make(4), u = g.unit!, c = g.tr.cars[0]; c.watch = 5; u.look(c, 10); expect(c.seen.belt ?? c.seen.dark ?? c.seen.strap).toBe(c.bare || c.dark || c.strap ? expect.anything() : undefined); c.bare = c.dark = c.strap = true; u.look(c, 10); expect(Object.keys(c.seen)).toEqual(expect.arrayContaining(['belt', 'dark', 'strap'])); });
+  for (const s of [2, 5, 8]) it(`fills a whole shift with stops, number ${s}`, () => { const g = make(s, s % 3), b = new Bot(g, 1, dice(s)); let n = 0; while (!g.sh.over && n++ < 30 * 1100) { g.tick(1 / 30, b.step(1 / 30)); g.fx.length = 0; } const u = g.unit!; if (process.env.OUT) appendFileSync(process.env.OUT, `${s}: ${u.line}, good ${u.good}, goals ${u.goals.map((q) => `${q.id} ${u.has(q.id)}/${q.of}`).join(', ')}, streets ${u.streets.map((q) => `${q.why} ${q.got}`).join(' ')}, merit ${g.sh.merit}, log ${g.sh.log.map((l) => l.text + l.n).join('; ').slice(0, 600)}\n`); expect(g.sh.over).toBe(true); expect(u.stops).toBeGreaterThan(3); expect(g.sh.merit).toBeGreaterThan(40); });
+});

@@ -103,6 +103,8 @@ export const CAR_MODELS: Record<string, (m: Maker) => void> = { wiper: (m) => { 
 
 /** What people hold. The wrist is at 0, 0, 0 and the fingers point along x. */
 export const HELD: Record<string, (m: Maker) => void> = {
+  /** On the roof of a car, with one strap that is not doing anything. */
+  mattress(m) { const W = k(0xf0ece2, 0.9), B = k(0x8fb4d8, 0.9); m.box(0, 0.13, -0.15, 1.5, 0.24, 2.2, W, 0.07); for (let n = -2; n < 3; n++) m.box(n * 0.29, 0.255, -0.15, 0.07, 0.012, 2.16, B, 0.07); m.rod([0.74, 0.22, 0.5], [0.98, -0.5, 0.9], 0.02, k(0xd84a2a, 0.8), 5); },
   cell(m) { m.box(0, -0.075, 0, 0.074, 0.15, 0.009, BLACK); m.box(0, -0.068, 0.005, 0.066, 0.136, 0.002, k(0x9fc4e8, 0.2, 0, { glow: 0.5 })); },
   pad(m) { m.box(0, 0, 0, 0.1, 0.012, 0.15, k(0x22252b, 0.7)); m.box(0, 0.012, 0, 0.094, 0.005, 0.142, k(0xf2eedf, 0.9)); for (let n = 0; n < 6; n++) m.box(0, 0.0172, -0.05 + n * 0.017, 0.07, 0.0006, 0.0022, k(0x3a4458, 0.9)); },
   pen(m) { m.rod([0, -0.05, 0], [0, 0.08, 0], 0.0045, BLACK, 6); },

@@ -61,10 +61,11 @@ export const PLACES: [string, PlaceKind, number, number, number, string][] = [
 ];
 
 // ── Traffic law ──────────────────────────────────────────────────
-export type OffenseId = 'speed' | 'red' | 'stop' | 'light' | 'phone' | 'weave' | 'license' | 'reg' | 'drunk' | 'load';
+export type OffenseId = 'speed' | 'red' | 'stop' | 'light' | 'phone' | 'weave' | 'license' | 'reg' | 'drunk' | 'load' | 'belt' | 'dark' | 'strap';
 export const OFFENSES: Record<OffenseId, { name: string; merit: number }> = {
   speed: { name: 'Speeding', merit: 12 }, red: { name: 'Running a red light', merit: 16 }, stop: { name: 'Rolling a stop sign', merit: 10 }, light: { name: 'Broken tail light', merit: 8 }, phone: { name: 'Using a phone', merit: 12 }, weave: { name: 'Careless driving', merit: 12 },
   license: { name: 'License not valid', merit: 14 }, reg: { name: 'Registration expired', merit: 10 }, drunk: { name: 'Drunk driving', merit: 40 }, load: { name: 'Illegal goods', merit: 45 },
+  belt: { name: 'No seat belt', merit: 10 }, dark: { name: 'No headlights', merit: 14 }, strap: { name: 'Load not tied down', merit: 14 },
 };
 /** Things people drive around with that they should not. What you can see, and what it turns out to be. */
 export const LOADS: { id: string; seen: string; found: string; job: string }[] = [
