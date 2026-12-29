@@ -29,7 +29,7 @@ const side = (h: number, dx: number, dz: number): number => Math.atan2((dx * Mat
 export class Traffic {
   /** How much longer than usual the player can run. */ lungs = 1;
   /** The car on the hook of the tow truck. rev: hooked by its back. rope: how much cable is still out. up: how far its end is off the ground. It is not in cars. */ tow: { c: Car; rev: boolean; rope: number; up: number } | null = null;
-  cars: Car[] = []; walkers: Walker[] = []; blocks: Block[] = []; me: Me; t = 0; id = 1; hour = 12; weather: Weather = 'clear'; bangs: Bang[] = []; ranNear: Car[] = []; private busy = new Map<number, [number, number]>(); /** The car is driving itself, so knocks cost nothing. */ easy = false; /** Tires that slide, weight that moves, and damage that is felt. */ real = false; private rolling: Roll = { f: 0, l: 0, w: 0, ax: 0, ay: 0, slip: 0 }; quick = 1; grip = 0; bar = 1; legs = 1;
+  cars: Car[] = []; walkers: Walker[] = []; blocks: Block[] = []; me: Me; t = 0; id = 1; hour = 12; weather: Weather = 'clear'; bangs: Bang[] = []; ranNear: Car[] = []; private busy = new Map<number, [number, number]>(); /** Streets under water, an area with no power, and a place everybody is driving to. */ pools: { x0: number; z0: number; x1: number; z1: number }[] = []; dead: { x: number; z: number; r: number } | null = null; magnet: { x: number; z: number } | null = null; /** The car is driving itself, so knocks cost nothing. */ easy = false; /** Tires that slide, weight that moves, and damage that is felt. */ real = false; private rolling: Roll = { f: 0, l: 0, w: 0, ax: 0, ay: 0, slip: 0 }; quick = 1; grip = 0; bar = 1; legs = 1;
   constructor(public city: City, public r: Rand) { const p = city.places[0], c = city.curb(p.x, p.z), A = city.nodes[c.a], e = city.edge(c.a, c.b)!, lane = e.wide ? 2.2 : 2.1, x = e.x ? p.x : A.x - lane, z = e.x ? A.z + lane : p.z; this.me = { x, z, h: e.x ? Math.PI / 2 : 0, v: 0, vx: 0, vz: 0, steer: 0, foot: false, fx: p.x, fz: p.z, fh: 0, fv: 0, step: 0, wind: 1, lights: false, siren: false, hurt: 0, slip: 0, brake: false, walkTo: null, air: false, ax: 0, az: 0 }; }
   /** Where the player is, in the car or on foot. */
   get here(): { x: number; z: number } { const m = this.me; return m.air ? { x: m.ax, z: m.az } : m.foot ? { x: m.fx, z: m.fz } : m; }
@@ -57,6 +57,9 @@ export class Traffic {
   private nextLane(m: Rail, side: number): number { if (side) { const e = this.city.edge(m.b, m.next); return Math.sign(m.lane || 1) * ((e?.half ?? 5.5) + WALK); } return this.laneOf(m.b, m.next, (m.lane > 3 ? 1 : 0)); }
   private turnLen(m: Rail, side: number): number { const q = this.span(m.a, m.b), l2 = this.nextLane(m, side), [x0, z0] = this.spot(m.a, m.b, q.len, m.lane), [x1, z1] = this.spot(m.b, m.next, 0, l2); return Math.max(2, Math.hypot(x1 - x0, z1 - z0) * 1.12); }
   /** 0 stop, 1 go, 2 about to change. x: going east or west. */
+  /** Whether the signals at a crossing are working. */
+  works(n: { x: number; z: number; signal: boolean }): boolean { const d = this.dead; return n.signal && !(d && Math.hypot(n.x - d.x, n.z - d.z) < d.r); }
+  swim(x: number, z: number): boolean { for (const p of this.pools) if (x > p.x0 && x < p.x1 && z > p.z0 && z < p.z1) return true; return false; }
   signal(n: number, x: boolean): number { const t = (this.t + n * 7.3) % 27; return x ? (t < 11.5 ? 1 : t < 13.5 ? 2 : 0) : t < 13.5 ? 0 : t < 25 ? 1 : 2; }
 
   // ── Making and removing ────────────────────────────────────────
@@ -96,15 +99,15 @@ export class Traffic {
     for (const o of this.cars) if (o.id !== c.id && Math.abs(o.x - c.x) < 45 && Math.abs(o.z - c.z) < 45) test(o.x, o.z, 2.4); test(this.me.x, this.me.z, hullOf(this.me).nose); if (this.me.foot) test(this.me.fx, this.me.fz, 0.6); if (this.parked) test(this.parked.x, this.parked.z, 2.6); if (this.tow && this.tow.c.id !== c.id) test(this.tow.c.x, this.tow.c.z, 2.4); for (const w of this.walkers) if (Math.abs(w.x - c.x) < 30 && Math.abs(w.z - c.z) < 30) test(w.x, w.z, 0.5); for (const b of this.blocks) { const dx = Math.sin(b.h) * 3, dz = Math.cos(b.h) * 3; test(b.x + dx, b.z + dz, 1.5); test(b.x - dx, b.z - dz, 1.5); } return best;
   }
   private civil(c: Car, dt: number): void {
-    const e = this.city.edge(c.a, c.b)!, q = this.span(c.a, c.b), m = this.me, wet = this.weather === 'rain' ? 0.9 : 1, lim = e.limit / MPH; let want = lim * (c.urgent ? 1.45 : c.who.fast) * wet * (c.drunk ? 0.8 : 1), off = 0, aside = false; c.wob += dt;
+    const e = this.city.edge(c.a, c.b)!, q = this.span(c.a, c.b), m = this.me, wet = this.weather === 'rain' ? 0.9 : 1, lim = e.limit / MPH; let want = lim * (c.urgent ? 1.45 : c.who.fast) * wet * (c.drunk ? 0.8 : 1), off = 0, aside = false; c.wob += dt; if (this.pools.length && this.swim(c.x, c.z)) want = Math.min(want, 4.2);
     if (c.doing === 'halt') { c.v = 0; c.brake = true; if (c.hold > 0 && (c.hold -= dt) <= 0) c.doing = 'go'; return; }
     const togo = q.len - c.s;
     if (c.turn) want = Math.min(want, Math.abs(Math.sin(this.bearing(c.b, c.next) - this.bearing(c.a, c.b))) > 0.5 ? 6.5 : 11);
     else {
       if (c.doing === 'pull') { c.sure += dt; if (c.sure > 22) { c.doing = 'halt'; c.v = 0; c.hold = 0; } if (c.sure > 0.9) { off = e.wide ? 6.6 - c.lane : 4.5 - c.lane; const room = togo > 9 && c.s > 5; want = room ? Math.max(0, 7.5 - (c.sure - 0.9) * 2.4) : 6.5; if (room && Math.abs(off - c.off) > 0.3) want = Math.max(want, 3); if (room && c.v < 0.4 && c.sure > 2) { c.doing = 'halt'; c.v = 0; c.hold = 0; } } }
       const N = this.city.nodes[c.b]; if (togo < 34 && c.ran !== c.b) {
-        const g = N.signal ? this.signal(N.id, q.dx !== 0) : 0, reach = c.v * c.v / 9; if (N.signal && (g === 1 || (g === 2 && togo < reach))) { if (togo < 2) c.ran = c.b; }
-        else if (N.signal) { if (c.sure !== -c.b - 9 && c.doing === 'go') { c.waits = this.r() < (c.urgent ? 0.8 : c.who.rush * (this.quietAt(N.id, c) ? 1 : 0)) ? 1 : 0; c.sure = -c.b - 9; } if (c.waits === 1 && c.doing === 'go') { want = Math.min(want, 12); if (togo < 1.5) { c.ran = c.b; c.waits = 0; if (g === 0) this.caught(c, 'red'); } } else want = Math.min(want, Math.sqrt(Math.max(0, togo - 1.2) * 7)); }
+        const on = this.works(N), g = on ? this.signal(N.id, q.dx !== 0) : 0, reach = c.v * c.v / 9; if (on && (g === 1 || (g === 2 && togo < reach))) { if (togo < 2) c.ran = c.b; }
+        else if (on) { if (c.sure !== -c.b - 9 && c.doing === 'go') { c.waits = this.r() < (c.urgent ? 0.8 : c.who.rush * (this.quietAt(N.id, c) ? 1 : 0)) ? 1 : 0; c.sure = -c.b - 9; } if (c.waits === 1 && c.doing === 'go') { want = Math.min(want, 12); if (togo < 1.5) { c.ran = c.b; c.waits = 0; if (g === 0) this.caught(c, 'red'); } } else want = Math.min(want, Math.sqrt(Math.max(0, togo - 1.2) * 7)); }
         else if (N.to.length > 2 || c.doing === 'pull') { const roller = c.who.rush > 0.25 || c.urgent, b = this.busy.get(N.id), free = !b || b[0] === c.id || b[1] < this.t; want = Math.min(want, Math.max(roller ? 6 : 0, Math.sqrt(Math.max(0, togo - 1) * 6))); if (togo < 1.8 && (c.v < 0.6 || roller) && (free || roller)) { this.busy.set(N.id, [c.id, this.t + 2.6]); c.ran = c.b; if (roller) this.caught(c, 'stop'); want = 5; } else if (togo < 1.8 && c.v < 0.6) want = 0; } else c.ran = c.b;
       } if (c.ran === c.b && togo < 34) want = Math.max(want, 5);
       const bend = Math.abs(Math.sin(this.bearing(c.b, c.next) - this.bearing(c.a, c.b))) > 0.5; if (bend) want = Math.min(want, Math.sqrt(42 + Math.max(0, togo) * 7));
@@ -125,7 +128,7 @@ export class Traffic {
   }
   /** Where a car will be over the next moments, following its rails round corners, if it carries on as it is going. */
   foresee(c: Car, n: number, gap: number, pace = c.v): { x: number; z: number; h: number }[] {
-    const q = { a: c.a, b: c.b, s: c.s, turn: c.turn, next: c.next, lane: c.lane, off: c.off, v: pace, x: c.x, z: c.z, h: c.h, path: c.path, slew: c.slew, veer: c.veer }, o: { x: number; z: number; h: number }[] = [], N = this.city.nodes[c.b], w = this.span(c.a, c.b), stops = !c.turn && c.ran !== c.b && (N.signal ? this.signal(N.id, w.dx !== 0) !== 1 : N.to.length > 2);
+    const q = { a: c.a, b: c.b, s: c.s, turn: c.turn, next: c.next, lane: c.lane, off: c.off, v: pace, x: c.x, z: c.z, h: c.h, path: c.path, slew: c.slew, veer: c.veer }, o: { x: number; z: number; h: number }[] = [], N = this.city.nodes[c.b], w = this.span(c.a, c.b), stops = !c.turn && c.ran !== c.b && (this.works(N) ? this.signal(N.id, w.dx !== 0) !== 1 : N.to.length > 2);
     for (let k = 0; k < n; k++) { if (stops) q.s = Math.max(c.s, Math.min(w.len - 0.01, q.s + pace * gap)); else if (this.roll(q, gap)) q.next = this.city.nodes[q.b].to.find((t) => t !== q.a) ?? q.a; this.place(q); o.push({ x: q.x, z: q.z, h: q.h }); } return o;
   }
   /** How soon this car would run into the side or the front of the player's car. 0 if it will not. */
@@ -206,9 +209,11 @@ export class Traffic {
     for (let k = 0; k < n; k++) { roll(o, h, m.steer * (0.56 - 0.0085 * Math.min(40, Math.abs(o.f))), i.gas, i.hand, F); /* The car turns, and carries on the way it was going until the tires say otherwise. */ const c = Math.cos(o.w * h), s = Math.sin(o.w * h), F0 = o.f; o.f = F0 * c + o.l * s; o.l = o.l * c - F0 * s; head -= o.w * h; }
     if (lawn) o.f -= o.f * 0.3 * dt; m.h = head; m.spin = o.w; m.gx = o.ax; m.gy = o.ay; m.slip = o.slip; m.v = o.f; m.brake = (i.gas < 0 && o.f > 0.5) || i.hand; const nx = Math.sin(m.h), nz = Math.cos(m.h); m.vx = nx * o.f - nz * o.l; m.vz = nz * o.f + nx * o.l; m.x += m.vx * dt; m.z += m.vz * dt;
   }
+  /** Water pulls at the wheels, and the faster the harder. */
+  private wade(dt: number): void { const m = this.me; if (!this.pools.length || !this.swim(m.x, m.z)) return; const v = Math.hypot(m.vx, m.vz), k = Math.exp(-dt * Math.max(0, v - 5) * (m.ride ? 0.05 : 0.09)); m.vx *= k; m.vz *= k; m.v *= k; }
   /** What the car runs into. */
   private meet(): void {
-    const m = this.me, H = hullOf(m), nx = Math.sin(m.h), nz = Math.cos(m.h);
+    this.wade(STEP); const m = this.me, H = hullOf(m), nx = Math.sin(m.h), nz = Math.cos(m.h);
     // Thin things give way when they are hit hard enough, and parked cars get shoved.
     for (const s of H.plow) { const v = Math.hypot(m.vx, m.vz); if (v < 1) break; const lost = this.plow(m.x + nx * s, m.z + nz * s, H.edge, m.vx, m.vz, true) / (m.ride ? H.M / 1.2 : 1); if (lost) { const k = Math.max(0.35, 1 - lost / v); m.vx *= k; m.vz *= k; m.v *= k; m.hurt = clamp(m.hurt + (this.easy ? 0 : lost * 0.008 * this.bar)); if (!this.easy && lost > 1) m.side = side(m.h, nx * s, nz * s); } }
     for (const s of H.wall) { const o = { x: m.x + nx * s, z: m.z + nz * s }, ox = o.x, oz = o.z, hit = this.city.bump(o, H.fat); if (hit) { m.x += o.x - ox; m.z += o.z - oz; const into = m.vx * hit.nx + m.vz * hit.nz; if (into < 0) { m.vx -= hit.nx * into * 1.15; m.vz -= hit.nz * into * 1.15; if (into < -3 && !this.easy) m.side = side(m.h, -hit.nx + nx * s * 0.5, -hit.nz + nz * s * 0.5); m.h += (nx * hit.nz - nz * hit.nx) * -Math.sign(s) * Math.min(0.05, -into * 0.004); if (into < -3.5) { this.bangs.push({ x: o.x, z: o.z, hard: -into, what: 'wall' }); m.hurt = clamp(m.hurt + (this.easy ? 0 : (-into - 3) * 0.011 * this.bar)); } } } }

@@ -10,7 +10,7 @@ import type { Car, Inputs, Walker } from './traffic';
 import { BEATS, NEWS_PERKS, NEWS_RANKS, newNews, rankIn, type Beat, type NewsCareer, type NewsId } from './trades';
 
 /** One story. sides: how much has been filmed from each of eight directions. rival: minutes until Channel 6 is there. */
-export interface Story { id: number; beat: Beat; title: string; tip: string; x: number; z: number; left: number; rival: number; first: boolean; film: number; sides: number[]; car: Car | null; who: Walker | null; cars: Car[]; folk: Walker[]; blaze: Blaze | null; /** The named place it is at, or -1. */ place: number; done: boolean }
+export interface Story { id: number; beat: Beat; title: string; tip: string; x: number; z: number; left: number; rival: number; first: boolean; film: number; sides: number[]; car: Car | null; who: Walker | null; cars: Car[]; folk: Walker[]; blaze: Blaze | null; /** The named place it is at, or -1. */ place: number; done: boolean; /** Part of something bigger. */ tag?: boolean }
 /** Each side of a story is worth this much film, so it takes a trip round it to fill the reel. */
 const SIDE = 24, ENOUGH = 35;
 
@@ -44,6 +44,8 @@ export class News implements Duty {
     else { s.who = walk(beat === 'goat'); s.x = s.who.x; s.z = s.who.z; }
     s.title = `${B.title}, ${where}`; return s;
   }
+  /** The biggest story of the night. Channel 6 takes longer to find a parking space. */
+  cover(beat: Beat, at: { x: number; z: number }, title: string, blaze: Blaze | null): void { void blaze; const s: Story = { id: ++this.id, beat, title, tip: '', x: at.x, z: at.z, left: 200, rival: 110, first: true, film: 0, sides: [0, 0, 0, 0, 0, 0, 0, 0], car: null, who: null, cars: [], folk: [], blaze: null, place: -1, done: false, tag: true }; this.jobs.push(s); this.next = this.g.sh.mins + 40; this.g.way = { x: s.x, z: s.z, name: s.title }; }
   private pace(): void {
     const g = this.g; if (g.sh.mins < this.next || g.sh.mins > SHIFT_HOURS * 60 - 45 || this.jobs.length > (this.has('tips') ? 1 : 0)) return; const all = Object.keys(BEATS) as Beat[], day = g.hour > 8 && g.hour < 21, l = all.filter((b) => !this.last.includes(b) && (day || b !== 'crowd')), s = this.make(this.c.day === 1 && !this.id ? 'fire' : pick(g.r, l)); this.next = g.sh.mins + 3; if (!s) return; this.take(s);
   }
