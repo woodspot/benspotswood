@@ -73,6 +73,31 @@ export const SEA_PERKS: Record<SeaId, [string, string]> = {
 export interface SeaCareer { merit: number; rank: number; day: number; owed: number; perks: SeaId[]; stats: { saved: number; caught: number; fires: number; towed: number; checked: number } }
 export const newSea = (): SeaCareer => ({ merit: 0, rank: 0, day: 1, owed: 0, perks: [], stats: { saved: 0, caught: 0, fires: 0, towed: 0, checked: 0 } });
 
+// ── A day off ────────────────────────────────────────────────────
+export const OFF_RANKS = steps(['New in Town', 'Known at the Diner', 'Regular', 'Local Talent', 'Name on a Mug', 'Talk of the Town', 'Harbor Hero', 'Legend of Night Harbor']);
+export type OffId = 'nitro' | 'springs' | 'nose' | 'luck' | 'hands' | 'mate';
+export const OFF_PERKS: Record<OffId, [string, string]> = {
+  nitro: ['A second bottle', 'Your boost is ready again in half the time'], springs: ['Soft springs', 'Your own cars take half the damage, and land like a cat'], nose: ['An eye for brass', 'Brass gulls show on the map from much farther away'],
+  luck: ['Friends in the crowd', 'Races and jumps pay a quarter more'], hands: ['Steady hands', 'The marker moves slower at penalties and at the claw machine'], mate: ['A friend with a wrench', 'Every upgrade for your cars costs a third less'],
+};
+export type OwnId = 'hatch' | 'sedan' | 'taxi' | 'wagon' | 'pickup' | 'van' | 'suv' | 'truck' | 'sports';
+/** What a car of your own costs. The first one was free, and it shows. */
+export const LOT: Record<OwnId, [string, string, number]> = {
+  hatch: ['The hatchback', 'It was your aunt\'s. There is still a cardigan in the back.', 60], taxi: ['An old taxi', 'Strangers will keep getting in.', 90], wagon: ['The station wagon', 'Seats five, and all of their luggage.', 110], sedan: ['The sedan', 'Sensible, quick enough, and never remembered by witnesses.', 140], van: ['The van', 'Smells of flowers. Nobody knows why.', 150],
+  pickup: ['The pickup', 'For people who sometimes move a sofa.', 190], suv: ['The SUV', 'You can see over everything, except what is right in front.', 240], truck: ['The box truck', 'The worst car for racing. That is the point.', 260], sports: ['The sports car', 'Low, loud, and faster than anything the police have.', 480],
+};
+export type HomeId = 'motel' | 'noodle' | 'cabin' | 'beach' | 'sky';
+export const HOMES: Record<HomeId, { name: string; at: string; about: string; cost: number }> = {
+  motel: { name: 'Room 9 at the Sandpiper', at: 'Sandpiper Motel', about: 'A bed, a lamp, and a view of the ice machine. It is free, because of the ice machine.', cost: 0 },
+  noodle: { name: 'A room over Nine Noodles', at: 'Nine Noodles', about: 'Small and warm, and it always smells of dinner.', cost: 200 },
+  cabin: { name: 'A cabin in Pinewood', at: 'Pinewood Lodge', about: 'A stove, a rug, and an owl who has opinions.', cost: 400 },
+  beach: { name: 'The house at Palm Shore', at: 'Sunburn Surf Shop', about: 'Big windows, blue walls, and sand in absolutely everything.', cost: 700 },
+  sky: { name: 'The penthouse', at: 'Skyline Hotel', about: 'The whole top floor. The elevator says good evening.', cost: 1400 },
+};
+export interface Own { type: OwnId; color: number; tune: number }
+export interface OffCareer { merit: number; rank: number; day: number; owed: number; perks: OffId[]; stats: { races: number; wins: number; jumps: number; goals: number; far: number }; homes: HomeId[]; home: HomeId; cars: Own[]; at: number; best: Record<string, number>; wins: string[]; air: Record<string, number>; gulls: number[]; prizes: string[]; look: number; plane?: { id: string; color: number } }
+export const newOff = (): OffCareer => ({ merit: 0, rank: 0, day: 1, owed: 0, perks: [], stats: { races: 0, wins: 0, jumps: 0, goals: 0, far: 0 }, homes: ['motel'], home: 'motel', cars: [{ type: 'hatch', color: 0x2d5a3c, tune: 0 }], at: 0, best: {}, wins: [], air: {}, gulls: [], prizes: [], look: 0 });
+
 // ── The merit shop ───────────────────────────────────────────────
 export type RigId = 'police' | 'engine' | 'ambulance' | 'tow' | 'heli' | 'sky' | 'plane';
 export const RIGS: Record<RigId, [string, number]> = { police: ['Patrol car', 0xffffff], engine: ['Fire engine', 0xb3150f], ambulance: ['Ambulance', 0xffffff], tow: ['Tow truck', 0xd8781c], heli: ['Police helicopter', 0x16264a], sky: ['News helicopter', 0xf0f0ee], plane: ['Cargo plane', 0xe9b23a] };

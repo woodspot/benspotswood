@@ -1,6 +1,7 @@
 // What happens when things are hit: cars that spin and slide, and street things that snap off, topple, or fly.
 import { CARS, PAINTS, clamp, type CarId } from './data';
 import type { Prop } from './city';
+import { own } from './stunt';
 
 /** Anything that can be shoved. Turning is measured the way headings are. */
 export interface Body { x: number; z: number; vx: number; vz: number; w: number; M: number; I: number }
@@ -15,7 +16,8 @@ export const HULLS: Record<'police' | 'engine' | 'ambulance' | 'tow', Hull> = {
   tow: { nose: 3.45, half: 1.1, top: 38, push: 7.2, base: 3.1, plow: [2.4, 0, -2.4], edge: 1.1, wall: [2.4, -2.3, 0], fat: 1.06, hit: [2.4, 0, -2.4], thick: 1, M: 3, I: 3 * 4.2, door: [1.8, 1.2], lane: 2, bends: [5, 6.8] },
   ambulance: { nose: 3.15, half: 1.1, top: 40, push: 7.6, base: 3, plow: [2.1, 0, -2.1], edge: 1.1, wall: [2.1, -2.1, 0], fat: 1.06, hit: [2.1, 0, -2.1], thick: 1, M: 2.2, I: 2.2 * 3.7, door: [1.8, 1.5], lane: 2, bends: [5.2, 7] },
 };
-export const hullOf = (m: { ride?: { type: CarId } }): Hull => HULLS[(m.ride?.type as 'engine') ?? 'police'] ?? HULLS.police;
+const mine = new Map<CarId, Hull>();
+export const hullOf = (m: { ride?: { type: CarId; own?: boolean } }): Hull => { const t = m.ride?.type; if (t && m.ride!.own) { let h = mine.get(t); if (!h) { h = { ...HULLS.police, ...own(t) }; mine.set(t, h); } return h; } return HULLS[(t as 'engine') ?? 'police'] ?? HULLS.police; };
 export const massOf = (t: CarId): number => HEAVY[t] ?? 1;
 export const inertia = (M: number, t: CarId): number => M * (CARS[t].len ** 2 + CARS[t].wide ** 2) / 12;
 

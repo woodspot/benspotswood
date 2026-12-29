@@ -3,7 +3,7 @@ import type { Career } from './game';
 import { COATS, GOODS, RIGS, type GoodId, type RigId } from './trades';
 
 /** What is left to spend, out of all the jobs together. */
-export const purse = (c: Career): number => Math.max(0, c.merit + (c.rescue?.merit ?? 0) + (c.tow?.merit ?? 0) + (c.news?.merit ?? 0) + (c.air?.merit ?? 0) - (c.spent ?? 0));
+export const purse = (c: Career): number => Math.max(0, c.merit + (c.rescue?.merit ?? 0) + (c.tow?.merit ?? 0) + (c.news?.merit ?? 0) + (c.air?.merit ?? 0) + (c.sea?.merit ?? 0) + (c.off?.merit ?? 0) - (c.spent ?? 0));
 export const owned = (c: Career, k: string): boolean => !!c.owns?.includes(k);
 /** Buy something for the station, or a paint. Says whether it worked. */
 export function buy(c: Career, k: string): boolean { const cost = GOODS[k as GoodId]?.cost ?? COATS[k]?.[2]; if (cost === undefined || owned(c, k) || purse(c) < cost) return false; c.spent = (c.spent ?? 0) + cost; (c.owns ??= []).push(k); return true; }

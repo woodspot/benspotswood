@@ -43,7 +43,7 @@ export const ARENA = { x: -761, z: 96 }, SHIP = { x: 640, z: 672 };
 
 export class Big {
   spots: Spot[] = []; on = false; over = false; x = 0; z = 0; r = 300; pools: Pool[] = []; blaze: Blaze | null = null; /** When it ends whatever happens. */ until = 0; /** Set for a moment as the lights go or come back, and while fireworks go up. */ flash = 0; private at: number; private rnd: Rand; private was = 'clear' as Game['sh']['weather']; private flew = 0; private every = 0; private part: Part | null; private film = 0; private aired = 0;
-  constructor(private g: Game, public kind: BigKind, seed: number, soon = false) { this.rnd = dice(seed); this.at = soon ? 4 : 45 + this.rnd() * 50; this.part = g.rescue ? 'fire' : g.tow ? 'tow' : g.news || g.air || g.sea ? null : 'police'; }
+  constructor(private g: Game, public kind: BigKind, seed: number, soon = false) { this.rnd = dice(seed); this.at = soon ? 4 : 45 + this.rnd() * 50; this.part = g.rescue ? 'fire' : g.tow ? 'tow' : g.news || g.air || g.sea || g.off ? null : 'police'; }
   get info(): (typeof BIGS)[BigKind] { return BIGS[this.kind]; }
   /** What Harbor Patrol has to do in it. */ private trips: Trip[] = [];
   get left(): number { if (this.g.sea) return this.trips.filter((t) => t.state === 'new' || t.state === 'there').length; return this.spots.filter((s) => !s.done).length; }

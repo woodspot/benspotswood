@@ -154,7 +154,7 @@ export class City {
     let best = 1; const dx = x1 - x0, dz = z1 - z0; for (const b of this.filed(this.near, x0, z0)) { if (b.base || Math.abs(b.x - x0) > 150 || Math.abs(b.z - z0) > 150) continue; let a = 0, c = best; for (const [p, d, lo, hi] of [[x0, dx, b.x - b.w / 2, b.x + b.w / 2], [z0, dz, b.z - b.d / 2, b.z + b.d / 2]]) { if (Math.abs(d) < 1e-6) { if (p < lo || p > hi) { c = -1; break; } continue; } const s = (lo - p) / d, t = (hi - p) / d; a = Math.max(a, Math.min(s, t)); c = Math.min(c, Math.max(s, t)); } if (c > a) best = Math.min(best, a); } return best;
   }
   /** The street at a spot: what it is called, its limit, and which way it runs. */
-  street(x: number, z: number): Edge | null { const [e, at] = this.way(x, z); return at < 14 ? e : null; }
+  street(x: number, z: number): Edge | null { if (z > 5000) return null; const [e, at] = this.way(x, z); return at < 14 ? e : null; }
   onRoad(x: number, z: number): boolean { const e = this.street(x, z); if (!e) return false; const A = this.nodes[e.a]; return Math.abs(e.x ? z - A.z : x - A.x) < e.half; }
   /** How far it is between two spots by road. */
   road(x: number, z: number, X: number, Z: number): number { const a = this.curb(x, z), b = this.curb(X, Z), N = this.nodes; if ((a.a === b.a && a.b === b.b) || (a.a === b.b && a.b === b.a)) return Math.hypot(X - x, Z - z); let top = 1e9; for (const s of [a.a, a.b]) for (const t of [b.a, b.b]) { const p = this.route(s, t); let l = Math.hypot(N[s].x - x, N[s].z - z) + Math.hypot(N[t].x - X, N[t].z - Z); for (let k = 1; k < p.length; k++) l += Math.hypot(N[p[k]].x - N[p[k - 1]].x, N[p[k]].z - N[p[k - 1]].z); top = Math.min(top, l); } return top; }
