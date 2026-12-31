@@ -20,6 +20,12 @@ export interface Ladder { x: number; y: number; z: number; /** How far up it is,
 interface Search { job: Job; air: number; rooms: { door: string; hint: string; what: 'who' | 'empty' | 'hot'; open: boolean; v?: Victim }[]; called: boolean; note: string }
 const HOSE = 44, NEAR = 48; /** The city never changes, so what can be seen from the road is only worked out once. */ const SEEN = new Map<string, boolean>(), OPEN = new Map<number, boolean>();
 
+/** How the ladder stands: which way it points, how steeply, and how long it is. It lifts first, then turns, then reaches out. It can point down too, for a cat in a small tree. */
+export const lean = (b: { x: number; y: number; z: number }, h: number, l: { x: number; y: number; z: number; up: number } | null): { h: number; pitch: number; len: number } => {
+  const rest = { h, pitch: 0.015, len: 5.2 }; if (!l) return rest; const dx = l.x - b.x, dz = l.z - b.z, f = Math.max(0.5, Math.hypot(dx, dz) - 0.7), dy = l.y - 0.05 - 3.05, pitch = Math.atan2(dy, f), len = Math.hypot(f, dy), seg = (a: number, z: number) => { const t = clamp((l.up - a) / (z - a), 0, 1); return t * t * (3 - 2 * t); }, to = Math.atan2(dx, dz), d = Math.atan2(Math.sin(to - h), Math.cos(to - h));
+  return { h: h + d * seg(0.2, 0.7), pitch: rest.pitch + (pitch - rest.pitch) * seg(0.45, 0.95) + 0.3 * seg(0, 0.25) * (1 - seg(0.5, 0.95)), len: rest.len + (len - rest.len) * seg(0.55, 1) };
+};
+
 export class Rescue implements Duty {
   get rides(): string { return this.rig === 'engine' ? 'fire engine' : 'ambulance'; }
   get brought(): string { return `Your crew brings the ${this.rig === 'engine' ? 'engine' : 'ambulance'} round.`; }

@@ -7,7 +7,7 @@ import type { Cell } from './blaze';
 import { CARS } from './data';
 import type { Game } from './game';
 import { GEAR, model } from './models';
-import type { Rescue } from './rescue';
+import { lean, type Rescue } from './rescue';
 
 /** Something burning, whichever job it belongs to. */
 type Lit = Game['fires'][number];
@@ -51,10 +51,8 @@ export class RescueView {
   private solid(g: Game, r: Rescue, dt: number): void {
     const m = g.tr.me, s = Math.sin(m.h), c = Math.cos(m.h), spot = (x: number, y: number, z: number): P3 => ({ x: m.x + c * x + s * z, y, z: m.z - s * x + c * z });
     if (r.rig === 'engine') {
-      const b = r.base(), l = r.ladder, L = this.lad, rest = { h: m.h, pitch: 0.015, len: 5.2 }; let to = rest; if (l) { const dx = l.x - b.x, dz = l.z - b.z, f = Math.max(0.5, Math.hypot(dx, dz) - 0.7), dy = l.y - 0.05 - 3.05; to = { h: Math.atan2(dx, dz), pitch: Math.atan2(dy, f), len: Math.hypot(f, dy) }; }
-      // It lifts first, then turns, then reaches out.
-      const u = l ? l.up : 0, seg = (a: number, z: number) => { const t = Math.max(0, Math.min(1, (u - a) / (z - a))); return t * t * (3 - 2 * t); }, d = Math.atan2(Math.sin(to.h - m.h), Math.cos(to.h - m.h)); L.h = m.h + d * seg(0.2, 0.7); L.pitch = Math.max(rest.pitch + (to.pitch - rest.pitch) * seg(0.45, 0.95), rest.pitch + 0.3 * seg(0, 0.25) * (1 - seg(0.5, 0.95))); L.len = rest.len + (Math.max(5.2, to.len) - rest.len) * seg(0.55, 1); void dt;
-      const y = 3.0 + (g.city.onRoad(m.x, m.z) ? 0 : 0.14), X = Math.sin(L.h) * Math.cos(L.pitch), Y = Math.sin(L.pitch), Z = Math.cos(L.h) * Math.cos(L.pitch); this.gear.turret.put(this.at(b.x, y - 0.12, b.z, L.h), WHITE, WHITE, 0, 1, 0, 0); for (let k = 0; k < 4; k++) { const o = (L.len - 5) * k / 3 - 0.2; this.gear.ladder.put(this.at(b.x + X * o, y + 0.1 + Y * o + k * 0.012, b.z + Z * o, L.h, -L.pitch, 1 - k * 0.1, 1 - k * 0.12, 1), WHITE, WHITE, 0, 1, 0, 0); if (L.len < 5.6 && k > 0) break; }
+      const b = r.base(), l = r.ladder, L = Object.assign(this.lad, lean(b, m.h, l)); void dt;
+      const y = 3.0 + (g.city.onRoad(m.x, m.z) ? 0 : 0.14), X = Math.sin(L.h) * Math.cos(L.pitch), Y = Math.sin(L.pitch), Z = Math.cos(L.h) * Math.cos(L.pitch); this.gear.turret.put(this.at(b.x, y - 0.12, b.z, L.h), WHITE, WHITE, 0, 1, 0, 0); for (let k = 0; k < 4; k++) { const tight = Math.min(1, (L.len + 0.2) / 5), o = Math.max(0, L.len - 5) * k / 3 - 0.2 * tight; this.gear.ladder.put(this.at(b.x + X * o, y + 0.1 + Y * o + k * 0.012, b.z + Z * o, L.h, -L.pitch, 1 - k * 0.1, 1 - k * 0.12, tight), WHITE, WHITE, 0, 1, 0, 0); if (L.len < 5.6 && k > 0) break; }
       this.foot.set(b.x, y + 0.2, b.z); this.tip.set(b.x + X * L.len, y + 0.1 + Y * L.len, b.z + Z * L.len); if (l) this.gear.basket.put(this.at(this.tip.x - Math.sin(L.h) * 0.2, this.tip.y, this.tip.z - Math.cos(L.h) * 0.2, L.h), WHITE, WHITE, 0, 1, 0, 0);
       // The hose from the pump panel to the nozzle, and the big one from the hydrant.
       if (r.hose && m.foot) { const side = (m.fx - m.x) * c - (m.fz - m.z) * s > 0 ? 1 : -1, hand = this.hand(g); this.lay(spot(side * 1.36, 1.1, 1.05), { x: hand.x - Math.sin(m.fh) * 0.35, y: hand.y - 0.1, z: hand.z - Math.cos(m.fh) * 0.35 }, HOSE, Math.max(0, 30 - Math.hypot(m.fx - m.x, m.fz - m.z))); } if (r.hydrant) { const h = r.hydrant, side = (h.x - m.x) * c - (h.z - m.z) * s > 0 ? 1 : -1; this.lay({ x: h.x, y: 0.65, z: h.z }, spot(side * 1.36, 1.1, 1.3), SUPPLY, 5); }

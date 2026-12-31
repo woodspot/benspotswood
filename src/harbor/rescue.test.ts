@@ -7,7 +7,7 @@ import { Blaze, front, houseFire } from './blaze';
 import { City } from './city';
 import { clamp } from './data';
 import { Game, newCareer, type Career } from './game';
-import { Rescue, type Job, type JobKind } from './rescue';
+import { Rescue, lean, type Job, type JobKind } from './rescue';
 import type { Inputs } from './traffic';
 
 const still: Inputs = { steer: 0, gas: 0, hand: false, mx: 0, mz: 0, run: false, lift: 0 }, KINDS: JobKind[] = ['house', 'car', 'bin', 'brush', 'crash', 'medical', 'cat'];
@@ -38,6 +38,9 @@ describe('a fire', () => {
 describe('what the crews know', () => {
   it('can be told from the signs alone', () => { const r = dice(8), guess = (l: string[]): Tag => { if (/walks/.test(l[0])) return 0; const n = +l[1].match(/\d+/)![0]; return n > 30 || /4 seconds/.test(l[2]) || /Does not/.test(l[3]) ? 2 : 1; }; for (let k = 0; k < 400; k++) { const t = (k % 3) as Tag; expect(guess(signs(r, t))).toBe(t); } expect(ILLS.every((i) => CURES[i.id])).toBe(true); });
   it('ranks go up with merit', () => { FIRE_RANKS.forEach(([, m], k) => { expect(fireRank(m)).toBe(k); if (m) expect(fireRank(m - 1)).toBe(k - 1); }); });
+});
+describe('the ladder', () => {
+  it('gets the basket to every cat, high or low, near or far', () => { let low = 0; for (let s = 1; s <= 12; s++) { const { g, R } = start(s * 5); R.take('engine'); for (let k = 0; k < 4; k++) { const j = R.make('cat'); if (!j) continue; for (const back of [0, 4, 9, 16]) { near(g, j, back); const b = R.base(), c = j.cat!, L = lean(b, g.tr.me.h, { ...c, up: 1 }), f = Math.cos(L.pitch) * L.len, x = b.x + Math.sin(L.h) * f, z = b.z + Math.cos(L.h) * f, y = 3.1 + Math.sin(L.pitch) * L.len; if (c.y < 2.9) low++; expect(Math.abs(y - c.y)).toBeLessThan(0.1); expect(Math.hypot(x - c.x, z - c.z)).toBeLessThan(0.75); } } } expect(low).toBeGreaterThan(3); });
 });
 describe('every kind of call', () => {
   for (const kind of KINDS) it(`${kind}: can be worked from start to finish`, { timeout: 30000 }, () => {
