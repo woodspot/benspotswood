@@ -6,6 +6,7 @@ import { first, type Person } from './folk';
 import type { Game, Mark, Prompt } from './game';
 import type { Task } from './rescue';
 import { EXTRA } from './bay';
+import { Rope, sit } from './rope';
 import type { Trip } from './sea';
 import type { Car, Walker } from './traffic';
 
@@ -75,7 +76,7 @@ export class Big {
       let x = 0, z = 0; const cross = label === 'Direct the traffic', wet = this.kind === 'storm'; let car: Car | null = null, who: Walker | null = null;
       const es = shuffle(r, C.roadsNear(this.x, this.z, 430).filter((e) => !e.bridge && e.len > 34)).map((e) => { const A = N[e.a], B = N[e.b], u = 0.3 + r() * 0.4; return { e, x: e.x ? A.x + (B.x - A.x) * u : A.x + e.half - 1.6, z: e.x ? A.z + e.half - 1.6 : A.z + (B.z - A.z) * u, s: Math.max(12, e.len * u) }; }), fits = (q: { x: number; z: number }, d: number) => Math.hypot(q.x - this.x, q.z - this.z) < d && (!wet || this.deep(q.x, q.z)) && (this.kind !== 'tanker' || q.z > 560) && ok(q.x, q.z, wet ? 18 : 40);
       if (cross) { const n = shuffle(r, N.filter((q) => q.signal && q.to.length > 2 && Math.hypot(q.x - this.x, q.z - this.z) < this.r && ok(q.x, q.z, 60)))[0]; if (n) { x = n.x; z = n.z; } }
-      if (!x) { const q = es.find((o) => fits(o, 150)) ?? es.find((o) => fits(o, 260)) ?? es.find((o) => fits(o, 420)) ?? es[0]; x = q.x; z = q.z; const own = part === 'tow' || wet; if (own && label !== 'Close the street') { const p = this.free(); car = g.tr.add(p, p.car, q.e.a, q.e.b, q.s, 0, { doing: 'wreck', keep: true, v: 0, tag: 'big', dent: this.kind === 'blackout' ? 0.6 : 0 }); car.x = x; car.z = z; car.h += (r() - 0.5) * 0.7; } if (part !== 'tow' && !/Close|valve|chain|pump|grill|doors/.test(label)) { const o = { x: x + (car ? 1.7 : 0), z: z + (car ? 1.7 : 0) }; C.bump(o, 0.45); who = g.tr.stand(car?.who ?? this.free(), o.x, o.z, r() * 6, 'big'); if (/Fainted|asleep/.test(note)) who.doing = 'down'; } }
+      if (!x) { const q = es.find((o) => fits(o, 150)) ?? es.find((o) => fits(o, 260)) ?? es.find((o) => fits(o, 420)) ?? es[0]; x = q.x; z = q.z; const own = part === 'tow' || wet; if (own && label !== 'Close the street') { const p = this.free(); car = g.tr.add(p, p.car, q.e.a, q.e.b, q.s, 0, { doing: 'wreck', keep: true, v: 0, tag: 'big', dent: this.kind === 'blackout' ? 0.6 : 0 }); car.x = x; car.z = z; car.h += (r() - 0.5) * 0.7; } if (part !== 'tow' && !/Close|valve|chain|pump|grill|doors/.test(label)) { const o = { x: x + (car ? 1.7 : 0), z: z + (car ? 1.7 : 0) }; C.bump(o, 0.45); who = g.tr.stand(car?.who ?? this.free(), o.x, o.z, r() * 6, 'big'); if (car && wet) sit(who, car); if (/Fainted|asleep/.test(note)) who.doing = 'down'; } }
       used.push({ x, z }); this.spots.push({ x, z, label, note, text, done: false, car, who });
     });
   }
@@ -85,15 +86,17 @@ export class Big {
   // ── While it lasts ─────────────────────────────────────────────
   tick(dt: number): void {
     const g = this.g; this.flash = Math.max(0, this.flash - dt * (this.over ? 0.12 : 0.8)); if (this.over) return; if (!this.on) { if (g.sh.mins < this.at || g.chase || g.stop || g.talk || g.gang?.raid || (this.kind === 'blackout' && !night(g.hour) && night(g.hour + Math.max(0, 5 - g.sh.mins / 60)))) return; this.begin(); return; }
+    for (const s of this.spots) if (s.who?.up && s.car && !s.done && g.rescue?.rope?.who !== s.who) sit(s.who, s.car);
     if (this.blaze && !g.rescue && !g.sea) { this.blaze.step(dt, false, 0.1); for (const c of this.blaze.cells) { c.f = 1; if (this.left) c.h = Math.max(c.h, 0.55); c.char = Math.min(c.char, 0.7); } }
-    if (this.blaze && g.rescue) for (const c of this.blaze.cells) c.f = Math.max(c.f, 0.5); if ((this.every -= dt) > 0) return; this.every = 0.5; for (const s of this.spots) if (s.who && !s.done && (s.who.doing === 'walk' || s.who.doing === 'gone')) { s.who = g.tr.stand(s.who.who, s.who.x, s.who.z, s.who.h, 'big'); }
+    if (this.blaze && g.rescue) for (const c of this.blaze.cells) c.f = Math.max(c.f, 0.5); if ((this.every -= dt) > 0) return; this.every = 0.5; for (const s of this.spots) if (s.who && !s.done && (s.who.doing === 'walk' || s.who.doing === 'gone')) { const up = s.who.up; s.who = g.tr.stand(s.who.who, s.who.x, s.who.z, s.who.h, 'big'); s.who.up = up; }
     if (g.air) { const n = g.c.air?.stats.flights ?? 0; if (n > this.flew) { this.flew = n; g.award(18, `Landed in the middle of it: ${this.info.name.toLowerCase()}`); } }
     if (g.news && !this.film && !g.news.jobs.some((s) => s.tag && !s.done)) { this.film = 1; this.finish(g.news.c.stats.stories > this.aired); return; }
     if (g.sea && !this.left) { this.finish(this.trips.length > 0 && this.trips.every((t) => t.state === 'done')); return; }
     if (this.part && !this.left && (!this.blaze || !g.rescue || this.blaze.out)) { this.finish(); return; } if (g.sh.mins > this.until) this.finish(false);
   }
   private act(s: Spot): void {
-    const g = this.g, end = (bad = 0) => { if (s.done) return; s.done = true; g.minutes(this.kind === 'match' ? 4 : 5); g.award(Math.max(10, 20 - bad * 3), s.note); g.trust(3, s); g.fx.push('good'); g.say(`${s.text}${this.left ? ` ${this.left} more to go.` : ''}`); if (s.who) { if (s.who.doing === 'down') s.who.doing = 'stand'; s.who.tag = ''; g.tr.home(s.who); } if (s.car && (g.tow || this.kind === 'storm')) { s.car.keep = false; s.car.doing = 'gone'; } if (g.way && Math.hypot(g.way.x - s.x, g.way.z - s.z) < 5) g.way = null; }, D = g.duty;
+    const g = this.g, end = (bad = 0) => { if (s.done) return; s.done = true; g.minutes(this.kind === 'match' ? 4 : 5); g.award(Math.max(10, 20 - bad * 3), s.note); g.trust(3, s); g.fx.push('good'); g.say(`${s.text}${this.left ? ` ${this.left} more to go.` : ''}`); if (s.who) { if (s.who.up) { s.who.up = 0; const m = g.tr.me; s.who.x = m.fx + Math.sin(m.fh) * 1.1; s.who.z = m.fz + Math.cos(m.fh) * 1.1; } if (s.who.doing === 'down') s.who.doing = 'stand'; s.who.tag = ''; g.tr.home(s.who); } if (s.car && (g.tow || this.kind === 'storm')) { s.car.keep = false; s.car.doing = 'gone'; } if (g.way && Math.hypot(g.way.x - s.x, g.way.z - s.z) < 5) g.way = null; }, D = g.duty;
+    if (g.rescue && s.who?.up && s.car) { g.rescue.rope = new Rope(g.tr, s.who, s.car, g.fx, g.ease, end); return; }
     if (D && (g.rescue || g.tow)) { const wide = 0.24, lo = 0.15 + this.rnd() * 0.5; D.task = { kind: g.tow ? 'winch' : /aid|oxygen/.test(s.label) ? 'cpr' : 'cut', title: s.label, verb: g.tow ? 'Pull' : 'Now', t: 0, pace: 0.5 * g.ease, lo, hi: lo + wide, good: 0, need: 3, bad: 0, flash: 0, end } as Task; } else end();
   }
   private finish(ok = true): void {
@@ -106,8 +109,15 @@ export class Big {
   get close(): boolean { return this.on && this.spots.some((s) => !s.done && this.g.tr.far(s) < 8); }
   // ── What can be done ───────────────────────────────────────────
   prompt(): Prompt | null {
-    const g = this.g, m = g.tr.me, h = g.tr.here; if (!this.on || m.air || g.chase || g.duty?.task || g.rescue?.aboard || g.tow?.load || (g.stop && !g.stop.done)) return null; const s = this.spots.filter((q) => !q.done).sort((a, b) => g.tr.far(a) - g.tr.far(b))[0]; if (!s || Math.hypot(s.x - h.x, s.z - h.z) > 17) return null;
-    return { label: s.label, note: s.who ? first(s.who.who) : s.note, off: m.foot || Math.abs(m.v) < 3.2 ? '' : 'Stop first', go: () => { const d = Math.hypot(h.x - s.x, h.z - s.z) || 1, at = s.who ?? s, o = { x: at.x + (h.x - s.x) / d * 1.3, z: at.z + (h.z - s.z) / d * 1.3 }; g.walkTo(o.x, o.z, () => { m.fh = Math.atan2(at.x - m.fx, at.z - m.fz); this.act(s); }); } };
+    const g = this.g, m = g.tr.me, h = g.tr.here; if (!this.on || m.air || g.chase || g.duty?.task || g.rescue?.rope || g.rescue?.aboard || g.tow?.load || (g.stop && !g.stop.done)) return null; const s = this.spots.filter((q) => !q.done).sort((a, b) => g.tr.far(a) - g.tr.far(b))[0]; if (!s || Math.hypot(s.x - h.x, s.z - h.z) > 17) return null;
+    return { label: s.label, note: s.who ? first(s.who.who) : s.note, off: m.foot || Math.abs(m.v) < 3.2 ? '' : 'Stop first', go: () => { if (s.who?.up && s.car) { this.reach(s, s.car); return; } const d = Math.hypot(h.x - s.x, h.z - s.z) || 1, at = s.who ?? s, o = { x: at.x + (h.x - s.x) / d * 1.3, z: at.z + (h.z - s.z) / d * 1.3 }; g.walkTo(o.x, o.z, () => { m.fh = Math.atan2(at.x - m.fx, at.z - m.fz); this.act(s); }); } };
+  }
+  /** To somebody on a roof: a throw away for the rope, or right beside the car. */
+  private reach(s: Spot, c: Car): void {
+    const g = this.g, m = g.tr.me, h = g.tr.here, C = g.city, line = !!g.rescue, a0 = Math.atan2(h.x - c.x, h.z - c.z), free = (x: number, z: number) => !C.bump({ x, z }, 0.5) && !g.tr.cars.some((o) => o !== c && Math.hypot(o.x - x, o.z - z) < 2.9) && Math.hypot(m.x - x, m.z - z) > (line ? 5.2 : 2.6); let at: { x: number; z: number } | null = null;
+    if (line) { const d0 = Math.hypot(h.x - c.x, h.z - c.z); if (m.foot && d0 > 5.5 && d0 < 9.5 && C.clear(h.x, h.z, c.x, c.z) > 0.97) at = { x: h.x, z: h.z }; for (const d of [7.2, 6.2, 8.4]) for (let k = 0; k < 16 && !at; k++) { const a = a0 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.39, x = c.x + Math.sin(a) * d, z = c.z + Math.cos(a) * d; if (free(x, z) && C.clear(x, z, c.x, c.z) > 0.97) at = { x, z }; } at ??= { x: c.x + Math.sin(a0) * 6.5, z: c.z + Math.cos(a0) * 6.5 }; }
+    else { const s1 = Math.sin(c.h), k1 = Math.cos(c.h), side = (h.x - c.x) * k1 - (h.z - c.z) * s1 > 0 ? 1 : -1; for (const q of [side, -side]) { const x = c.x + k1 * q * 1.75, z = c.z - s1 * q * 1.75; if (!at && !C.bump({ x, z }, 0.4)) at = { x, z }; } at ??= { x: c.x + k1 * side * 1.75, z: c.z - s1 * side * 1.75 }; }
+    g.walkTo(at.x, at.z, () => { if (s.done) return; m.fh = Math.atan2(c.x - m.fx, c.z - m.fz); this.act(s); });
   }
   marks(): Mark[] { return this.on ? this.spots.filter((s) => !s.done).map((s) => ({ x: s.x, z: s.z, kind: 'call' as const, name: s.note })) : []; }
 }

@@ -2,6 +2,7 @@
 import { clamp, MPH, type CarId } from './data';
 import type { Heli } from './heli';
 import { Pilot } from './pilot';
+import { Squeeze, type Move } from './squeeze';
 import type { Car, Traffic } from './traffic';
 import { PARK, hullOf, type Hull } from './wreck';
 
@@ -12,14 +13,15 @@ const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a)), OUT = 
 export class Chauffeur {
   /** Somebody is after us, so lights are only advice. */ rush = false;
   on = false; name = ''; /** How it ended: arrived, the player took over, or no way through. */ end: '' | 'there' | 'you' | 'stuck' = ''; private goal = { x: 0, z: 0 }; private car: Car | null = null; /** Out of the way of the car it is following, which is still behind. */ private give: { x: number; z: number } | null = null; private late = 0; private long = 0; private jam = 0; private way: Step[] = []; private at = 0; private pilot = new Pilot(); private wait = 0; private held = 0; private back = 0; private backs = 0; private side = 1; private again = 0; private spin = 0; private hands = 0; private slow = 0; /** How far before the spot to stop. */ private short = 0;
-  constructor(private t: Traffic) {}
+  /** Working its way through a tight place: what it is doing, how far it has come, and when to look again. */ private tight: Move = null; private came = 0; private look = 0; private stuck = 0; private tried = 0; /** How often it has backed up around here, and how long it holds still to let the others sort themselves out. */ private twice = 0; private hush = 0; private spot = { x: 0, z: 0 }; private sq: Squeeze;
+  constructor(private t: Traffic) { this.sq = new Squeeze(t); }
   private get hull(): Hull { return hullOf(this.t.me); }
   /** The place itself has moved. */
   aim(x: number, z: number): void { this.goal = { x, z }; }
   to(x: number, z: number, name: string, short = 0): void { this.begin(name); this.goal = { x, z }; this.short = short; }
   /** In behind a car. `chase`: it has not been told to stop yet, so catch it up first. */
   behind(c: Car, chase = false): void { this.begin(''); this.car = c; this.tail = chase; } private tail = false;
-  private begin(name: string): void { this.on = true; this.name = name; this.end = ''; this.car = this.give = null; this.late = this.long = this.jam = 0; this.way = []; this.at = this.wait = this.held = this.back = this.backs = this.again = this.spin = this.slow = 0; this.hands = -1.2; this.pilot = new Pilot(); }
+  private begin(name: string): void { this.on = true; this.name = name; this.end = ''; this.car = this.give = null; this.late = this.long = this.jam = 0; this.tight = null; this.came = this.look = this.stuck = this.tried = this.twice = this.hush = 0; this.way = []; this.at = this.wait = this.held = this.back = this.backs = this.again = this.spin = this.slow = 0; this.hands = -1.2; this.pilot = new Pilot(); }
   stop(end: '' | 'there' | 'you' | 'stuck' = ''): void { this.on = false; this.end = end; this.car = null; this.way = []; }
   get following(): boolean { return this.on && !!this.car; }
   /** Whether the player wants the wheel. A thumb already on the stick when it starts gets a moment to let go. */
@@ -76,6 +78,8 @@ export class Chauffeur {
     // How fast: the street, the bends, the end of the road, the lights, and what is in the way.
     let want = Math.min(99, p.bend ? p.top : (c ? 23 : siren ? 24 : this.rush ? 19 : p.top * 1.04)), red = false, bend = p.bend ? 0 : 99, cross = 99; for (let k = this.at; k < W.length; k++) { const q = W[k], d = q.s - p.s; if (d > 85) break; if (q.bend) { bend = Math.min(bend, d); want = Math.min(want, Math.sqrt(q.top * q.top + 11 * d)); } if (q.line >= 0 && d < cross) { cross = d; const n = C.nodes[q.line], g = t.works(n) ? t.signal(n.id, q.ew) : 1; if (!hurry && d < 60 && (g === 0 || (g === 2 && d > v * v / 11)) && d > 0.7) { want = Math.min(want, Math.sqrt(Math.max(0, d - 1.8) * 9)); red = true; } else if ((hurry && g !== 1) || (!t.works(n) && n.to.length > 2)) want = Math.min(want, Math.sqrt((hurry ? 100 : 36) + 10 * d)); } }
     want = Math.min(want, Math.sqrt((c ? c.v * c.v : 0) + 8 * Math.max(0, left - 0.6)));
+    // Something is in the way: go past it slowly, by the real size of things.
+    const inch = this.inch(dt, red || (left < 6 && !!c), hurry ? 0.7 : 3.5, near); if (inch) return inch;
     // On the straight the steering help picks a line round things. In a bend it only watches for them.
     const lane = W[clamp(this.at + Math.round(v * 0.5 + 2), 0, W.length - 1)].off, queue = !hurry && this.held < 7 && t.cars.some((q) => q.doing === 'go' && Math.cos(q.h - m.h) > 0.7 && t.far(q) < 32 && (q.x - m.x) * Math.sin(m.h) + (q.z - m.z) * Math.cos(m.h) > 0 && Math.abs(-(q.x - m.x) * Math.cos(m.h) + (q.z - m.z) * Math.sin(m.h)) < 2.4), straight = bend > Math.max(7, v * 0.9) && bad < 0.6 && near < 8; let steer = 0, block = false;
     if (straight) { const a = this.pilot.help(t, '2', 0, 1, null, { lane, only: queue || left < 12 }); steer = a.steer; const safe = this.clear(v, true); if (safe < want) { want = this.held > 9 ? Math.max(safe, 2) : safe; block = safe < 2; } if (a.gas < 0) { want = Math.min(want, Math.max(0, v - 4)); block = true; } else if (!a.gas) want = Math.min(want, v); }
@@ -87,6 +91,16 @@ export class Chauffeur {
     if (this.wait > 1.6) { if (c ? good : left < 24) { this.stop('there'); return idle; } return this.reverse(idle, Math.sign(steer) || 1); } if (this.slow > 5) { this.stop('stuck'); return idle; }
     if (this.brace(steer)) return { steer, gas: -1, hand: true }; if (want < 0.4 && v < 1.2) return { steer, gas: 0, hand: true }; const over = v - want; return { steer, gas: over > 0.9 && v > 1 ? -clamp(over / 3, 0.35, 1) : over > 0 ? 0 : clamp(-over / 2.5, 0.25, 1), hand: over > 0.3 && v <= 1 };
   }
+  /** Slow and careful, once something has stopped it. Nothing if the ordinary driving will do. */
+  private inch(dt: number, red: boolean, soon: number, near: number): Wheel | null {
+    const m = this.t.me, v = m.v, W = this.way; if (this.twice && Math.hypot(m.x - this.spot.x, m.z - this.spot.z) > 18) this.twice = 0; if (this.hush > 0) { this.hush -= dt; return { steer: m.steer, gas: v > 0.8 ? -0.6 : 0, hand: v <= 0.8 }; } if (red) { this.stuck = 0; this.tight = null; return null; } if (Math.abs(v) < 0.5) this.stuck += dt; else if (!this.tight) this.stuck = Math.max(0, this.stuck - dt * 3); const T = this.tight;
+    if (!T) { if (this.stuck < soon || near > 7 || (this.look -= dt) > 0) return null; const queue = this.t.cars.some((q) => q.doing === 'go' && !q.turn && Math.cos(q.h - m.h) > 0.7 && this.t.far(q) < 14 && (q.x - m.x) * Math.sin(m.h) + (q.z - m.z) * Math.cos(m.h) > 0 && Math.abs((q.z - m.z) * Math.sin(m.h) - (q.x - m.x) * Math.cos(m.h)) < 1.6); this.look = 0.5; if (queue && soon > 1 && this.stuck < 9) return null; this.tight = this.sq.plan(W, this.at, 0); if (!this.tight) return null; this.came = 0; this.look = 0.25; this.tried = 0; if (this.tight.go === 'back' && this.pause()) return { steer: 0, gas: 0, hand: true }; }
+    else { this.tried += dt; this.came += Math.abs(v) * dt; if (T.go === 'back') { if (this.came >= T.far || this.tried > 5) { this.look = 0; this.came = 0; this.tried = 0; this.tight = { go: 'wait' }; } } else if ((this.look -= dt) <= 0) { this.look = 0.25; const n = this.sq.plan(W, this.at, T.go === 'on' ? T.side : 0); if (!n || this.tried > 14) { this.tight = null; this.look = 1.5; return null; } if (n.go === 'back') { this.came = 0; if (this.pause()) return { steer: 0, gas: 0, hand: true }; } this.tight = n; } if (this.tight?.go === 'on' && this.came > 7 && Math.abs(this.tight.side) < 0.1 && near < 1.2) { this.tight = null; this.stuck = 0; return null; } }
+    const n = this.tight!; this.held = this.wait = 0; if (n.go === 'wait') return { steer: m.steer, gas: v > 0.8 ? -0.6 : 0, hand: v <= 0.8 }; if (n.go === 'back') return v > 0.4 ? { steer: n.steer, gas: 0, hand: true } : { steer: n.steer, gas: v > -2.6 ? -0.8 : 0, hand: false };
+    return { steer: this.sq.steer(m, W, this.at, n.side), gas: v < 3 ? 0.5 : v > 4 ? -0.4 : 0, hand: false };
+  }
+  /** About to back up. The first time it just does. After that everybody gets a moment, and in the end it is set down farther on. */
+  private pause(): boolean { const m = this.t.me; if (!this.twice) this.spot = { x: m.x, z: m.z }; this.twice++; if (this.twice === 1) return false; if (this.twice > 5 && this.rescue()) { this.tight = null; this.twice = 0; this.stuck = 0; return true; } if (this.twice % 2) return false; this.hush = 2.5 + this.twice * 0.5; this.tight = null; this.stuck = 1; return true; }
   private reverse(idle: Wheel, side: number): Wheel { this.backs++; this.wait = this.held = 0; if (this.backs > 3 && this.rescue()) { this.backs = 0; return idle; } if (this.backs > 9) { this.stop('stuck'); return idle; } this.side = -side; this.back = 1.5; return { ...idle, hand: false }; }
   /** Wedged in for good: set the car back in its lane a few meters on, where there is room. */
   private rescue(): boolean { const t = this.t, m = t.me; this.plan(); const q = this.way.find((w) => w.s > 3 && w.s < 40 && !w.bend && !t.cars.some((c) => Math.hypot(c.x - w.x, c.z - w.z) < 8)); if (!q) return false; m.x = q.x; m.z = q.z; m.h = q.h; m.v = m.vx = m.vz = 0; this.spin = this.back = this.slow = 0; this.plan(); return true; }

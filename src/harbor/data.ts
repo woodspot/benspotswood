@@ -13,6 +13,8 @@ export const BASES: [string, string][] = [['Night Harbor', ''], ['West Harbor', 
 
 // ── Cars ─────────────────────────────────────────────────────────
 export type CarId = 'sedan' | 'hatch' | 'wagon' | 'suv' | 'van' | 'pickup' | 'sports' | 'taxi' | 'truck' | 'engine' | 'ambulance' | 'tow';
+/** The roof of each car, for somebody standing on it: how high, and how far along from the middle. */
+export const ROOF: Record<CarId, [number, number]> = { sedan: [1.42, -0.25], hatch: [1.48, -0.45], wagon: [1.46, -0.7], suv: [1.78, -0.7], van: [2.1, -0.7], pickup: [1.76, 0.15], sports: [1.18, -0.3], taxi: [1.44, -0.25], truck: [2.18, 1.9], engine: [2.83, 3], ambulance: [2.18, 1.3], tow: [2.32, 0.9] };
 export const CARS: Record<CarId, { name: string; len: number; wide: number; tire: string; quick: number }> = {
   sedan: { name: 'sedan', len: 4.7, wide: 1.85, tire: 'ordinary car', quick: 1 }, hatch: { name: 'hatchback', len: 3.9, wide: 1.75, tire: 'small car', quick: 0.94 }, wagon: { name: 'station wagon', len: 4.9, wide: 1.85, tire: 'ordinary car', quick: 0.95 },
   suv: { name: 'SUV', len: 4.8, wide: 1.98, tire: 'wide off-road', quick: 0.97 }, van: { name: 'van', len: 5.2, wide: 2.0, tire: 'heavy van', quick: 0.86 }, pickup: { name: 'pickup', len: 5.3, wide: 2.0, tire: 'wide off-road', quick: 0.93 },
