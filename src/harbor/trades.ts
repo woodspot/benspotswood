@@ -1,4 +1,5 @@
 // The other two jobs and the merit shop, as plain facts: ranks, rewards, prices, and what everybody says. No rules here.
+import type { CarId } from './data';
 import type { PlaneId } from './hangar';
 
 export const rankIn = (l: [string, number][], m: number): number => l.reduce((b, [, n], k) => (m >= n ? k : b), 0);
@@ -86,6 +87,17 @@ export const LOT: Record<OwnId, [string, string, number]> = {
   hatch: ['The hatchback', 'It was your aunt\'s. There is still a cardigan in the back.', 60], taxi: ['An old taxi', 'Strangers will keep getting in.', 90], wagon: ['The station wagon', 'Seats five, and all of their luggage.', 110], sedan: ['The sedan', 'Sensible, quick enough, and never remembered by witnesses.', 140], van: ['The van', 'Smells of flowers. Nobody knows why.', 150],
   pickup: ['The pickup', 'For people who sometimes move a sofa.', 190], suv: ['The SUV', 'You can see over everything, except what is right in front.', 240], truck: ['The box truck', 'The worst car for racing. That is the point.', 260], sports: ['The sports car', 'Low, loud, and faster than anything the police have.', 480],
 };
+// ── A citizen, more or less ──────────────────────────────────────
+export const CIT_RANKS = steps(['Nobody Special', 'Known to the Bus Driver', 'Person of Interest', 'Regular at the Station', 'Local Headache', 'Household Problem', 'Public Nuisance No. 2', 'Public Nuisance No. 1']);
+export type CitId = 'lawyer' | 'scanner' | 'plates' | 'tires' | 'pockets' | 'fingers' | 'bottle' | 'uncle';
+export const CIT_PERKS: Record<CitId, [string, string]> = {
+  lawyer: ['A cheap lawyer', 'Every ticket and fine costs a third less. He works from a van'], scanner: ['A police scanner', 'Patrol cars show on the map from much farther away'], plates: ['Flip-over plates', 'The police lose track of you half again as fast'], tires: ['Run-flat tires', 'Spikes do nothing to your own cars, apart from the noise'],
+  pockets: ['Deep pockets', 'Every job pays a quarter more'], fingers: ['Light fingers', 'The marker moves slower when you are borrowing things'], bottle: ['A bigger bottle', 'Your boost is ready again in half the time'], uncle: ['An uncle with a garage', 'Repairs and new plates cost half as much'],
+};
+/** What the other garage pays for a car, and no questions. */
+export const CHOP: Partial<Record<CarId, number>> = { hatch: 120, sedan: 170, wagon: 150, van: 190, pickup: 230, suv: 260, truck: 300, sports: 480, taxi: 140 };
+export interface CitCareer { merit: number; rank: number; day: number; owed: number; perks: CitId[]; /** Dollars. */ cash: number; stats: { jobs: number; shady: number; tickets: number; busted: number; away: number; stolen: number; top: number; earned: number } }
+export const newCit = (): CitCareer => ({ merit: 0, rank: 0, day: 1, owed: 0, perks: [], cash: 200, stats: { jobs: 0, shady: 0, tickets: 0, busted: 0, away: 0, stolen: 0, top: 0, earned: 0 } });
 export type HomeId = 'motel' | 'noodle' | 'cabin' | 'beach' | 'sky';
 export const HOMES: Record<HomeId, { name: string; at: string; about: string; cost: number }> = {
   motel: { name: 'Room 9 at the Sandpiper', at: 'Sandpiper Motel', about: 'A bed, a lamp, and a view of the ice machine. It is free, because of the ice machine.', cost: 0 },

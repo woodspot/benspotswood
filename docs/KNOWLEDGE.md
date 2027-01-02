@@ -143,3 +143,12 @@ What someone needs to know before changing this site. The [README](../README.md)
 - `bot.ts` drives well enough to run whole shifts in tests. It is clumsy, so its merit is a low estimate of a real player's.
 - Lamp light is painted into one map of the whole city (`uLit`) and capped in `lampAt()`. Without the cap, pale walls and sand near several lamps turn white.
 - With a hidden browser pane the page draws about once a second. To test there, call `nh.g.tick()` and `nh.scene.draw()` directly.
+
+### Citizen mode (job id `cit`)
+
+- `citizen.ts` is the mode: what the police notice, stops, tickets, the wanted level, arrests, stolen cars. `gigs.ts` holds the jobs. `pursuit.ts` is how a police car drives when it is after the player. The same player cars, homes and clothes are used as on a day off (`OffCareer`), and the rest is in `CitCareer`.
+- Patrols are ordinary traffic (`Car.beat`), with their lights off. `enlist` puts one on the chase (`doing: 'hunt'`, `free`), and `dismiss` sends it back. Only `citizen.ts` sets `Traffic.chaser`; without it, police cars behave as in every other job.
+- Offenses are written down with `note` all the time, and only count when a patrol car has a clear line of sight within about a second and a half. Nothing counts while the car is driving itself.
+- Dollars (`cash`) are separate from merit. `till.cash` in `owned.ts` makes the garage page charge dollars, ten to the merit. Citizen fame is never part of the merit purse.
+- An arrest needs a few seconds of standing still next to a police car, or an officer at the door. `citizen.test.ts` has a driver that plays real chases: with a fast car it should sometimes get away and sometimes not. Check that again after changing speeds.
+- A road block lies across the street when its heading is the heading of the street.

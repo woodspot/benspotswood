@@ -5,7 +5,7 @@ import { esc } from './ui';
 
 export const cloud = new Cloud('harbor.save', 'harbor.cloud', 'harbor save');
 /** Merit and shifts from every job together, to tell two saves apart. */
-export const sums = (c: Career): { merit: number; shifts: number } => { const l = [c, c.rescue, c.tow, c.news, c.air, c.sea, c.off]; return { merit: l.reduce((s, q) => s + (q?.merit ?? 0), 0), shifts: l.reduce((s, q) => s + Math.max(0, (q?.day ?? 1) - 1), 0) }; };
+export const sums = (c: Career): { merit: number; shifts: number } => { const l = [c, c.rescue, c.tow, c.news, c.air, c.sea, c.off, c.cit]; return { merit: l.reduce((s, q) => s + (q?.merit ?? 0), 0), shifts: l.reduce((s, q) => s + Math.max(0, (q?.day ?? 1) - 1), 0) }; };
 const count = (c: Career | null): string => { if (!c) return 'A saved game'; const s = sums(c); return `${s.shifts === 1 ? '1 shift' : `${s.shifts} shifts`} worked, ${s.merit} merit`; };
 const parse = (v: string): Career | null => { try { const c = JSON.parse(v) as Career; return c?.v === 1 ? c : null; } catch { return null; } };
 const ago = (t: number): string => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
